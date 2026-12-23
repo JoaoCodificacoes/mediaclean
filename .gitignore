@@ -5,3 +5,6 @@ web/dist/
 coverage.out
 .env*
 .DS_Store
+
+# Local corpus cache (real files, never committed)
+.corpus/
