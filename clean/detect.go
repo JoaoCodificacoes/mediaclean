@@ -29,6 +29,8 @@ func detect(data []byte, o Options) (Format, error) {
 		return detectOgg(newJob(context.Background(), o, FormatOGG), data)
 	case bytes.HasPrefix(data, []byte{0x1A, 0x45, 0xDF, 0xA3}):
 		return detectMatroska(data, o)
+	case bytes.HasPrefix(data, []byte("FUJIFILMCCD-RAW")):
+		return "", fmt.Errorf("%w: Fujifilm RAF camera raw file is not cleaned: its raw data and embedded JPEG are not checked", ErrUnsupported)
 	case isTIFF(data):
 		return FormatTIFF, nil
 	case bytes.HasPrefix(data, []byte("8BPS\x00\x01")), bytes.HasPrefix(data, []byte("8BPS\x00\x02")):
