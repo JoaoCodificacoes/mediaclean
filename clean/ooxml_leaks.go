@@ -219,10 +219,13 @@ func judgeInstruction(text string) (string, string) {
 		if target == "" || strings.HasPrefix(target, "\\") && len(target) == 2 || strings.HasPrefix(target, "\\l") {
 			return "", "" // an internal bookmark jump names no file
 		}
-		if isWebTarget(target) {
+		// A HYPERLINK field only goes to its address when clicked. Every other
+		// field here loads its target when the document opens, so a web target
+		// is removed too (it would contact a server).
+		if isWebTarget(target) && strings.ToUpper(fields[0]) == "HYPERLINK" {
 			return "", ""
 		}
-		return " ", "field to a local or network target removed (result kept)"
+		return " ", "field that loads a local, network or web target removed (result kept)"
 	}
 	return "", ""
 }

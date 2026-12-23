@@ -96,3 +96,48 @@ func TestOOXMLRevisionUIDAttributeDropped(t *testing.T) {
 		t.Error("xr:uid value kept")
 	}
 }
+
+// Fields that load their target when the document opens are removed when the
+// target is local, network or web. A hyperlink to a web address is kept: it
+// only loads when clicked.
+func TestOOXMLLoadingFieldsRemoved(t *testing.T) {
+	cases := map[string]bool{
+		` INCLUDEPICTURE "https://example.org/pixel.gif" `: true,
+		` INCLUDETEXT "\\\\server\\share\\x.docx" `:        true,
+		` DDEAUTO cmd "/c calc" `:                          true,
+		` LINK Excel.Sheet.12 "C:\\x.xlsx" `:               true,
+		` HYPERLINK "https://example.org/" `:               false,
+	}
+	for instr, removed := range cases {
+		repl, _ := judgeInstruction(instr)
+		if removed && repl != " " {
+			t.Errorf("%q kept (replacement %q)", instr, repl)
+		}
+		if !removed && repl != "" {
+			t.Errorf("%q changed to %q", instr, repl)
+		}
+	}
+}
+
+// Active content that the cleaner does not clean is refused, not kept silently:
+// a custom UI with callbacks, an ActiveX control, VBA control data and an Excel
+// 4.0 macro sheet.
+func TestOOXMLActiveContentRefused(t *testing.T) {
+	cases := map[string]string{
+		"custom UI":   "http://schemas.microsoft.com/office/2007/relationships/ui/extensibility",
+		"ActiveX":     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/control",
+		"VBA data":    "http://schemas.microsoft.com/office/2006/relationships/vbaData",
+		"macro sheet": "http://schemas.microsoft.com/office/2006/relationships/xlMacrosheet",
+	}
+	for name, typ := range cases {
+		p, ov := docxParts()
+		p.put("word/_rels/document.xml.rels", docxDocRels(
+			[4]string{"rId77", typ, "extra/part.xml", ""},
+		))
+		p.put("word/extra/part.xml", xmlDecl+`<x/>`)
+		_, err := Clean(t.Context(), p.finish(ov), Options{})
+		if !errors.Is(err, ErrUnsupported) {
+			t.Errorf("%s: err = %v, want ErrUnsupported", name, err)
+		}
+	}
+}
