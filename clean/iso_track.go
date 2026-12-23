@@ -15,16 +15,20 @@ type chunkRef struct {
 // isoTrack is what the cleaner needs to know about one track: its id, what it
 // is, its chunks, its track references, and whether it is kept.
 type isoTrack struct {
-	box     isoBox
-	id      uint32
-	handler string
-	entry   string
-	chunks  []chunkRef
-	wide64  bool // the track uses co64 (64-bit chunk offsets)
-	refs    []trackRef
-	remove  bool
-	why     Kind
-	reason  string
+	box      isoBox
+	id       uint32
+	handler  string
+	entry    string
+	chunks   []chunkRef
+	wide64   bool     // the track uses co64 (64-bit chunk offsets)
+	perChunk []int    // samples in each chunk, in chunk order
+	sizes    []uint64 // size of every sample, in sample order
+	codec    nalCodec // H.264 or H.265: its NAL units are inspected
+	nalSize  int      // length-prefix size of the NAL units (1 to 4)
+	refs     []trackRef
+	remove   bool
+	why      Kind
+	reason   string
 }
 
 // trackRef is one tref child: its type (chap, subt, hint, ...) and the track ids
@@ -188,6 +192,11 @@ func (t *isoTrack) readSampleEntry(j *job, data []byte, tbl []isoBox) error {
 		}
 		if i == 0 {
 			t.entry = typ
+			if t.handler == "vide" {
+				if err := t.readNALLayout(j, sp, pos, size); err != nil {
+					return err
+				}
+			}
 			// A QuickTime sound description of version 1 or 2 changes how many
 			// bytes a sample has, so the stored sample sizes do not give the chunk
 			// sizes. Such a track is refused rather than guessed at: a wrong size
@@ -240,6 +249,8 @@ func (t *isoTrack) readChunks(j *job, data []byte, tbl []isoBox) error {
 	if err != nil {
 		return err
 	}
+	t.perChunk = perChunk
+	t.sizes = sizes
 	t.chunks = make([]chunkRef, len(offsets))
 	for i := range offsets {
 		t.chunks[i] = chunkRef{off: offsets[i], size: chunkSizes[i]}
@@ -512,4 +523,39 @@ func chapterTrackIDs(tracks []*isoTrack) map[uint32]bool {
 		}
 	}
 	return out
+}
+
+// readNALLayout reads the NAL unit length size from the avcC or hvcC box of a
+// video sample entry that holds length-prefixed H.264 or H.265. The entry is
+// data[pos:pos+size] in the stsd payload sp.
+func (t *isoTrack) readNALLayout(j *job, sp []byte, pos, size int) error {
+	t.codec = codecForEntry(t.entry)
+	if t.codec == codecNone {
+		return nil
+	}
+	if pos+86 > pos+size {
+		return fmt.Errorf("%w: short video sample entry", ErrMalformed)
+	}
+	kids, err := parseBoxes(j, sp, pos+86, pos+size, 2)
+	if err != nil {
+		return err
+	}
+	name := "avcC"
+	if t.codec == codecH265 {
+		name = "hvcC"
+	}
+	box, ok := findBox(kids, name)
+	if !ok {
+		return fmt.Errorf("%w: video sample entry has no %s", ErrMalformed, name)
+	}
+	p := box.payload(sp)
+	at := 4
+	if t.codec == codecH265 {
+		at = 21
+	}
+	if len(p) <= at {
+		return fmt.Errorf("%w: short %s", ErrMalformed, name)
+	}
+	t.nalSize = int(p[at]&3) + 1
+	return nil
 }

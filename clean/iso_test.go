@@ -40,10 +40,12 @@ type mp4Fixture struct {
 // extra is appended to moov (for example a udta box); gap is appended after the
 // sample data, inside mdat, and is not described by any sample table.
 func buildMP4(handler, entry string, entryPayload []byte, extra []byte, gap []byte) mp4Fixture {
+	// Samples are length-prefixed NAL units, as AVC and HEVC store them (sizes
+	// 40, 25 and 33 bytes).
 	samples := [][]byte{
-		bytes.Repeat([]byte{0x11}, 40),
-		bytes.Repeat([]byte{0x22}, 25),
-		bytes.Repeat([]byte{0x33}, 33),
+		nalSample(0x65, 0x11, 36),
+		nalSample(0x41, 0x22, 21),
+		nalSample(0x41, 0x33, 29),
 	}
 	var data []byte
 	for _, s := range samples {
@@ -101,7 +103,7 @@ func parseTestBoxes(t *testing.T, data []byte) []isoBox {
 }
 
 func mp4AVCEntry() []byte {
-	return make([]byte, 70)
+	return append(make([]byte, 70), avcCBox()...)
 }
 
 func TestMP4KeepsSampleBytesAndDropsDates(t *testing.T) {

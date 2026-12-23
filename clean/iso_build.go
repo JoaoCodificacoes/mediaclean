@@ -293,6 +293,11 @@ func sampleDescriptionBox(j *job, data []byte, k isoBox, handler string) ([]byte
 			clearVendor(j, entry[8+12:8+16], "sample entry vendor code")
 		}
 		clearAMRVendor(j, entry)
+		if handler == "vide" && len(entry) >= 86 {
+			if err := clearVisualEncoder(j, entry); err != nil {
+				return nil, err
+			}
+		}
 		if handler == "soun" {
 			rebuilt, err := rebuildSoundEntry(j, entry)
 			if err != nil {
@@ -426,4 +431,33 @@ func buildTref(j *job, data []byte, tref isoBox, keptIDs map[uint32]bool) ([]byt
 		return nil, nil
 	}
 	return appendBox(nil, "tref", payload), nil
+}
+
+// clearVisualEncoder clears the compressor name of a visual sample entry (32
+// bytes at entry offset 50, which encoders fill with their name and version) and
+// the SEI units held in its avcC or hvcC box. The entry keeps its length.
+func clearVisualEncoder(j *job, entry []byte) error {
+	name := entry[50:82]
+	if name[0]|name[1]|name[2]|name[3]|name[4]|name[5]|name[6]|name[7] != 0 || string(name) != string(make([]byte, 32)) {
+		j.remove(KindEncoder, "sample entry compressor name", 1)
+	}
+	for i := range name {
+		name[i] = 0
+	}
+	c := codecForEntry(string(entry[4:8]))
+	if c == codecNone {
+		return nil
+	}
+	kids, err := parseBoxes(j, entry, 86, len(entry), 1)
+	if err != nil {
+		return err
+	}
+	for _, k := range kids {
+		if k.typ == "avcC" || k.typ == "hvcC" {
+			if err := neutraliseParameterArrays(j, entry, k, c); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

@@ -94,9 +94,9 @@ func testTref(refType string, ids ...uint32) []byte {
 func TestMP4ChapterTrackIsDroppedWithItsText(t *testing.T) {
 	chapterText := []byte("\x00\x12CANARY7731 Intro")
 	subtitleText := []byte("\x00\x05hello")
-	video := bytes.Repeat([]byte{0x11}, 40)
+	video := nalSample(0x65, 0x11, 36)
 	file := buildMP4Tracks([]testTrack{
-		{id: 1, handler: "vide", entry: "avc1", entryPayload: make([]byte, 70),
+		{id: 1, handler: "vide", entry: "avc1", entryPayload: append(make([]byte, 70), avcCBox()...),
 			samples: [][]byte{video}, tref: testTref("chap", 2)},
 		{id: 2, handler: "text", entry: "text", entryPayload: make([]byte, 20),
 			samples: [][]byte{chapterText}},
@@ -134,7 +134,7 @@ func TestMP4ChapterTrackIsDroppedWithItsText(t *testing.T) {
 // it would lose the real picture or sound, so the file must be refused.
 func TestMP4ChapterReferenceToMediaTrackIsRefused(t *testing.T) {
 	file := buildMP4Tracks([]testTrack{
-		{id: 1, handler: "vide", entry: "avc1", entryPayload: make([]byte, 70),
+		{id: 1, handler: "vide", entry: "avc1", entryPayload: append(make([]byte, 70), avcCBox()...),
 			samples: [][]byte{bytes.Repeat([]byte{0x11}, 40)}, tref: testTref("chap", 1)},
 	})
 	if _, err := Clean(context.Background(), file, Options{}); !errors.Is(err, ErrUnsupported) {

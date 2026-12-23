@@ -111,6 +111,12 @@ func cleanPlain(j *job, data []byte, top []isoBox, moov isoBox) ([]byte, error) 
 		}
 		kept = append(kept, t.chunks)
 		keptTracks = append(keptTracks, t)
+		if t.entry == "mp4a" {
+			// AAC fill elements can carry an encoder name. Finding them needs an AAC
+			// syntax parser, which this package does not have, so the track is kept
+			// as it is and listed here.
+			j.keep(KindEncoder, "AAC track: fill elements may hold an encoder name (not parsed, not removed)", 1)
+		}
 		if subtitleHandlers[t.handler] || subtitleEntries[t.entry] {
 			j.keep(KindStructure, "subtitle or caption track ("+t.entry+") kept", 1)
 		}
@@ -179,16 +185,8 @@ func cleanPlain(j *job, data []byte, top []isoBox, moov isoBox) ([]byte, error) 
 	out = appendBE32(out, uint32(mdatHdr+int(total)))
 	out = append(out, "mdat"...)
 	for _, t := range keptTracks {
-		for _, c := range t.chunks {
-			if c.size == 0 {
-				continue
-			}
-			// Each chunk lies inside one input media-data span (checked by planPayload).
-			src, ok := findSpanData(data, mdats, c)
-			if !ok {
-				return nil, fmt.Errorf("internal error: chunk not found in media data")
-			}
-			out = append(out, src...)
+		if err := appendTrackChunks(j, &out, data, mdats, t); err != nil {
+			return nil, err
 		}
 	}
 	j.keep(KindStructure, "moov track structure and sample tables", len(keptTracks))
@@ -264,4 +262,33 @@ func cleanFragmented(j *job, data []byte, top []isoBox, moov isoBox) ([]byte, er
 		return nil, err
 	}
 	return assembleFragmented(ftyp, moovOut, pieces)
+}
+
+// appendTrackChunks copies the chunks of one kept track into out, in order. For
+// H.264 or H.265 tracks the SEI units of the copied samples are neutralised in
+// place, sample by sample, so no sample changes its length.
+func appendTrackChunks(j *job, out *[]byte, data []byte, mdats []span, t *isoTrack) error {
+	sample := 0
+	for ci, c := range t.chunks {
+		start := len(*out)
+		if c.size != 0 {
+			// Each chunk lies inside one input media-data span (checked by planPayload).
+			src, ok := findSpanData(data, mdats, c)
+			if !ok {
+				return fmt.Errorf("internal error: chunk not found in media data")
+			}
+			*out = append(*out, src...)
+		}
+		if t.codec != codecNone {
+			n := t.perChunk[ci]
+			if sample+n > len(t.sizes) {
+				return fmt.Errorf("%w: sample map asks for more samples than exist", ErrMalformed)
+			}
+			if err := neutraliseSamples(j, (*out)[start:], t.sizes[sample:sample+n], t.codec, t.nalSize); err != nil {
+				return err
+			}
+			sample += n
+		}
+	}
+	return nil
 }

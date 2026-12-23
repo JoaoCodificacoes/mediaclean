@@ -54,7 +54,13 @@ func cleanMP3(j *job, data []byte) ([]byte, error) {
 			continue
 		}
 		if frames == 0 && mp3HasInfoTag(data[pos:pos+n]) {
-			j.keep(KindEncoder, "Xing/Info header frame (encoder name may be inside)", 1)
+			// The Xing/Info header holds the encoder name in its LAME tag. The
+			// name is kept: the tag's CRC is needed to change it, and that
+			// algorithm is not verified against a LAME-written tag.
+			j.keep(KindEncoder, "Xing/Info header with encoder name (kept; LAME tag CRC not verified)", 1)
+		}
+		if mp3HasEncoderName(data[pos : pos+n]) {
+			j.keep(KindEncoder, "MPEG audio frame data holds an encoder name (kept; frame data is not parsed)", 1)
 		}
 		out = append(out, data[pos:pos+n]...)
 		frames++
@@ -124,6 +130,17 @@ func mp3NextFrame(data []byte, from, end int) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+// mp3HasEncoderName reports whether a frame holds an encoder name that LAME or
+// FFmpeg writes. Frames are kept byte for byte, so such names are listed as Kept.
+func mp3HasEncoderName(frame []byte) bool {
+	for _, name := range []string{"LAME", "Lavc", "Lavf"} {
+		if bytes.Contains(frame, []byte(name)) {
+			return true
+		}
+	}
+	return false
 }
 
 // mp3HasInfoTag reports whether a frame carries the Xing or Info header.

@@ -21,7 +21,7 @@ func buildFragmented(absBase bool) (file []byte, sample []byte) {
 	tkhd := testBox("tkhd", beU32(0, 0, 0, 1, 0, 0), make([]byte, 60))
 	mdhd := testBox("mdhd", beU32(0, 0, 0, 1000, 0), []byte{0x55, 0xC4, 0, 0})
 	hdlr := testBox("hdlr", beU32(0), []byte("mhlr"), []byte("vide"), make([]byte, 12), []byte{0})
-	stsd := testBox("stsd", beU32(0, 1), testBox("avc1", make([]byte, 78)))
+	stsd := testBox("stsd", beU32(0, 1), testBox("avc1", make([]byte, 78), avcCBox()))
 	stbl := testBox("stbl", stsd, testBox("stts", beU32(0, 0)), testBox("stsc", beU32(0, 0)),
 		testBox("stsz", beU32(0, 0, 0)), testBox("stco", beU32(0, 0)))
 	minf := testBox("minf", testBox("vmhd", beU32(1), make([]byte, 8)), stbl)

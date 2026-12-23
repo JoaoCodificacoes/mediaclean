@@ -196,3 +196,21 @@ func TestMP3RemovesID3KeepsFrames(t *testing.T) {
 		t.Fatalf("output is %d bytes, want the %d frame bytes unchanged", len(res.Data), len(frames))
 	}
 }
+
+// TestMP3EncoderNameInFrameDataIsKeptAndReported: an encoder name inside an audio
+// frame (LAME writes its version in the last frame) cannot be removed without
+// parsing the frame, so the frame is kept and the name is listed under Kept.
+func TestMP3EncoderNameInFrameDataIsKeptAndReported(t *testing.T) {
+	var in []byte
+	for i := 0; i < 3; i++ {
+		in = append(in, mp3Frame(byte(i+1))...)
+	}
+	copy(in[417+100:], "LAME3.100")
+	res := mustClean(t, in, Options{})
+	if !bytes.Equal(res.Data, in) {
+		t.Fatal("audio frames changed")
+	}
+	if _, ok := findKind(res.Report.Kept, KindEncoder); !ok {
+		t.Fatal("encoder name inside a frame not listed under Kept")
+	}
+}
