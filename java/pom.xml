@@ -36,6 +36,13 @@
       <artifactId>runtime</artifactId>
       <version>${chicory.version}</version>
     </dependency>
+    <!-- Benchmark only (test scope): the comparison in src/test/.../bench. Never a runtime dependency. -->
+    <dependency>
+      <groupId>org.apache.commons</groupId>
+      <artifactId>commons-imaging</artifactId>
+      <version>1.0.0-alpha6</version>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
