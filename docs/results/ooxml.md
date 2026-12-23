@@ -145,84 +145,132 @@ auto-mode permission check, so no allow-list tables are generated yet.
 
 ## Vocabulary check
 
-The numbers in the earlier sections (real files, refusals, content gate)
-predate this change. The numbers below are current.
+The vocabulary now comes from two sources. Neither is a schema, and no schema
+was downloaded.
 
-`scripts/gates/ooxml_vocab.py` learns the element and attribute names of the
-four main namespaces from the real files on disk (312 files), keeping names
-seen in at least two files, and writes `clean/ooxml_vocab_table.go`. Names
-from the standard are added in `scripts/gates/ooxml_vocab_hand.tsv`; each
-row there is marked "by hand" in the table. No schema is downloaded.
+- `clean/ooxml_tokens.txt` (5,373 names) is the token region of LibreOffice's
+  OOXML importer, `libooxlo.so` in LibreOffice 24.2.7.2. It was extracted with
+  `scripts/gates/ooxml_tokens.py` (NUL-delimited identifiers in one address
+  window). It is a superset: it also holds some UNO property names, so it is a
+  list of candidates, not a schema. No code from LibreOffice was copied; only
+  names are committed.
+- `clean/ooxml_observed_elems.txt` (1,163) and `clean/ooxml_observed_attrs.txt`
+  (741) are the names the corpus uses, written by
+  `scripts/gates/ooxml_observed.py learn`. They recurse into embedded packages.
+  The threshold is one real file, so these lists contain every corpus name by
+  construction. The corpus therefore cannot test vocabulary coverage; only the
+  independent set below can.
 
-Rules at clean time (`clean/ooxml_vocab.go`):
+Rules at clean time (`clean/ooxml_names.go`, `clean/ooxml_vocab.go`,
+`clean/ooxml_values.go`, `clean/ooxml_rules.go`):
 
-- An element of a main namespace that the table does not list refuses the
-  file and names the element. The check runs after the removal rules.
-- An attribute of a main-namespace element that the table does not list is
-  kept when its value is a number or a flag, and dropped and reported (name
-  only) otherwise.
+- An element in a known OOXML namespace whose local name is in neither list
+  refuses the file with ErrUnsupported and names the element.
+- An attribute is kept only when its name is listed and its value fits the
+  grammar: number, percentage, measure with unit, hex, boolean, GUID,
+  relationship id, cell reference or range, language tag, VML coordinate or
+  formula, or space-separated tokens that are all listed. Otherwise it is
+  dropped and its name is reported.
+- Free-text attributes are decided one row each in
+  `clean/ooxml_text_review.tsv` (kept, neutralised or removed, with a reason).
 
-### Five-part proof
+Element names that the lists do not contain (found by the checks below):
+`is` (inline string cell), `sectionLst` (PowerPoint sections, p14),
+`TextVAlign` (VML comment box, written by LibreOffice) and `ThreadedComments`
+(Excel threaded comments). None of them is in the library or in the corpus.
+They are reported, not added by hand. The `extendedProperties` relationship
+type is also missing from the lists.
 
-Learn on four fifths of the 312 files, test on the fifth, five times. The
-held-out files are refused or lose an attribute as follows (`cv` command):
+### Results with commit 79dea32
 
-| part | files | refused (unknown element) | attribute names dropped |
-|---|---|---|---|
-| 1 | 63 | 13 | 57 |
-| 2 | 63 | 11 | 20 |
-| 3 | 62 | 9 | 27 |
-| 4 | 62 | 8 | 198 |
-| 5 | 62 | 5 | 185 |
-| total | 312 | 46 (15%) | |
+Content gate, `scripts/gates/ooxml.py run`, final binary:
 
-Most refused names are real standard elements that the other four fifths
-show at most once: `W:del`, `W:delText`, `W:rtlGutter`, `W:hyphenationZone`,
-`W:printerSettings`, `W:entryMacro`. Most dropped attributes are real string
-attributes with a value outside the learned set: `W:wBefore@type`,
-`W:shd@themeFillShade`, `S:fgColor@rgb`, `S:dataValidation@error`.
+| Set | Files | PASS | REFUSED | NOT CHECKED | FAIL |
+|---|---:|---:|---:|---:|---:|
+| govdocs-docx | 163 | 151 | 11 | 0 | 1 |
+| govdocs-xlsx | 37 | 27 | 4 | 6 | 0 |
+| real-pydocx | 45 | 44 | 1 | 0 | 0 |
+| real-pyppt | 67 | 65 | 2 | 0 | 0 |
+| corpus total | 312 | 287 | 18 | 6 | 1 |
+| independent set | 24 | 15 | 9 | 0 | 0 |
 
-Caveat: the hand list was extended after gate refusals on the same corpus, so
-the proof is slightly optimistic. Hand additions are real standard names, but
-they were chosen partly by looking at refusals, so the content gate is not an
-independent test of the table.
+Corpus refusals, 18 in all:
 
-### Content gate with the vocabulary check (commit 2eb6dbb)
+- OLE object parts: 7 (six in DOCX, one in XLSX). Legacy OLE compound files: 2.
+- Picture whose relationship was removed: 3. These should be external picture
+  links; this is not yet verified against the relationship targets.
+- EMF comment with data: 2. Step 7 of the plan is not done (see below).
+- WMF escape record: 1. All escapes are refused; step 7 is not done.
+- Query table part: 1.
+- No known signature: 1.
+- Relationship type `extendedProperties` not in the lists: 1 (a name gap).
 
-| set | files | PASS | REFUSED | FAIL |
-|---|---|---|---|---|
-| govdocs DOCX | 163 | 141 | 22 | 0 |
-| govdocs XLSX | 37 | 29 | 8 | 0 |
-| python-docx | 45 | 43 | 2 | 0 |
-| python-pptx | 67 | 61 | 6 | 0 |
+The corpus produced one vocabulary-type refusal (`extendedProperties`), and it
+cannot test vocabulary coverage in general (see above). The independent set shows the real rate: 9 of 24 files
+are refused, 5 for `is` and 4 for `TextVAlign`. That fails the target of zero
+vocabulary refusals. The fix is a name list that contains these names, and that
+needs a source the owner approves; it was not done by hand.
 
-Refusal reasons in the gate: an unlisted main-namespace element (DOCX 12,
-XLSX 4, python-pptx 4, python-docx 1); an OLE object part or legacy OLE file
-(DOCX 6, XLSX 3); an EMF with a comment that carries data; a WMF with an escape
-record; a picture or linked picture that refers to relations; a file with no
-known signature; a query table; an unknown relationship type
-(`extendedProperties`, python-pptx). The remaining refusals are the same
-categories, one file each. Before the vocabulary check the same sets refused 15, 10, 1 and 3
-files, so the table adds refusals on real files. This is the main cost of the
-approach.
+Independent set (24 files, kept outside the repository): openpyxl workbooks
+(charts, conditional formats, tables, data validation, defined names, comments,
+merged cells), python-docx documents (header, footer, table, image, OMML
+equation, hyperlink), python-pptx decks (table, chart, notes, an empty
+`p:timing` node), flat ODT files converted by LibreOffice (tracked insertion and
+deletion, footnote and endnote, comment, list, bookmark, link), and LibreOffice
+round trips of the XLSX and PPTX files through ODF. Not covered: SmartArt, real
+animations and real pivot tables. All DOCX, PPTX and tracked-change files pass.
+The LibreOffice XLSX files with comments fail on `TextVAlign`, and the openpyxl
+XLSX files on `is`.
 
-Attribute loss found by the gate: `pageSetup/@pageOrder` changed the printed
-page order and was restored by hand. Other drops are not visible in the gate
-and are counted above.
+Checks on the final code:
 
-### Generic planting test
+- `go test ./...`: all packages pass, including the free-text tests.
+- `cd java && mvn -B -q verify`: exit 0, no ERROR.
+- Fuzz, `FuzzOOXML`, with the requested flags (`-test.fuzztime 60s -test.parallel
+  1 -test.fuzzcachedir`) and default minimisation: three passes, each stalled at
+  4 or 5 executions in the minimisation phase, with no new coverage. These passes
+  did not fuzz anything.
+- Fuzz with `-test.fuzzminimizetime 0` (the same flags otherwise): three passes
+  with 398,225, 370,421 and 421,732 executions, 211 to 242 new coverage inputs
+  each, and no failing input.
 
-`TestOOXMLPlanted*` plants an unknown attribute on every element of the
-table's namespaces (and a child element in the main namespace) in one document
-per type (DOCX, XLSX, PPTX). The canary must not survive; the file may be
-refused. Elements outside the table's namespaces are logged and not planted.
+### Free text review
 
-### Checks on commit 2eb6dbb
+`clean/ooxml_text_review.tsv` has one row for each of the 228 (element,
+attribute) pairs whose value fails the grammar on the real files. Counts: 175
+kept and listed, 16 neutralised (a later rule rewrites the value), 37 removed.
+Each row has a reason. Kept rows include alt text and descriptions, sheet,
+table, style, theme, font and defined names, number format codes, list text,
+and enumerations that the lists do not contain. Removed rows are identifiers,
+credentials (document protection hash and salt), file paths, signer names and
+emails, custom XML bindings, and revision text.
 
-- `cd java && mvn -B -q verify`: exit 0, no errors.
-- `FuzzOOXML`, three 60-second runs, fresh cache each, GOMAXPROCS=2: 335,713;
-  335,114; 314,735 executions, no failure.
-- Content gate: four sets as in the table above, zero FAIL.
+`TestOOXMLSurvivingFreeTextIsListed` runs over the real files (through
+`OOXML_SURVEY_LIST`). It checks that every surviving free-text pair is listed as
+kept or neutralised, and that no removed pair survives. It passes. Equality in
+the strict sense is not reached: 8 kept rows never survive the cleaner (the value
+was absent, or another rule dropped it), and the 5 neutralised pairs that survive
+are placeholders or renamed values, as intended.
+
+The rendering check found one wrong removal: `signatureline@suggestedsigner2`
+(a signer's job title) had been removed. It is now kept.
+
+### Open items
+
+- 623902.docx (govdocs-docx) FAIL: the first word renders as "CComputing" in the
+  original and "Computing" in the cleaned file. The signer title is not the
+  cause (it is now kept). The file has a data-bound content control, a signature
+  line and a VML picture; the extra letter is not yet traced. The file is
+  reported as FAIL, not fixed.
+- Six govdocs-xlsx files (NOT CHECKED): openpyxl cannot read the original
+  (`XMLColumnProps.xpath` is None), so the cell comparison cannot run. These
+  files were refused by an older rule and are now cleaned; they are not verified.
+- The EMF rule is not the one in step 7. EMF+ and GDI group comments
+  (BeginGroup, EndGroup) should be kept with their description cleared. Now only
+  EMF+ comments and empty comments are kept, and other comments with data are
+  refused.
+- The WMF escape rule refuses every escape. Step 7 asks to refuse only escapes
+  that carry data other than printer or EMF-embedding ones. Not done.
 
 ## Fields, identifiers and metafiles
 
@@ -245,65 +293,43 @@ refused. Elements outside the table's namespaces are logged and not planted.
 
 ## Free text
 
-The table marks 96 attributes whose observed values are mostly non-numeric
-text. The values of each were sampled from the real files. Structural ones
-stay: cell and range references, style and font names, XML mapping schema
-names and paths, numbering and bookmark names. Author content is handled by
-the existing rules: picture and shape names (`cNvPr`, `docPr`) are replaced,
-field instructions, form field text, tags and macros, defined name comments
-and descriptions and code names are removed or neutralised; revision authors,
-dates and identifiers are removed; alt text is kept and listed. This is a
-sample review, not a per-attribute decision record; a complete reviewed list
-is not done.
+The free-text review is recorded in the table above and in
+`clean/ooxml_text_review.tsv`. The older sample review of 96 attributes is
+superseded by it.
 
 ## Known limits
 
-- Elements of the four main namespaces (WordprocessingML, SpreadsheetML,
-  PresentationML, DrawingML) that the vocabulary table does not list refuse the
-  file. The table is learned from the real files, so standard names that the
-  corpus shows only once or never are refused too (see "Vocabulary check").
-- Attributes of main-namespace elements that the table does not list are
-  dropped unless their value is a number or a flag. This drops real string
-  attributes too (see the proof numbers).
-- Elements and attributes outside the four main namespaces (drawing
-  containers, VML, compatibility markup) are not covered by the table. An
-  unqualified attribute on them is kept, so a planted canary there survives.
-  Extending the table to those namespaces would drop meaningful attributes
-  (for example VML style and mc:Choice Requires), so it was not done.
-- Free-text attributes are listed in the generated table (96 entries). Most
-  are structural (cell references, style names, font names, schema names);
-  the review is recorded in "Free text" below.
+- Element names outside both lists refuse the file (see "Vocabulary check"). The
+  refusal names the element. The independent set shows the rate: 9 of 24.
+- Attributes that the grammar does not match are dropped. Their names are
+  reported.
+- The name lists are a superset from LibreOffice and a subset from the corpus,
+  and they are not a schema.
 - Macros are kept and not analysed.
 - Fonts are kept and listed. Alt text is kept and listed.
 - Bookmarks are renamed by a hash. Field references are rewritten to match.
-- The check for references to removed sheet names is textual and conservative.
 - Tracked deletions of paragraph marks are approximated.
 - Rendering comparison uses LibreOffice, not Word or Excel. Word-only layout
   differences can pass the gate.
 - mat2 cannot run here: its Python dependency (PyGObject) cannot be installed.
   exiftool does the tag comparison instead.
-- Fuzzing: `FuzzOOXML` ran for 60 seconds with default minimisation and found
-  no failure, but the engine stalled on minimisation after about 7 executions.
-  A 40-second run with `-fuzzminimizetime=0` made about 157,000 executions at
-  about 3,350 per second, with no failure. The `FuzzZIP` target stalled in the
-  same way on this machine.
+- Fuzzing: with the requested flags the engine stalls in minimisation and does
+  not fuzz (see "Results with commit 79dea32"). With `-test.fuzzminimizetime 0`
+  it runs normally.
 
 ## Not done
 
-- A vocabulary from the standard schemas. The schema download was denied; the
-  table comes from the real files and hand names, and this is why the
-  refusals above happen. A schema-derived table would need a source the owner
-  approves.
-- Refusal rate: 15% of held-out files are refused for unlisted names. Either
-  accept that, or move to a schema table, or relax the element rule to keep
-  unknown main-namespace elements and list them. That choice is for the owner.
-- Tracked changes (`W:del`) and other common markup are refused until listed.
-- Elements outside the four main namespaces are not covered (see Known limits).
-- LibreOffice core test files and XLSX from producers other than govdocs.
-- mat2 comparison.
+- A name list that contains `is`, `sectionLst`, `TextVAlign`, `ThreadedComments`
+  and the `extendedProperties` relationship type. The library does not contain
+  them. The owner must choose between a schema source and refusals.
+- The EMF group-comment rule and the WMF escape rule (step 7 of the plan).
+- A fuzz run with default minimisation that does fuzz (see above).
+- SmartArt, real animations and real pivot tables in the independent set.
+- The root cause of the one FAIL (623902.docx).
 
 ## Reproduce
 
     python3 -I scripts/gates/ooxml.py run CORPUS_DIR CLEAN_BINARY
     GOMAXPROCS=2 go test -run='^$' -fuzz='^FuzzOOXML$' -fuzztime=60s ./clean
-    python3 -I scripts/gates/mutate.py
+    python3 -I scripts/gates/ooxml_tokens.py
+    python3 -I scripts/gates/ooxml_observed.py learn LIST OUTDIR
