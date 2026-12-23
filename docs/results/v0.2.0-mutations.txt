@@ -1,19 +1,45 @@
-Mutation checks for the clean package at the release-ready commit (scripts/gates/mutate.py).
-CAUGHT: at least one test failed. SURVIVED: every test passed (a missing test).
-
 CAUGHT       jpeg XMP removal reported but not done         TestJPEGRemovesXMPPacket
-CAUGHT       PNG text chunk kept                            TestPNGRemovesTextAndTimeKeepsPixels
+CAUGHT       PNG text chunk kept                            TestPNGRemovesTextAndTimeKeepsPixels, TestSVGCleansEmbeddedPNGAndKeepsPixels
 CAUGHT       ISO undescribed-media bound removed            TestMP4LargeUndescribedMediaIsRefused
 CAUGHT       planPayload containment check removed          TestPlanPayloadBoundedExhaustive
 CAUGHT       ICC device manufacturer tag kept               TestJPEGScrubsICCIdentityKeepsColourData, TestPNGScrubsICCInsideiCCP
 CAUGHT       AIFC compression not checked                   TestAIFCCompressionNotListedIsRefused
 CAUGHT       sample entry vendor not cleared                TestMP4ClearsSampleEntryVendorCode
 CAUGHT       WAV LIST INFO kept                             TestWAVRemovesInfoListKeepsSamples
-CAUGHT       MP4 sample bytes altered                       TestMP4KeepsSampleBytesAndDropsDates, TestMP4SmallGapInMediaDataIsDropped
+CAUGHT       MP4 sample bytes altered                       TestMP4ChapterTrackIsDroppedWithItsText, TestMP4KeepsSampleBytesAndDropsDates, TestMP4QuickTimeVersionOneAACIsCleaned, TestMP4QuickTimeVersionTwoAACIsCleaned, TestMP4SEIUserDataIsNeutralisedInPlace, TestMP4SmallGapInMediaDataIsDropped
 CAUGHT       MP4 creation times not zeroed                  TestMP4KeepsSampleBytesAndDropsDates
 CAUGHT       planPayload offset off by one                  TestPlanPayloadBoundedExhaustive
 CAUGHT       ICC header not scrubbed                        TestJPEGScrubsICCIdentityKeepsColourData
 CAUGHT       AMR vendor not cleared                         TestMP4ClearsAMREncoderVendorAndVersion
 CAUGHT       SVG white space written outside root           TestSVGOutputIsWellFormedWithWhitespaceOutsideRoot
 CAUGHT       SVG title and description kept                 TestSVGRemovesTitleAndDescription
-CAUGHT       JPEG ICC profile dropped silently TestJPEGScrubsICCIdentityKeepsColourData
+CAUGHT       chapter reference to picture or sound track not refused TestMP4ChapterReferenceToMediaTrackIsRefused
+CAUGHT       MP4 subtitle track dropped                     TestMP4ChapterTrackIsDroppedWithItsText
+CAUGHT       MP4 tref to removed track kept                 TestMP4ChapterTrackIsDroppedWithItsText
+CAUGHT       SVG attribute allow-list not applied           TestSVGRemovesUnknownNamespaceAndDataElements
+CAUGHT       SVG external href kept                         TestSVGRemovesDataAttributeAndExternalHref
+CAUGHT       SVG malformed style element passed raw         TestSVGStyleMalformedIsDroppedNotPassedRaw
+CAUGHT       SVG CSS property with external url kept        FuzzSVGCSS, FuzzSVGCSS/seed#2, FuzzSVGCSS/seed#3, FuzzSVGCSS/seed#4, TestSVGRemovesExternalCSSButKeepsFragments, TestSVGStyleAttributeKeepsDrawingProperties, TestSVGStyleElementDropsOnlyTheBadRule, TestSVGStyleEscapesAndCommentsCannotHideAnURL
+CAUGHT       SVG embedded PNG not cleaned                   TestSVGCleansEmbeddedPNGAndKeepsPixels, TestSVGRefusesEmbeddedImageThatCannotBeCleaned
+CAUGHT       SVG uncleanable embedded image kept            TestSVGRefusesEmbeddedImageThatCannotBeCleaned
+CAUGHT       QuickTime v1/v2 compressed audio refused       TestMP4QuickTimeVersionOneAACIsCleaned, TestMP4QuickTimeVersionTwoAACIsCleaned
+CAUGHT       QuickTime v1 PCM not refused                   TestMP4QuickTimeVersionOnePCMIsRefused
+CAUGHT       QuickTime wave children not filtered           TestMP4QuickTimeVersionOneAACIsCleaned, TestMP4QuickTimeVersionZeroWaveIsFiltered
+CAUGHT       fragment data offsets not rewritten            TestFragmentedMP4AbsoluteBaseIsCleaned, TestFragmentedMP4IsCleanedAndOffsetsStayValid
+CAUGHT       traf child not on the allow-list kept          TestFragmentedMP4AbsoluteBaseIsCleaned, TestFragmentedMP4IsCleanedAndOffsetsStayValid
+CAUGHT       fragment absolute base not rewritten           TestFragmentedMP4AbsoluteBaseIsCleaned
+CAUGHT       unknown top-level box in fragments not reported TestFragmentedUnknownTopLevelBoxIsReported
+CAUGHT       visual compressor name not cleared             TestMP4ClearsCompressorName
+CAUGHT       H.264/H.265 SEI user data not neutralised      TestFragmentedVideoSEIIsNeutralised, TestHEVCParameterArraySEIIsNeutralised, TestMP4SEIUserDataIsNeutralisedInPlace
+CAUGHT       caption SEI (ATSC T.35) removed                TestMP4SEIWithCaptionsIsKept
+CAUGHT       SEI inside hvcC parameter array not neutralised TestHEVCParameterArraySEIIsNeutralised
+CAUGHT       AAC track not listed as kept encoder text      TestAACTrackIsListedAsKeptEncoderText, TestFragmentedAACTrackIsListedAsKept
+CAUGHT       encoder name in MP3 frame not listed           TestMP3EncoderNameInFrameDataIsKeptAndReported
+CAUGHT       fragment samples not neutralised               TestFragmentedVideoSEIIsNeutralised
+CAUGHT       fragmented AAC track not listed as kept        TestFragmentedAACTrackIsListedAsKept
+CAUGHT       FLAC removed tag text not reported             TestFLACReportNamesRemovedTagText
+CAUGHT       SVG style attributes dropped                   TestSVGStyleAttributeKeepsDrawingProperties, TestSVGStyleMalformedIsDroppedNotPassedRaw
+CAUGHT       SVG style element text written unfiltered      TestSVGRemovesExternalCSSButKeepsFragments, TestSVGStyleAtRulesAndStringsAreHandled, TestSVGStyleElementDropsOnlyTheBadRule, TestSVGStyleEscapesAndCommentsCannotHideAnURL
+CAUGHT       SVG class names not reported                   TestSVGClassNamesAreReported
+CAUGHT       CSS value ending in an escape not dropped      FuzzSVGCSS, FuzzSVGCSS/seed#15, TestSVGStyleTrailingEscapeCannotEatABrace
+CAUGHT       JPEG ICC profile dropped silently              TestJPEGScrubsICCIdentityKeepsColourData

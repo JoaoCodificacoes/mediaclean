@@ -4,7 +4,7 @@ Owner-facing status for the clean package work (v0.2.0 to v0.6.0). Updated after
 
 ## Now
 
-- v0.2.0 fixes (Part A): A1 to A9 done except the v0.2.0 results rewrite and release SHA. Next: rewrite docs/results/v0.2.0.md with the new numbers, then Part B (v0.3.0).
+- v0.2.0: release-ready commit dd76fb8 (replaces 5a498d1). Results in docs/results/v0.2.0.md; CI run 51331865918 green. Part B (v0.3.0) not started; the v0.7 plan is in docs/PLAN.md.
 
 - v0.2.0 is verified: 127 pass, 20 refused, 4 not checked, 0 fail across 151 corpus files;
   16 of 16 mutations caught. Measured numbers and limits: `docs/results/v0.2.0.md`.
