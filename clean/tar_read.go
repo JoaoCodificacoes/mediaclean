@@ -243,7 +243,10 @@ func tarEnd(j *job, data []byte, pos int) error {
 	if len(rest) == tarBlock {
 		return fmt.Errorf("%w: TAR ends with a single zero block", ErrMalformed)
 	}
-	if !isZeroBlock(rest[:tarBlock]) {
+	if len(rest) < 2*tarBlock {
+		return fmt.Errorf("%w: TAR ends inside its second zero block", ErrMalformed)
+	}
+	if !isZeroBlock(rest[tarBlock : 2*tarBlock]) {
 		return fmt.Errorf("%w: zero block inside the TAR archive", ErrMalformed)
 	}
 	// Zero bytes after the end are blocking padding, which the output rewrites
