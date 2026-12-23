@@ -24,6 +24,7 @@ run_quick() {
 
 run_gates() {
   python3 -I scripts/gates/selftest.py
+  python3 -I scripts/gates/pdf_corpus.py --selftest
 }
 
 run_planted() {

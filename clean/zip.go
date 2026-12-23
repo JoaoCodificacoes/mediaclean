@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"hash/crc32"
 	"io"
 	"sort"
 	"strings"
@@ -150,7 +149,7 @@ func cleanZIPMember(j *job, m zipMember) (zipOut, error) {
 		if err != nil {
 			return zipOut{}, err
 		}
-		return zipOut{m: m, data: stored, crc: crc32.ChecksumIEEE(cleaned), csize: uint32(len(stored)), usize: uint32(len(cleaned))}, nil
+		return zipOut{m: m, data: stored, crc: checksumIEEE(cleaned), csize: uint32(len(stored)), usize: uint32(len(cleaned))}, nil
 	case errors.Is(err, ErrUnsupported):
 		return keep("type not supported"), nil
 	case errors.Is(err, ErrMalformed), errors.Is(err, ErrEncrypted):
@@ -382,7 +381,7 @@ func zipInflate(j *job, m zipMember) ([]byte, error) {
 		if err := j.addDecompressed(int64(len(m.data))); err != nil {
 			return nil, err
 		}
-		if uint32(len(m.data)) != m.usize || crc32.ChecksumIEEE(m.data) != m.crc {
+		if uint32(len(m.data)) != m.usize || checksumIEEE(m.data) != m.crc {
 			return nil, fmt.Errorf("%w: stored member fails its CRC", ErrMalformed)
 		}
 		return m.data, nil
@@ -403,7 +402,7 @@ func zipInflate(j *job, m zipMember) ([]byte, error) {
 	if err := j.addDecompressed(int64(len(out))); err != nil {
 		return nil, err
 	}
-	if uint32(len(out)) != m.usize || crc32.ChecksumIEEE(out) != m.crc {
+	if uint32(len(out)) != m.usize || checksumIEEE(out) != m.crc {
 		return nil, fmt.Errorf("%w: member fails its CRC", ErrMalformed)
 	}
 	return out, nil

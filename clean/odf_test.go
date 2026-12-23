@@ -10,10 +10,6 @@ import (
 	"testing"
 )
 
-// canary is planted in every place an OpenDocument package can hold hidden
-// data. It must appear in no output, raw or decompressed.
-const canary = "CANARY7731"
-
 const odfMetaXML = `<?xml version="1.0" encoding="UTF-8"?>
 <office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" office:version="1.2">
 <office:meta>
