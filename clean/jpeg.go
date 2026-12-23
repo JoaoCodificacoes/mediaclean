@@ -2,6 +2,7 @@ package clean
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 )
 
@@ -213,11 +214,10 @@ func (st *jpegState) appSegmentICC(j *job, out []byte, marker byte, body []byte)
 func jpegScanEnd(data []byte, start int) int {
 	i := start
 	for i < len(data) {
-		k := bytes.IndexByte(data[i:], 0xFF)
-		if k < 0 || i+k+1 >= len(data) {
+		i = nextFF(data, i)
+		if i+1 >= len(data) {
 			return len(data)
 		}
-		i += k
 		n := data[i+1]
 		switch {
 		case n == 0x00, n >= 0xD0 && n <= 0xD7:
@@ -229,6 +229,26 @@ func jpegScanEnd(data []byte, start int) int {
 		}
 	}
 	return len(data)
+}
+
+// nextFF returns the index of the first 0xFF byte at or after i, or len(data)
+// if there is none. It reads eight bytes at a time and only looks byte by byte
+// inside a word that holds a 0xFF: most of an entropy-coded scan has none, and
+// one 64-bit load is much cheaper than eight byte loads in the WebAssembly build.
+func nextFF(data []byte, i int) int {
+	n := len(data)
+	for i+8 <= n {
+		x := binary.LittleEndian.Uint64(data[i:]) ^ ^uint64(0)
+		// Exact test for a zero byte in x, which is a 0xFF byte in data.
+		if (x-0x0101010101010101)&^x&0x8080808080808080 != 0 {
+			break
+		}
+		i += 8
+	}
+	for i < n && data[i] != 0xFF {
+		i++
+	}
+	return i
 }
 
 // readMarker reads the marker at pos, skipping fill bytes (0xFF). It returns the
