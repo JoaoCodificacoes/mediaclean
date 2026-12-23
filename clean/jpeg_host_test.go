@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/JoaoCodificacoes/mediaclean/internal/hostfn"
 )
 
 var updateScanGolden = flag.Bool("update", false, "rewrite clean/testdata/scan_ff_vectors.txt")
@@ -82,7 +84,7 @@ func scanVectors() []struct {
 }
 
 // scanSpec is the reference answer: the first offset at or after start that is
-// 0xFF followed by a byte other than 0x00 and a restart marker, or len(data).
+// 0xFF followed by a byte other than 0x00, 0xFF and a restart marker, or len(data).
 func scanSpec(data []byte, start int) int {
 	for k := start; k < len(data); k++ {
 		if isScanCandidate(data, k) {
@@ -121,8 +123,8 @@ func TestScanGoldenVectors(t *testing.T) {
 // withHost installs f as the host scan for the duration of the test.
 func withHost(t *testing.T, f func(p []byte) int) {
 	t.Helper()
-	SetHostScanFF(f)
-	t.Cleanup(func() { SetHostScanFF(nil) })
+	hostfn.ScanFF = f
+	t.Cleanup(func() { hostfn.ScanFF = nil })
 }
 
 // TestScanMatchesSpecWithAndWithoutHost checks the Go search and a correct host
@@ -151,7 +153,7 @@ func TestScanMatchesSpecWithAndWithoutHost(t *testing.T) {
 			withHost(t, f)
 			check(name)
 		}
-		SetHostScanFF(nil)
+		hostfn.ScanFF = nil
 	}
 }
 
