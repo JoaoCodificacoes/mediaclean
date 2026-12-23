@@ -157,7 +157,10 @@ type svgWriter struct {
 	skip       int                 // depth inside a removed subtree; 0 when writing
 	depth      int
 	sawSVG     bool
-	marks      []svgMark // one per written open element
+	// prefixed is set when the root uses a prefix for the SVG namespace. The output
+	// writes SVG names without one, so the root then declares the default namespace.
+	prefixed bool
+	marks    []svgMark // one per written open element
 	// allVars and vars say which custom properties the CSS filter may keep
 	// (see cleanSVG).
 	allVars bool
@@ -319,6 +322,15 @@ func (w *svgWriter) start(t xml.StartElement) error {
 		}
 		w.sawSVG = true
 	}
+	if w.depth == 1 {
+		w.prefixed = t.Name.Space == svgNamespace && scope[""] != svgNamespace
+	} else if w.prefixed && t.Name.Space == "" {
+		// The root names SVG with a prefix, so an element without one is not SVG and
+		// is not drawn. The output has no prefixes, where it would be.
+		w.j.remove(KindUnknownBlock, "SVG element in no namespace", 1)
+		w.skip = 1
+		return nil
+	}
 	if w.removedElement(t) {
 		w.skip = 1
 		return nil
@@ -410,6 +422,9 @@ func (w *svgWriter) removedElement(t xml.StartElement) bool {
 func (w *svgWriter) writeStart(t xml.StartElement) error {
 	w.out.WriteString("<")
 	w.out.WriteString(w.qname(t.Name))
+	if w.depth == 1 && w.prefixed {
+		w.out.WriteString(` xmlns="` + svgNamespace + `"`)
+	}
 	for _, a := range t.Attr {
 		value, keep, err := w.attribute(a)
 		if err != nil {
