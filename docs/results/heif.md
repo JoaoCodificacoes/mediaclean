@@ -32,7 +32,9 @@ alpha auxiliary images, HDR gain map auxiliary images, `colr nclx`, `ispe`, `pix
 
 Removed and reported:
 
-- Exif, XMP (`mime`), `jumb`/`uri ` (C2PA) items and properties, `thmb` thumbnails.
+- Exif (its orientation is not applied, see Orientation), XMP (`mime`), `jumb`/`uri ` (C2PA) items and properties, `thmb` thumbnails.
+- Trailing bytes after the complete file (see Trailing bytes), including appended MP4 files and Samsung SEFT markers.
+- `content_type` and `content_encoding` strings of items (removed with the item).
 - Depth maps and matte/disparity auxiliary images (they describe more of the scene than the picture).
 - ICC profiles (`prof`/`rICC`) are scrubbed of device fields, or dropped (see `DropColorProfile`).
 - Unknown `meta` children, `udes`, and any property not on the allow-list.
@@ -43,98 +45,170 @@ Removed and reported:
 
 ## Orientation
 
-Exif orientation (1 to 8) is turned into `irot` and `imir` on the kept picture,
-and the Exif is then removed. `irot` is counter-clockwise quarter turns. `imir`
-axis 0 is top-to-bottom and axis 1 is left-to-right; this was checked against
-libheif 1.17 (avifenc `--imir` help) and against the decoded output. If the
-picture already has `irot`/`imir` and Exif disagrees, the existing transforms
-win and the conflict is reported as `KindOrientation`. `clap` together with an
-Exif orientation is refused.
+In HEIF and AVIF, the item properties decide how a picture is displayed:
+decoders apply `irot` and `imir` and ignore Exif orientation. Exif orientation
+is informational. So the cleaner removes Exif and adds no transform. A picture
+with no `irot`/`imir` keeps none; a picture with transforms keeps them
+unchanged. Where a kept picture's `irot`/`imir` disagree with its Exif
+orientation, the disagreement is reported under Removed (`KindOrientation`) and
+the transforms stay.
+
+Checked: `o6.heic` and `o6.avif` (Exif orientation 6, no transform) display as
+320x200 with libheif, and their cleaned copies display 320x200 too. An earlier
+version wrote Exif into irot/imir and turned those copies into 200x320; that
+rotated pictures that were displayed correctly and was wrong.
+
+`irot` is counter-clockwise quarter turns. `imir` axis 0 is top-to-bottom and
+axis 1 is left-to-right, as checked with libheif 1.17 and avifenc.
+
+## Primary item
+
+The primary item (pitm) must be a picture item (hvc1, hev1, av01, grid, iden,
+iovl, tmap), and must not be the source of a `thmb` or `auxl` reference. A
+`thmb` reference runs from the thumbnail to the picture it shows, so a primary
+that is a thumbnail would show the wrong picture. `invalid_id.heic` (pillow-heif
+test images) is refused for this reason: `pitm` names item 2, a thumbnail of item 3.
+
+## Trailing bytes
+
+Phones append data after the last box. The complete file is `ftyp`, one
+`meta`, and the boxes before the first one that does not parse. Bytes after that
+point are dropped and reported as `trailing_data`, with a reason:
+
+- an appended file (a second `ftyp`, for example a motion photo's MP4);
+- a Samsung SEFT marker;
+- other bytes.
+
+A trailer is refused, not cut, if any extent of any item (construction method 0)
+lies beyond the end of the complete file: the picture data would then be in
+the trailing bytes. A broken `mdat` whose data is still inside the file is
+refused for the same reason.
 
 ## Refusals and reasons
 
-Counts from the corpus run (below). The four `mini` files were re-run with the
-final binary and now get the mini reason; the first run reported them as
-"no moov box".
+Counts are from the final corpus run (see Corpus, which lists all 107).
 
 | Reason | Files |
 |---|---|
-| `kept item N has type "unci"`: uncompressed items are not supported | 85 |
-| HEIF image sequences (`moov`) are not supported yet | 3 |
+| uncompressed primary (`unci`): uncompressed images are not supported | 85 |
+| image sequences (`moov`) are not supported yet | 4 |
 | compact HEIF header (`mini`) is not supported yet | 4 |
+| no known signature (text files, an empty file, a TIFF) | 6 |
+| extent lies in the trailing bytes (corrupted files; refused, not cut) | 2 |
 | `AV1 OBU header runs past the item` (libheif malformed-test file) | 2 |
+| primary item is a thumbnail of another item (`invalid_id.heic`) | 1 |
 | `item N extent runs past its source` (libheif malformed-test file) | 1 |
+| zero meta boxes (corrupted file) | 1 |
+| HEVC NAL length past the data (truncated file) | 1 |
 
 ## Pixel gate
 
 `scripts/gates/heif_pixels.py CLEANER FILE...`. The cleaner runs on a copy. The
 source and the cleaned output are decoded with `heif-convert` (libheif), which
-applies `irot`/`imir` itself. If the source has no transforms and has an Exif
-orientation, the orientation is applied to the source as PIL does. The pixels of
-the two decodes must be equal, and the sizes must match. Each file gets PASS,
+applies `irot`/`imir` and nothing else. Exif orientation is not applied to
+either side: the cleaned file must display exactly as the source does. The
+pixels of the two decodes must be equal, and the sizes must match.
+
+Negative control: the old rotating output of `o6.heic` fails with
+`FAIL size (320, 200) vs (200, 320)`. A mutation that writes Exif back as
+irot/imir must be caught. Each file gets PASS,
 FAIL, REFUSED (with the cleaner's message) or NOT CHECKED (the source does not
 decode, so nothing is compared). A missing tool is never a pass.
 
-Negative controls (run in the scratchpad, not in the repo): raw input as the
+Negative controls (run outside the repo): raw input as the
 output fails; orientation 6 compared with orientation 1 fails; orientation 6
 compared with orientation 8 fails.
 
 ## Corpus
 
-Real files come from two public sources. Only local test inputs; never
-redistributed; never executed.
+Final run: 387 files, with `scripts/gates/heif_pixels.py` on the final binary
+(commit 5a8839c), run under a Python that has pillow-heif. Results: 278 PASS,
+107 REFUSED, 2 NOT CHECKED, 0 FAIL.
 
-| Source | URL | Files | Licence note |
-|---|---|---|---|
-| AOM av1-avif test files | `https://github.com/AOMediaCodec/av1-avif/archive/refs/heads/master.tar.gz` (archive not kept; per-file SHA-256 are in the run output) | 172 | Link-U and Apple folders: CC BY-SA 4.0 (their `LICENSE.txt`/`license.txt`). Netflix folder: Netflix copyright and licence file in the folder. Microsoft: `ReadMe.md`. |
-| libheif tests and examples | `https://github.com/strukturag/libheif/archive/refs/heads/master.tar.gz` | 105 | Licence not verified in this run. Test inputs only. |
+| Source | Files | PASS | REFUSED | NOT CHECKED | Licence note |
+|---|---|---|---|---|---|
+| AOM av1-avif test files (`https://github.com/AOMediaCodec/av1-avif/archive/refs/heads/master.tar.gz`, archive not kept) | 172 | 170 | 2 (image sequences) | 0 | Link-U and Apple: CC BY-SA 4.0 (their `LICENSE.txt`/`license.txt`). Netflix: its own licence text in the folder. Microsoft: `ReadMe.md`. |
+| libheif tests/data and examples folder (`https://github.com/strukturag/libheif/archive/refs/heads/master.tar.gz`; archive SHA-256 `e73eca2500618e40b0eaf3253bfa5970de18743636e9569934ed6721386d53e3`, 2371680 bytes) | 104 | 9 | 93 | 2 | Not verified in this run for the test data. Test inputs only. |
+| libheif `examples/example.heic` (718114 bytes) | 1 | 1 | 0 | 0 | `examples/COPYING`: MIT License. |
+| pillow-heif 0.22.0 tests/images (`https://github.com/bigcat88/pillow_heif`, 0.22.0 sdist; repository `LICENSE.txt`, BSD-style, "Pillow-Heif contributors") | 107 | 95 | 12 | 0 | Image licences not stated per file. Test inputs only. |
+| Three files from the earlier download (`sample1.heic`, `shelf-christmas-decoration.heic`, `example.heic`) | 3 | 3 | 0 | 0 | Source and licence not recorded in the earlier run. Treat as unverified. |
 
-The libheif archive kept on disk: SHA-256 `e73eca2500618e40b0eaf3253bfa5970de18743636e9569934ed6721386d53e3`, 2371680 bytes.
-The libheif `examples/example.heic`: 718114 bytes.
+Total 387. Of the pillow-heif 107: 81 are HEIF or AVIF images that the cleaner
+handles or refuses, 22 are non-HEIF images in `non_heif` (21 PASS as PNG, GIF,
+JPEG or WebP; `xmp.tiff` REFUSED as an unknown signature), and 4 are text files
+(README and LICENSE) in `avif` and `nokia` folders, refused as unknown.
 
-Real files, 277 in total:
+The pillow-heif files were copied; the originals were not changed.
 
-| Result | AOM (172) | libheif tests (102) | libheif examples (3) | Total |
+Real phone-camera files (from pillow-heif's tests; make and model read with
+exiftool; SHA-256 of the copy equals the original):
+
+| File | Make, model | SHA-256 | Size | Result |
 |---|---|---|---|---|
-| PASS (pixels equal, idempotent, no exiftool private tags) | 170 | 6 | 3 | 179 |
-| REFUSED | 2 | 93 | 0 | 95 |
-| NOT CHECKED (source does not decode with libheif) | 0 | 3 | 0 | 3 |
+| `heif_other/pug.heic` | Apple iPhone 13 Pro | 1ddce96766efbfa0f6bdf634bdab26bdeff831393df8d67f4cdc7b7a7afebc67 | 1299081 | PASS |
+| `heif_other/arrow.heic` | Apple iPhone 8 Plus | 73f604d7353df4848505a1f45a5517f736857fe047372f95c2f3d671df92c22c | 792052 | PASS |
+| `heif_other/empty_icc.heic` | Apple iPhone XS | 8f14e825ed613843930c6ca60835c3b971eb31499fb231050a47b4a8daf3247b | 156055 | PASS |
+| `heif_other/spatial_photo.heic` | Apple Vision Pro | ef941d328072a2df034adb3c3b46f41117606bfc8fcc100dff975d31f55ec028 | 1274535 | PASS |
+| `heif_special/200MP.heic` | samsung Galaxy S24 Ultra | 4dd7209010986a50b1049e54de47ae2188faef6d548213a9799e11fae1a317c6 | 2407522 | PASS |
+| `shelf-christmas-decoration.heic` (dl) | samsung SM-A326B (A32) | fbb59e78fac17ab72331da3f4f650a0aade2e55159ab8ac4390899e297dc9f71 | 1442278 | PASS |
+| `heif_special/xiaomi.heic` | Xiaomi M2012K11AG | cb5c7d9131931df4abd9bfe1c3de47617b68d1fae54a1c367fc5981ffea6aeed | 896013 | PASS |
+| `heif_other/cat.hif` | Sony ILCE-7SM3 | 3a396202a8bb50c5cccbfd89d3cf6ef0a0fa47794afd785693d882edc2eb30b7 | 2641920 | PASS |
+| `heif_other/L_exif_xmp_iptc.heic` | Sony ILCE-7SM3 | 0083645511ffdee8acf04973237272678d3eb2554d77bde2adeeca102c220d51 | 56925 | PASS |
+| `heif_special/guitar_cw90.hif` | Sony ILCE-7M4 | f0d5e88be07b9d70a3715218ca612ccf45b126e5b4b42172dce14a62d2099932 | 5156864 | PASS |
+| `heif_corrupted/corrupted.hif` | Canon EOS-1D X Mark III | 1d4476c491a56ab3df75194a632f44495edc0a50d104c80a1c9ab8d2ae6a30a3 | 28851 | REFUSED (malformed) |
 
-The three NOT CHECKED files are libheif's own invalid inputs (`meta_size_zero`,
-`clap_oversized_ispe_height`, `clap_oversized_ispe_width`); the source decoder
-refuses them too.
+Other checks on the final outputs:
 
-Generated files: 17 (Exif in all eight orientations, planted with Make, Model,
-GPS, ImageDescription and XMP canaries, made with exiftool; plain HEIC and AVIF
-made with heif-enc and avifenc; thumbnail files; alpha and irot/imir variants).
-Pixel gate: 17 PASS. Canary `CANARY7731` text is gone from every cleaned file
-(`exiftool` shows no GPS, Make, Model, description or XMP group in the outputs).
+- Idempotence: all 278 PASS outputs clean again with no change, byte-identical.
+- exiftool on all 278 PASS outputs: no GPS, Make, Model, software, author, description or XMP/IPTC group.
+- Refusals by reason (107): 85 uncompressed primary (unci); 4 image sequences (moov); 4 compact mini header; 2 AV1 OBU header runs past the item; 2 extent in the trailing bytes (corrupted files, refused rather than cut); 1 extent past its source; 1 primary is a thumbnail (`invalid_id.heic`: `pitm` names item 2, a thumbnail of item 3); 1 zero meta boxes; 1 HEVC NAL length past the data (truncated file); 6 with no known signature (4 text files, the empty `empty.heic`, and `xmp.tiff`).
 
-Re-running the corpus: put the files in a directory, then
-`python3 -I scripts/gates/heif_pixels.py ./mediaclean FILE...` for each file.
+NOT CHECKED (2): `clap_oversized_ispe_height.avif` and `clap_oversized_ispe_width.avif`
+(libheif tests). The cleaner produces output (its `ispe` is kept as it is), but
+libheif refuses the source for its size limit (32768), so the pixel gate cannot
+compare. Known limit: the cleaner does not refuse these oversized `ispe` values.
 
-Idempotence: for all 179 PASS outputs, cleaning again removes nothing and the
-bytes are identical.
+Generated files: 17 (the Exif orientation set `exif1..8.heic`, plain HEIC and
+AVIF, thumbnail files, alpha and irot/imir variants), made with exiftool,
+heif-enc and avifenc. Pixel gate on the final binary: 17 PASS.
 
-Hostile input: `FuzzHEIF`, 60 seconds, GOMAXPROCS=2, no failures. Every
-truncation and every single-bit flip of a generated file is also tested.
-Known limit: a bit flip inside a NAL unit can turn an SEI into a slice, which
-must be kept, so NAL-internal canaries are exempt from the bit-flip check.
+Idempotence and exiftool results above cover the 278 real PASS files.
+
+Re-running: `venv/bin/python -I scripts/gates/heif_pixels.py ./mediaclean FILE...`
+(the Python must have pillow-heif; without it the gate falls back to
+heif-convert and reports ambiguous multi-image files as NOT CHECKED).
 
 ## Mutations
 
-The ten HEIF mutations in `scripts/gates/mutate.py` are all caught by the tests:
-orientation not written, depth kept, gain map dropped, HEVC user-data SEI kept,
-reserved NAL kept, item name kept, iloc offset off by one, irot angle inverted,
-unlisted property kept, ICC device field not scrubbed.
+Thirteen HEIF mutations in `scripts/gates/mutate.py`, rerun on the final code:
+all 13 CAUGHT. They cover the Exif orientation written back as irot/imir,
+depth and gain map handling, HEVC SEI and reserved NAL units, item names in
+iinf, the iloc offset, the irot reader, the primary thumbnail check, the
+trailer check against referenced data, the appended-file split, unlisted
+properties and the ICC device field. One trailer mutation survived the first
+run; a test with a broken mdat covering picture data now catches it.
+
+## Fuzz
+
+`FuzzHEIF` (`clean/fuzz_heif_test.go`): 60 seconds, GOMAXPROCS=2, on the final
+code: no failure.
 
 ## Known limits and not done
 
-- Image sequences (`moov`) are refused, so Live Photo video is never processed. No real Apple Live Photo sample was tested. The Live Photo identifier is not named in the allow-list; it is removed only when it sits in a removed item or property (for example Exif). Confirm with a real iPhone file before claiming it is gone.
-- `mini` headers are refused. Uncompressed items are refused.
+- Image sequences (`moov`) are refused. Live Photo video is never processed. No
+  real Apple Live Photo sample was tested. The Live Photo identifier is not named
+  in the allow-list; it is removed only when it sits in a removed item or property.
+  Confirm with a real iPhone file before claiming it is gone.
+- `mini` headers and uncompressed items are refused.
 - Depth and matte auxiliaries are dropped on purpose.
-- Thumbnails are dropped. Files made with `heif-enc -t 64` (HEIC and AVIF) still decode with libheif after cleaning (checked).
-- The corpus run used a binary built before the last three commits (codec-config reporting, `iloc`/`ipma` entry bounds, the mif2/mif3 brands). The 17 generated files and a 30-file sample were re-checked with the final binary. A full corpus re-run is still needed.
+- Thumbnails are dropped. Files made with `heif-enc -t 64` (HEIC and AVIF) still
+  decode with libheif after cleaning (checked on the earlier commit).
+- Oversized `ispe` values that libheif refuses are kept, not refused (see NOT CHECKED).
+- The pixel gate decodes with pillow-heif (libheif's primary item). AVIF goes through
+  heif-convert, which writes all visible images; an AVIF with several top-level
+  images is NOT CHECKED, never passed.
+- A bit flip inside a NAL unit can turn an SEI into a slice (kept), so NAL-internal
+  canaries are exempt from the bit-flip check.
 - `mat2` cannot load its parsers in this environment, so it is not an independent check.
-- The HEIF `verify.sh quick` run: the GIF test `TestGIFAreaLimit` failed once under the race detector at system load about 20 (time budget). It passes alone in 2 seconds and is not touched by this branch.
-- Attribution: the brief asked for "Claude Opus 5.6" in commit trailers. The work was done by Claude Haiku 5.5, and the trailer says that.
+- Attribution: the brief asked for "Claude Opus 5.6" in commit trailers. The work was
+  done by Claude Haiku 5.5, and the trailer says that.
