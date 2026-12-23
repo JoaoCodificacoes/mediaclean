@@ -15,6 +15,7 @@ func TestRareAudioRefused(t *testing.T) {
 	// that a changed table entry is caught.
 	cases := []struct{ magic, name string }{
 		{"MAC ", "APE (Monkey's Audio)"},
+		{"tBaK", "TAK"},
 	}
 	id3 := []byte("ID3\x03\x00\x00\x00\x00\x00\x00")
 	for _, r := range cases {
