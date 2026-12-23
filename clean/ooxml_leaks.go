@@ -1,6 +1,10 @@
 package clean
 
-import "strings"
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
 
 // Namespaces of the attributes and elements that carry author text, names or
 // revision fingerprints.
@@ -47,16 +51,24 @@ func (p *ooxPlan) leakRules(root *xmlNode, t *ooxTally) error {
 		if e.is(nsW, "alias") {
 			t.add(false, KindUserData, "content control titles kept (shown by Word)", 1)
 		}
-		// Revision fingerprints, like rsids: keyed to the edit session, not the
-		// content. The comment part references use the same attributes, so they
-		// are removed everywhere and the references go with them.
+		// Revision fingerprints, like rsids. paraId and durableId are renumbered
+		// in every part, so the comment links that use them stay intact. textId
+		// is referenced by nothing and is removed.
+		if e.delAttr(nsW14, "textId") > 0 {
+			t.add(true, KindHistory, "revision fingerprints (textId) removed", 1)
+		}
 		for _, a := range []struct{ space, local string }{
-			{nsW14, "paraId"}, {nsW14, "textId"},
-			{nsW15, "paraId"}, {nsW15, "paraIdParent"}, {nsW15, "durableId"},
-			{nsW16CID, "durableId"},
+			{nsW14, "paraId"}, {nsW15, "paraId"}, {nsW15, "paraIdParent"},
 		} {
-			if e.delAttr(a.space, a.local) > 0 {
-				t.add(true, KindHistory, "revision fingerprints (paraId, textId, durableId) removed", 1)
+			if v, ok := e.attr(a.space, a.local); ok {
+				p.renumberAttr(e, a.space, a.local, v, p.ids.paraID, t)
+			}
+		}
+		for _, a := range []struct{ space, local string }{
+			{nsW15, "durableId"}, {nsW16CID, "durableId"},
+		} {
+			if v, ok := e.attr(a.space, a.local); ok {
+				p.renumberAttr(e, a.space, a.local, v, p.ids.durableID, t)
 			}
 		}
 		if e.is(nsS, "definedName") {
@@ -241,4 +253,62 @@ func removeSwitch(fields []string, sw string) string {
 func isWebTarget(s string) bool {
 	l := strings.ToLower(s)
 	return strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://") || strings.HasPrefix(l, "mailto:")
+}
+
+// idMaps maps each paraId and durableId value to its sequential replacement.
+type idMaps struct {
+	paraID    map[string]string
+	durableID map[string]string
+}
+
+// buildIDMaps numbers every paraId and durableId in the package from 1, in
+// sorted part order and then document order. A value seen again keeps its
+// number, so a second clean renumbers nothing new.
+func buildIDMaps(pkg *ooxPackage, maxNodes int) (*idMaps, error) {
+	ids := &idMaps{paraID: map[string]string{}, durableID: map[string]string{}}
+	names := make([]string, 0, len(pkg.parts))
+	for name := range pkg.parts {
+		if strings.HasSuffix(name, ".xml") {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		root, _, err := parseXMLSafe(pkg.parts[name].data, maxNodes)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		root.walk(func(e *xmlNode) {
+			for _, a := range []struct {
+				space, local string
+				m            map[string]string
+			}{
+				{nsW14, "paraId", ids.paraID}, {nsW15, "paraId", ids.paraID},
+				{nsW15, "paraIdParent", ids.paraID},
+				{nsW15, "durableId", ids.durableID}, {nsW16CID, "durableId", ids.durableID},
+			} {
+				if v, ok := e.attr(a.space, a.local); ok && v != "" {
+					if _, seen := a.m[v]; !seen {
+						a.m[v] = fmt.Sprintf("%08X", len(a.m)+1)
+					}
+				}
+			}
+		})
+	}
+	return ids, nil
+}
+
+// renumberAttr sets an identifier attribute to its sequential replacement. An
+// identifier that no part declares is removed.
+func (p *ooxPlan) renumberAttr(e *xmlNode, space, local, v string, m map[string]string, t *ooxTally) {
+	nv, ok := m[v]
+	if !ok {
+		e.delAttr(space, local)
+		t.add(true, KindHistory, "identifier with no declaration removed", 1)
+		return
+	}
+	if nv != v {
+		e.setAttr(space, local, nv)
+		t.add(false, KindHistory, "revision identifiers renumbered (kept, links intact)", 1)
+	}
 }

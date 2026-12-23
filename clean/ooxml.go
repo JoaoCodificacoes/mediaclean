@@ -121,6 +121,7 @@ type ooxDecision struct {
 
 // ooxPlan carries one cleaning run of an Office package.
 type ooxPlan struct {
+	ids     *idMaps
 	j       *job
 	pkg     *ooxPackage
 	info    ooxMainType
@@ -155,8 +156,13 @@ func cleanOOXML(j *job, data []byte, arc *zipArchive) ([]byte, error) {
 		return nil, fmt.Errorf("%w: Office document type %q", ErrUnsupported, pkg.parts[mainName].ct)
 	}
 	j.format = info.format
+	ids, err := buildIDMaps(pkg, j.opts.MaxEntries*50)
+	if err != nil {
+		return nil, err
+	}
 	p := &ooxPlan{
 		j:         j,
+		ids:       ids,
 		pkg:       pkg,
 		info:      info,
 		main:      mainName,

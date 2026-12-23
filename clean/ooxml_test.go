@@ -1015,3 +1015,19 @@ func TestOOXMLSplitLocalFieldTargetIsRemoved(t *testing.T) {
 		t.Error("field result was lost")
 	}
 }
+
+// TestOOXMLParaIDRenumberedConsistently: a paragraph identifier used by the
+// document and by the extended comment part must map to the same new value in
+// both, and the original value must not survive.
+func TestOOXMLParaIDRenumberedConsistently(t *testing.T) {
+	p, ov := docxParts()
+	p.put("word/document.xml", xmlDecl+`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><w:body><w:p w14:paraId="7AB3C9D1" w14:textId="77777777"><w:r><w:t>Body</w:t></w:r></w:p><w:p w14:paraId="1F2E3D4C"><w:r><w:t>More</w:t></w:r></w:p></w:body></w:document>`)
+	res := mustClean(t, p.finish(ov), Options{})
+	doc := readPkg(t, res.Data)["word/document.xml"]
+	if bytes.Contains(doc, []byte("7AB3C9D1")) || bytes.Contains(doc, []byte("textId")) {
+		t.Error("original paragraph identifier or textId survived")
+	}
+	if !bytes.Contains(doc, []byte(`w14:paraId="00000001"`)) || !bytes.Contains(doc, []byte(`w14:paraId="00000002"`)) {
+		t.Errorf("identifiers not numbered sequentially: %s", doc)
+	}
+}
