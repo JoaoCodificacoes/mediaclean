@@ -174,6 +174,14 @@ func pdfPredict(parms *pdfDict, data []byte) ([]byte, error) {
 	}
 	rowBytes := int((colors*bpc*cols + 7) / 8)
 	bpp := int((colors*bpc + 7) / 8)
+	// A row longer than the data is one short row; capping keeps the rows from
+	// allocating far more memory than the input holds.
+	if rowBytes > len(data) {
+		rowBytes = len(data)
+	}
+	if rowBytes < 1 {
+		return data, nil
+	}
 	if pred == 2 {
 		if bpc != 8 {
 			return nil, fmt.Errorf("%w: TIFF predictor with %d bits", ErrUnsupported, bpc)

@@ -189,6 +189,9 @@ func (f *pdfFile) readTable(lx *pdfLexer) (*pdfDict, error) {
 	// least a few input bytes, so the table size is bounded by the file size.
 	tick := pdfNoTick
 	tickEntry := f.j.tick
+	// The table's entries are merged after the trailer is read: in a hybrid
+	// file the table marks compressed objects free and XRefStm places them.
+	table := map[int]pdfEntry{}
 	for {
 		lx.skip()
 		if bytes.HasPrefix(lx.b[lx.p:], []byte("trailer")) {
@@ -227,13 +230,10 @@ func (f *pdfFile) readTable(lx *pdfLexer) (*pdfDict, error) {
 				return nil, errPDFSyntax
 			}
 			num := int(int64(s) + k)
-			if _, done := f.entries[num]; done {
-				continue
-			}
 			if string(tv) == "n" && o > 0 {
-				f.entries[num] = pdfEntry{kind: 1, off: int(o)}
+				table[num] = pdfEntry{kind: 1, off: int(o)}
 			} else {
-				f.entries[num] = pdfEntry{kind: 0}
+				table[num] = pdfEntry{kind: 0}
 			}
 		}
 	}
@@ -252,6 +252,11 @@ func (f *pdfFile) readTable(lx *pdfLexer) (*pdfDict, error) {
 			if st, ok := obj.(*pdfStream); ok {
 				f.readXRefStream(st)
 			}
+		}
+	}
+	for num, e := range table {
+		if _, done := f.entries[num]; !done {
+			f.entries[num] = e
 		}
 	}
 	return d, nil

@@ -507,6 +507,8 @@ func (c *pdfCleaner) dict(d *pdfDict, ctx string, depth int, isStream bool) (*pd
 			hint = "names"
 		case ctx == "catalog" && key == "AcroForm":
 			hint = "acroform"
+		case ctx == "thread" && key == "I":
+			hint = "info"
 		case key == "Contents" || key == "CharProcs":
 			c.markContent(d.vals[key])
 		}
@@ -542,9 +544,6 @@ func refineContext(d *pdfDict, ctx string) string {
 	}
 	if isActionDict(d) {
 		return "action"
-	}
-	if ctx == "thread" && d.has("Title") {
-		return "info"
 	}
 	return ctx
 }
@@ -593,6 +592,9 @@ func (c *pdfCleaner) reportKept(ctx string, d *pdfDict) {
 		if d.has("OCProperties") {
 			c.j.keep(KindHidden, "optional content groups kept (layer names are visible text)", 1)
 		}
+	}
+	if d.has("V") && d.name("FT") != "" && !c.j.opts.RemoveHiddenContent {
+		c.j.keep(KindUserData, "form field values kept (RemoveHiddenContent refuses files with forms)", 1)
 	}
 	if d.name("Type") == "StructElem" {
 		if d.has("ActualText") && !c.j.opts.RemoveHiddenContent {
