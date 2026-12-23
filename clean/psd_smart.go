@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
-	"unicode/utf16"
 )
 
 // Smart objects and placed layers. Four tagged blocks refer to a file or carry a
@@ -71,8 +69,25 @@ var psdSmartChildKeys = map[string]map[string]bool{
 // global types are not on the list.
 var psdSmartValueTypes = keySet([]string{"Objc", "VlLs", "ObAr", "doub", "UntF", "UnFl", "long", "bool", "enum", "TEXT"})
 
-// psdGUID is the shape of an ID: 8-4-4-4-12 hexadecimal digits.
-var psdGUID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+// psdIsGUID is the shape of an ID: 8-4-4-4-12 hexadecimal digits.
+func psdIsGUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case i == 8 || i == 13 || i == 18 || i == 23:
+			if c != '-' {
+				return false
+			}
+		case c >= '0' && c <= '9', c >= 'a' && c <= 'f', c >= 'A' && c <= 'F':
+		default:
+			return false
+		}
+	}
+	return true
+}
 
 // psdSmartState collects the IDs kept by one block's check.
 type psdSmartState struct {
@@ -95,7 +110,7 @@ func psdCheckSmart(j *job, key string, blk []byte, where string) error {
 		return fmt.Errorf("%w: %s %s block cannot be checked: %v", ErrUnsupported, where, key, err)
 	}
 	for _, id := range st.ids {
-		j.keepValue(KindStructure, fmt.Sprintf("%s %s placed-object ID kept, matches the embedded file", where, key), id)
+		j.keepText(KindStructure, fmt.Sprintf("%s %s placed-object ID kept, matches the embedded file", where, key), id)
 	}
 	j.keep(KindStructure, fmt.Sprintf("%s %s smart object descriptor (every key and value checked)", where, key), 1)
 	return nil
@@ -151,7 +166,7 @@ func psdCheckPlacedHeader(blk []byte, st *psdSmartState) (int, error) {
 		return 0, smartRefusal{msg: fmt.Sprintf("placed layer ID has length %d, not a 36-character GUID", n)}
 	}
 	id := string(blk[9 : 9+n])
-	if !psdGUID.MatchString(id) {
+	if !psdIsGUID(id) {
 		return 0, smartRefusal{msg: fmt.Sprintf("placed layer ID %q is not a GUID", id)}
 	}
 	st.ids = append(st.ids, id)
@@ -303,19 +318,25 @@ func psdCheckText(b []byte, pos int, key string, st *psdSmartState) (int, error)
 		return 0, err
 	}
 	n := int(binary.BigEndian.Uint32(b[pos : pos+4]))
-	units := make([]uint16, n)
-	for i := range units {
-		units[i] = binary.BigEndian.Uint16(b[pos+4+2*i:])
+	// Text is ASCII for a GUID: a unit above 127 cannot be part of one, so the
+	// loop stops there and the value is refused below.
+	text := make([]byte, 0, n)
+	for i := 0; i < n; i++ {
+		u := binary.BigEndian.Uint16(b[pos+4+2*i:])
+		if u > 127 {
+			text = append(text, '?')
+			continue
+		}
+		text = append(text, byte(u))
 	}
-	text := string(utf16.Decode(units))
 	if len(text) > 0 && text[len(text)-1] == 0 {
 		text = text[:len(text)-1]
 	}
-	if !psdGUID.MatchString(text) {
+	if !psdIsGUID(string(text)) {
 		return 0, smartRefusal{msg: fmt.Sprintf("text value of key %q is not a GUID", key)}
 	}
 	if key == "Idnt" || key == "placed" {
-		st.ids = append(st.ids, text)
+		st.ids = append(st.ids, string(text))
 	}
 	return end, nil
 }

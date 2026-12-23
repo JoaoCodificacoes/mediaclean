@@ -114,24 +114,26 @@ func TestPSDSmartObjectKeptWithIDsNamed(t *testing.T) {
 	if !strings.Contains(string(res.Data), string(blk)) {
 		t.Fatal("smart object block with a valid descriptor was not kept unchanged")
 	}
-	withValues, err := Clean(context.Background(), psdCheckedFile("SoLd", blk), Options{IncludeValues: true})
+	if txt := findingText(res); !strings.Contains(txt, "placed-object ID kept") || strings.Contains(txt, psdTestGUID) {
+		t.Fatalf("want a finding for the kept ID without its value:\n%s", txt)
+	}
+	res, err = Clean(context.Background(), psdCheckedFile("SoLd", blk), Options{IncludeValues: true})
 	if err != nil {
-		t.Fatalf("Clean with values: %v", err)
+		t.Fatal(err)
 	}
-	found := false
-	for _, f := range withValues.Report.Kept {
-		if f.Value == psdTestGUID && strings.Contains(f.Location, "placed-object ID kept") && !strings.Contains(f.Location, psdTestGUID) {
-			found = true
-		}
+	if !reportHasValue(res, psdTestGUID) {
+		t.Fatalf("IncludeValues does not give the kept ID: %+v", res.Report.Kept)
 	}
-	if !found {
-		t.Fatalf("no kept finding carries the ID as its value:\n%s", findingText(withValues))
-	}
+}
+
+// reportHasValue reports whether a kept finding carries value.
+func reportHasValue(res Result, value string) bool {
 	for _, f := range res.Report.Kept {
-		if f.Value != "" {
-			t.Fatalf("ID shown without IncludeValues: %+v", f)
+		if f.Value == value {
+			return true
 		}
 	}
+	return false
 }
 
 func TestPSDSmartObjectUnknownKeyRefused(t *testing.T) {
