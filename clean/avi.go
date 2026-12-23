@@ -83,6 +83,7 @@ type aviFix struct {
 // aviStream describes a stream from its strl list.
 type aviStream struct {
 	typ, codec string
+	tag        uint16 // WAVEFORMATEX format tag of an audio stream
 }
 
 // aviWriter rebuilds the file.
@@ -93,7 +94,10 @@ type aviWriter struct {
 	ivals     []aviInterval
 	fixes     []aviFix
 	streams   []aviStream
-	firstMovi int // old position of the first movi list, or -1
+	firstMovi int            // old position of the first movi list, or -1
+	cur       aviStream      // the stream whose strl list is being written
+	frameNew  map[int]uint32 // new header position of a changed frame -> new size
+	notes     map[string]int // findings tallied per file, reported at finish
 }
 
 // cleanAVI rewrites an AVI file.
@@ -157,7 +161,44 @@ func (w *aviWriter) skip(c aviChunk, kind Kind, location string, n int) {
 // keepRange copies the bytes of a chunk, with its header, and records it.
 func (w *aviWriter) keepRange(c aviChunk) {
 	w.ivals = append(w.ivals, aviInterval{oldStart: c.pos, oldEnd: c.end, newStart: len(w.out)})
-	w.out = append(w.out, w.d[c.pos:c.end]...)
+	w.out = append(w.out, w.d[c.pos:c.pos+8+c.size]...)
+	if c.size&1 == 1 {
+		w.out = append(w.out, 0) // the pad byte is written as zero, not copied
+	}
+}
+
+// putHeader writes a chunk with a new payload, in place of the input chunk c.
+func (w *aviWriter) putHeader(c aviChunk, payload []byte) {
+	w.ivals = append(w.ivals, aviInterval{oldStart: c.pos, oldEnd: c.end, newStart: len(w.out)})
+	w.out = append(w.out, c.id...)
+	w.out = binary.LittleEndian.AppendUint32(w.out, uint32(len(payload)))
+	w.out = append(w.out, payload...)
+	if len(payload)&1 == 1 {
+		w.out = append(w.out, 0)
+	}
+}
+
+// frameChunk writes one stream data chunk after its codec's cleaning. A chunk of
+// a stream that has no strl list is malformed.
+func (w *aviWriter) frameChunk(c aviChunk) error {
+	n := aviStreamNumber(c.id)
+	if n >= len(w.streams) {
+		return fmt.Errorf("%w: AVI data chunk %q has no stream list", ErrMalformed, c.id)
+	}
+	payload := w.d[c.pos+8 : c.pos+8+c.size]
+	out, err := w.aviTransformFrame(c.id, w.streams[n], payload)
+	if err != nil {
+		return err
+	}
+	pos := len(w.out)
+	w.putHeader(c, out)
+	if len(out) != c.size {
+		if w.frameNew == nil {
+			w.frameNew = map[int]uint32{}
+		}
+		w.frameNew[pos] = uint32(len(out))
+	}
+	return nil
 }
 
 // begin starts a chunk or list in the output and returns its header position.
@@ -241,9 +282,11 @@ func (w *aviWriter) list(c aviChunk, child func(aviChunk) error) error {
 func (w *aviWriter) hdrlChild(c aviChunk) error {
 	switch {
 	case c.id == "avih":
-		w.keepRange(c)
+		w.aviAvih(c)
 	case c.id == "LIST" && c.typ == "strl":
-		w.streams = append(w.streams, w.aviStreamInfo(c.kids))
+		st := w.aviStreamInfo(c.kids)
+		w.streams = append(w.streams, st)
+		w.cur = st
 		return w.list(c, w.strlChild)
 	case c.id == "LIST" && c.typ == "odml":
 		return w.list(c, func(k aviChunk) error {
@@ -271,8 +314,10 @@ func (w *aviWriter) hdrlChild(c aviChunk) error {
 // strlChild handles a chunk inside a stream list.
 func (w *aviWriter) strlChild(c aviChunk) error {
 	switch c.id {
-	case "strh", "strf":
-		w.keepRange(c)
+	case "strh":
+		return w.aviStrh(c)
+	case "strf":
+		return w.aviStrf(c)
 	case "indx":
 		w.indx(c)
 	case "strn":
@@ -304,6 +349,9 @@ func (w *aviWriter) aviStreamInfo(kids []aviChunk) aviStream {
 			if s.typ == "vids" && len(p) >= 20 {
 				s.codec = string(p[16:20])
 			}
+			if s.typ == "auds" && len(p) >= 2 {
+				s.tag = binary.LittleEndian.Uint16(p[0:2])
+			}
 		}
 	}
 	return s
@@ -315,10 +363,9 @@ func (w *aviWriter) moviChild(c aviChunk) error {
 	case c.id == "LIST" && c.typ == "rec ":
 		return w.list(c, w.moviChild)
 	case aviIsFrameID(c.id):
-		if err := w.frame(c); err != nil {
+		if err := w.frameChunk(c); err != nil {
 			return err
 		}
-		w.keepRange(c)
 	case len(c.id) == 4 && c.id[:2] == "ix":
 		return w.ix(c)
 	case c.id == "IDIT" || c.id == "ISMP":
@@ -364,31 +411,6 @@ func aviIsFrameID(id string) bool {
 // aviStreamNumber returns the stream an id belongs to.
 func aviStreamNumber(id string) int {
 	return int(id[0]-'0')*10 + int(id[1]-'0')
-}
-
-// frame refuses frames whose metadata this version does not remove. A chunk
-// whose stream is not described by a strl list is copied unchanged.
-func (w *aviWriter) frame(c aviChunk) error {
-	n := aviStreamNumber(c.id)
-	if n >= len(w.streams) || w.streams[n].typ != "vids" {
-		return nil
-	}
-	payload := w.d[c.pos+8 : c.pos+8+c.size]
-	switch codec := upperASCII(w.streams[n].codec); {
-	case aviIsMPEG4(codec):
-		if bytesContain(payload, []byte{0, 0, 1, 0xB2}) {
-			return fmt.Errorf("%w: MPEG-4 user data in an AVI frame is not handled", ErrUnsupported)
-		}
-	case aviIsH264(codec):
-		if annexBHasNAL(payload, func(b byte) bool { return b&0x1F == 6 }) {
-			return fmt.Errorf("%w: H.264 SEI in an AVI frame is not handled", ErrUnsupported)
-		}
-	case aviIsHEVC(codec):
-		if annexBHasNAL(payload, func(b byte) bool { t := (b >> 1) & 0x3F; return t == 39 || t == 40 }) {
-			return fmt.Errorf("%w: HEVC SEI in an AVI frame is not handled", ErrUnsupported)
-		}
-	}
-	return nil
 }
 
 func upperASCII(s string) string {
@@ -514,6 +536,7 @@ func (w *aviWriter) finish() error {
 	if err := w.finishIdx1(); err != nil {
 		return err
 	}
+	w.flushNotes()
 	for _, f := range w.fixes {
 		switch f.kind {
 		case 'x':
@@ -538,6 +561,11 @@ func (w *aviWriter) finish() error {
 					return err
 				}
 				binary.LittleEndian.PutUint32(w.out[e:], uint32(abs-newBase))
+				if size, ok := w.frameNew[abs-8]; ok {
+					// The size keeps the non-keyframe flag in its top bit.
+					flag := binary.LittleEndian.Uint32(w.out[e+4:]) & 0x80000000
+					binary.LittleEndian.PutUint32(w.out[e+4:], size|flag)
+				}
 			}
 		}
 	}
@@ -619,6 +647,9 @@ func (w *aviWriter) finishIdx1() error {
 			val = abs - base
 		}
 		binary.LittleEndian.PutUint32(w.out[f.pos+8:], uint32(val))
+		if size, ok := w.frameNew[abs]; ok {
+			binary.LittleEndian.PutUint32(w.out[f.pos+12:], size)
+		}
 	}
 	return nil
 }
