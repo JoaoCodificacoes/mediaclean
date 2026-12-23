@@ -20,21 +20,30 @@ Rebuilt from an allow-list: the `JXL ` signature, `ftyp`, `jxll` and one `jxlc` 
 
 Refused (typed error): a missing signature, a box that overruns the file, two codestreams, `jxlp` parts out of order or missing the last part, a codestream without the FF 0A signature.
 
-### Naked codestream and codestream header (`clean/jxl_header.go`)
-The header is read up to the end of the first frame, then the codestream is kept. A header that carries metadata the cleaner cannot remove is refused:
+### Naked codestream and frame walk (`clean/jxl_header.go`, `clean/jxl_walk.go`)
+The codestream is never rewritten. `jxlWalk` reads the image header, the transform data bundle, then every frame header and its table of contents (TOC) in order. Each frame is followed by the next, byte aligned; the frame with `is_last` ends the codestream. The walk returns that end. A naked codestream keeps the bytes up to the end and lists the rest as trailing (`KindTrailing`). A container's `jxlc` is trimmed to the same end, so trailing bytes inside the box are dropped and listed.
+
+The TOC entry count follows libjxl's `FrameDimensions` and `NumTocEntries`: one entry for a single group and pass, otherwise two plus the DC groups plus groups times passes. Group size is 256 for VarDCT and 128 shifted by the frame's group size for modular frames. The upsampling and the DC level (3 bits per level) are applied before the group count.
+
+Frame types handled: regular, DC (progressive DC), reference-only (patches, including custom-size patches), and skip-progressive. The frame fields follow libjxl's `FrameHeader::VisitFields`: `is_last`, blending, animation duration and timecode (only when the image header has an animation bundle), `save_as_reference`, `save_before_color_transform`, the frame name, the loop filter and the extension selector.
+
+A header that carries metadata the cleaner cannot remove is refused:
 
 | Item | Result |
 |---|---|
-| frame name | refused (ErrUnsupported) |
+| frame name (any frame) | refused (ErrUnsupported) |
 | extra channel name | refused (ErrUnsupported) |
-| embedded ICC profile in the codestream | refused |
+| embedded ICC profile in the codestream | refused, message names ICC |
 | custom white point or custom primaries | refused |
-| header extensions (non-zero extension selector) | refused |
-| intrinsic size, preview, animation | refused |
-| more than one frame, DC frames, reference frames, cropped or offset frames, YCbCr with DC frame | refused |
+| header extensions, loop filter extensions, frame extensions (non-zero selector) | refused |
+| intrinsic size, preview | refused |
+| permuted TOC (entropy-coded permutation) | refused, message names the permutation |
 | extra channels other than Alpha, Depth, SelectionMask, Black and Thermal (SpotColor, CFA, reserved) | refused |
+| a frame layout that does not reach the end of the codestream | refused (unsupported, message says so) |
 
-Read and skipped without refusal: image size, bit depth, orientation, alpha channel flag, YCbCr chroma subsampling bits, colour encoding (colour space, transfer function, rendering intent), tone mapping, blending modes, passes, loop filter.
+Accepted and walked: animations (the animation bundle and per-frame durations are parsed), cropped and offset frames, progressive DC frames, reference-only frames, skip-progressive frames, and orientation (the frame size is the raw size; orientation is kept in the codestream).
+
+Two layout facts were found by walking the cjxl outputs and checked against libjxl's source: the loop filter bundle ends with its own extension selector (`BeginExtensions` in `LoopFilter::VisitFields`), which must be read for every non-default loop filter, and the image header is followed by a transform data bundle (opsin matrix and custom weights) before the byte alignment. Without the first, the parser ends 2 bits early in every non-default loop filter; without the second, the first frame starts at the wrong byte. While the walk was being built, the missing loop filter extension made lossy 40x24 files end after 14 of 379 bytes, and the walk was accepting them. That is the case the exact-end check exists for: a walk that ends before the file end is a misparse, and the cleaner now refuses it or ends exactly.
 
 ## Results
 
@@ -42,22 +51,26 @@ Gate (`python3 -I scripts/gates/jxl_pixels.py BINARY FILE...`): djxl decodes the
 
 | Set | Files | Result |
 |---|---|---|
-| cjxl and libjxl encoder outputs: lossy, lossless, progressive, alpha, gray, orientation (naked and from a JPEG), XMP and JPEG-recompressed containers, libjxl plain | 11 | 11 PASS, 0 FAIL |
-| libjxl encoder output with a frame name (`named_frame_enc.jxl`) | 1 | REFUSED: frame name |
-| libjxl encoder output with an extra channel name (`named_extra_enc.jxl`) | 1 | REFUSED: extra channel name |
-| progressive DC frames (`rgb_dc.jxl`) | 1 | REFUSED: frame type |
+| cjxl outputs from generated PNG and JPEG sources, sizes 1x1 to 1000x750, plus one 5000x4000 lossy file: lossless, lossy (`-d 1`), `-d 0.5`, `-e 1` to `-e 9`, progressive, alpha, gray, patches, JPEG transcode | 125 | 124 PASS, 1 REFUSED (animation, below), walk end equals file length on all 125 accepted files, a one-byte cut is refused on all 125, appended bytes after the codestream are listed as trailing on 124; on the one JPEG transcode container they are refused as a malformed box |
+| progressive DC encodings (`-d 1 --progressive_dc=1/2`, `-p`), sizes 40x24 to 1000x750, RGB, RGBA and gray | 10 | 10 PASS, walk end equals file length on all 10 |
+| coordinator samples (`ph85`, `prog`, `q90`, `al`, `ll`, `ex`, `jpg`, `tail-q90` with 16 trailing bytes, `perm`) and fixtures | 20 | 17 PASS, 3 REFUSED (permuted TOC, frame name, extra channel name), `tail-q90` trailing bytes listed |
+
+Walk checks (`TestJXLFixturesHeaderChecked`, `TestJXLFrameDCWalked`, `TestJXLTOCEntriesDCLevel`, `TestJXLTrailingBytesDropped`, `TestJXLCutCodestreamRefused`): the walk end must equal the codestream length. Not yet covered: animations from GIF or APNG (APNG is refused, see below), and permuted TOCs.
+
+Pixel gate note: a permuted TOC (`perm.jxl`) and animated APNG output are refused, not walked.
 
 The two named fixtures are written by libjxl's own encoder through its C API (`JxlEncoderSetFrameName`, `JxlEncoderSetExtraChannelName`), so the names are valid for djxl and the refusal is checked against the decoder's view of the file.
 
 Header positions: `TestJXLLoopFilterLayouts` checks six loop filter layouts (all default, gaborish off and on, gaborish custom, EPF with sharpness, weight and sigma tables, EPF with sigma only). Each layout is written after a real fixture's header and the parser must end exactly at the expected bit. Layouts come from reading libjxl's `loop_filter.cc`, so this test checks the parser against that reading, not against an independent decoder.
 
-Fuzz: `FuzzJXL`, three runs, each with an empty cache, 60 s: run 1 3,528,911 executions, run 2 3,757,960, run 3 3,856,305. No failure.
+Fuzz: `FuzzJXL`, three runs, each with an empty cache, 60 s: 2,920,018, 2,516,797 and 2,859,547 executions. No failure, no failing input committed.
 
-Mutations (`MUTATE_ONLY="JPEG XL"`): 8 of 8 CAUGHT: Exif kept, unknown box kept, jbrd kept, jxlp part order not checked, frame name not refused, extra channel name not refused, loop filter gaborish flag skipped (caught by `TestJXLLoopFilterLayouts`, which first survived because no test had that layout), YCbCr chroma bits short.
+Mutations (`MUTATE_ONLY="JPEG XL"`): all CAUGHT, including the walk entries: TOC section sizes not summed, last frame not recognised, loop filter extension not read, trailing bytes kept after a naked or container codestream, DC-level TOC count (caught by `TestJXLTOCEntriesDCLevel`).
 
 ## Known limits
-- A naked codestream is kept whole. Bytes after its last section are not located, so trailing data after a naked codestream is kept, not checked. Containers are not affected: their box lengths bound the codestream.
-- Only the first frame is read. A codestream with more frames is refused, not walked.
+- Trailing bytes after the last frame are dropped and listed (`KindTrailing`); this is the walk, not a guess. A codestream that the walk cannot reach to its end is refused.
+- Permuted TOCs are refused. The permutation is entropy coded and was not decoded.
+- APNG animations are refused: their frames carry names. GIF input could not be generated here (the cjxl build reads no GIF), so GIF-sourced animations are not tested.
 - The header end (where the TOC starts) is checked against the fixtures, against the loop filter layout test and against djxl decoding each fixture. It is not checked against an independent parser for every layout. A header-extension bit read in the wrong place could be missed. The current fixtures have none.
 - Frame names and extra channel names are read after the frame's `is_last` flag, with no CanBeReferenced bit for a last frame. This follows libjxl's `frame_header.cc`. Names were confirmed against the encoder's output (refusal at the right place), not against every encoder.
 - Insertion of a name into an existing codestream by bit copying was attempted and does not decode: the TOC starts directly after the frame header (`dec_frame_read.cc`), unaligned, so a rewrite must re-place the TOC bits. That is not implemented; the encoder-written fixtures are used instead.

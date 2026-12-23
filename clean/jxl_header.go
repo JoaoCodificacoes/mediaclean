@@ -2,12 +2,13 @@ package clean
 
 import "fmt"
 
-// JPEG XL codestream header (ISO/IEC 18181-1, as laid out by libjxl's header
+// JPEG XL codestream headers (ISO/IEC 18181-1, laid out as in libjxl's header
 // visitors). The header is bit-packed, least significant bit first. The cleaner
-// does not rewrite the codestream: it only reads the header far enough to find
-// metadata that cannot be removed without re-encoding (frame names, extra
-// channel names, ICC profiles, extensions). Anything the reader does not cover
-// is refused rather than guessed at, so a refusal never hides a name.
+// does not rewrite the codestream: it reads the headers of every frame, and the
+// table of contents of each, to find where the codestream really ends. A frame
+// name, an extra channel name, an ICC profile, a permuted table of contents and
+// header extensions are refused rather than guessed at, so a refusal never hides
+// a name or a byte that is not part of a frame.
 
 // jxlBits reads a bit-packed header. Bit i of the stream is bit i%8 of byte i/8.
 type jxlBits struct {
@@ -44,7 +45,8 @@ func (r *jxlBits) flag() (bool, error) {
 	return v == 1, err
 }
 
-// align moves to the next byte boundary, as the decoder does before the frames.
+// align moves to the next byte boundary, as the decoder does before the frames
+// and before the table of contents.
 func (r *jxlBits) align() {
 	if r.pos%8 != 0 {
 		r.pos += 8 - r.pos%8
@@ -116,11 +118,26 @@ func (r *jxlBits) u64() (uint64, error) {
 	}
 }
 
-// Value tables from libjxl's visitors.
+// Value tables from libjxl's visitors (the option order matches the coders).
 var (
-	jxlSizeOpts = [4]jxlOpt{{9, 1}, {13, 1}, {18, 1}, {30, 1}}
-	jxlEnumOpts = [4]jxlOpt{{0, 0}, {0, 1}, {4, 2}, {6, 18}}
-	jxlNameOpts = [4]jxlOpt{{0, 0}, {4, 0}, {5, 16}, {10, 48}}
+	jxlSizeOpts      = [4]jxlOpt{{9, 1}, {13, 1}, {18, 1}, {30, 1}}
+	jxlEnumOpts      = [4]jxlOpt{{0, 0}, {0, 1}, {4, 2}, {6, 18}}
+	jxlNumExtraOpts  = [4]jxlOpt{{0, 0}, {0, 1}, {4, 2}, {12, 1}}
+	jxlNameOpts      = [4]jxlOpt{{0, 0}, {4, 0}, {5, 16}, {10, 48}}
+	jxlUpsampleOpts  = [4]jxlOpt{{0, 1}, {0, 2}, {0, 4}, {0, 8}}
+	jxlPassOpts      = [4]jxlOpt{{0, 1}, {0, 2}, {0, 3}, {3, 4}}
+	jxlDSOpts        = [4]jxlOpt{{0, 0}, {0, 1}, {0, 2}, {1, 3}}
+	jxlDCLevelOpts   = [4]jxlOpt{{0, 1}, {0, 2}, {0, 3}, {0, 4}}
+	jxlRefOpts       = [4]jxlOpt{{0, 0}, {0, 1}, {0, 2}, {0, 3}}
+	jxlBlendOpts     = [4]jxlOpt{{0, 0}, {0, 1}, {0, 2}, {2, 3}}
+	jxlBlendAlphaOpt = [4]jxlOpt{{0, 0}, {0, 1}, {0, 2}, {3, 3}}
+	jxlDSShiftOpts   = [4]jxlOpt{{0, 0}, {0, 1}, {0, 2}, {3, 0}}
+	jxlCustomOpts    = [4]jxlOpt{{8, 0}, {11, 256}, {14, 2304}, {30, 18688}}
+	jxlTpsNumOpts    = [4]jxlOpt{{0, 100}, {0, 1000}, {10, 1}, {30, 1}}
+	jxlTpsDenOpts    = [4]jxlOpt{{0, 1}, {0, 1001}, {8, 1}, {10, 1}}
+	jxlLoopsOpts     = [4]jxlOpt{{0, 0}, {3, 0}, {16, 0}, {32, 0}}
+	jxlDurationOpts  = [4]jxlOpt{{0, 0}, {0, 1}, {8, 0}, {32, 0}}
+	jxlTocOpts       = [4]jxlOpt{{10, 0}, {14, 1024}, {22, 17408}, {30, 4211712}}
 )
 
 // JPEG XL enum values used by the header (ISO/IEC 18181-1, libjxl).
@@ -132,34 +149,74 @@ const (
 	jxlExtraAlpha       = 0
 )
 
+// JPEG XL frame types (FrameType in libjxl).
+const (
+	jxlFrameRegular  = 0
+	jxlFrameDC       = 1
+	jxlFrameRefOnly  = 2
+	jxlFrameSkip     = 3
+	jxlBlendReplace  = 0
+	jxlBlendBlend    = 2
+	jxlBlendAlphaAdd = 3
+	jxlBlendMul      = 4
+	jxlUseDCFrame    = 32
+)
+
+// jxlAspectRatios are the fixed aspect ratios of the size header (ratio 1 to 7).
+var jxlAspectRatios = [7][2]uint64{{1, 1}, {12, 10}, {4, 3}, {3, 2}, {16, 9}, {5, 4}, {2, 1}}
+
+// jxlChromaShifts are the subsampling shifts of the three YCbCr channel modes.
+var (
+	jxlChromaHShift = [4]uint32{0, 1, 1, 0}
+	jxlChromaVShift = [4]uint32{0, 1, 0, 1}
+)
+
 // jxlAllowedExtra lists the extra channel types whose header fields are read
 // here: Alpha, Depth, SelectionMask, Black and Thermal. SpotColor and CFA carry
 // extra fields, and reserved or unknown types are not interpreted.
 var jxlAllowedExtra = map[uint32]bool{0: true, 1: true, 3: true, 4: true, 6: true}
 
-// jxlSizeHeader skips the image size header.
-func jxlSizeHeader(r *jxlBits) error {
+// jxlSizeHeader reads the image size and returns its width and height.
+func jxlSizeHeader(r *jxlBits) (uint32, uint32, error) {
 	small, err := r.flag()
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
+	var ysize uint32
 	if small {
-		err = r.skip(5)
-	} else {
-		_, err = r.u32(jxlSizeOpts)
-	}
-	if err != nil {
-		return err
+		v, err := r.read(5)
+		if err != nil {
+			return 0, 0, err
+		}
+		ysize = (v + 1) * 8
+	} else if ysize, err = r.u32(jxlSizeOpts); err != nil {
+		return 0, 0, err
 	}
 	ratio, err := r.read(3)
-	if err != nil || ratio != 0 {
-		return err
+	if err != nil {
+		return 0, 0, err
 	}
-	if small {
-		return r.skip(5)
+	var xsize uint32
+	switch {
+	case ratio != 0:
+		ar := jxlAspectRatios[ratio-1]
+		xsize = uint32(uint64(ysize) * ar[0] / ar[1])
+	case small:
+		v, err := r.read(5)
+		if err != nil {
+			return 0, 0, err
+		}
+		xsize = (v + 1) * 8
+	default:
+		xsize, err = r.u32(jxlSizeOpts)
+		if err != nil {
+			return 0, 0, err
+		}
 	}
-	_, err = r.u32(jxlSizeOpts)
-	return err
+	if xsize == 0 || ysize == 0 {
+		return 0, 0, fmt.Errorf("%w: JPEG XL image has an empty size", ErrMalformed)
+	}
+	return xsize, ysize, nil
 }
 
 // jxlBitDepth skips a bit depth bundle.
@@ -241,69 +298,150 @@ func jxlColour(r *jxlBits) error {
 	return err
 }
 
-// jxlImageMetadata reads the file header up to the end of the image metadata.
-// It returns the extra channel count and whether the image is XYB encoded.
-func jxlImageMetadata(r *jxlBits) (uint32, bool, error) {
+// jxlImage is what the frame headers need from the file header.
+type jxlImage struct {
+	xsize, ysize uint32
+	numExtra     uint32
+	xyb          bool
+	animation    bool
+	timecodes    bool
+}
+
+// jxlImageHeader reads the file header up to the end of the image metadata.
+// A preview or an intrinsic size is refused; an animation header is read.
+func jxlImageHeader(r *jxlBits) (jxlImage, error) {
+	var img jxlImage
+	var err error
+	img.xsize, img.ysize, err = jxlSizeHeader(r)
+	if err != nil {
+		return img, err
+	}
 	allDefault, err := r.flag()
 	if err != nil {
-		return 0, false, err
+		return img, err
 	}
 	if allDefault {
-		return 0, true, nil
+		img.xyb = true
+		return img, nil
 	}
 	extraFields, err := r.flag()
 	if err != nil {
-		return 0, false, err
+		return img, err
 	}
 	if extraFields {
 		if err := r.skip(3); err != nil {
-			return 0, false, err
+			return img, err
 		}
-		for _, what := range []string{"intrinsic size", "preview", "animation"} {
+		for _, what := range []string{"intrinsic size", "preview"} {
 			present, err := r.flag()
 			if err != nil {
-				return 0, false, err
+				return img, err
 			}
 			if present {
-				return 0, false, fmt.Errorf("%w: a JPEG XL %s header is not supported", ErrUnsupported, what)
+				return img, fmt.Errorf("%w: a JPEG XL %s header is not supported", ErrUnsupported, what)
+			}
+		}
+		img.animation, err = r.flag()
+		if err != nil {
+			return img, err
+		}
+		if img.animation {
+			if img.timecodes, err = jxlAnimationHeader(r); err != nil {
+				return img, err
 			}
 		}
 	}
 	if err := jxlBitDepth(r); err != nil {
-		return 0, false, err
+		return img, err
 	}
 	if err := r.skip(1); err != nil {
-		return 0, false, err
+		return img, err
 	}
-	numExtra, err := r.u32(jxlEnumOpts)
+	img.numExtra, err = r.u32(jxlNumExtraOpts)
 	if err != nil {
-		return 0, false, err
+		return img, err
 	}
-	for i := uint32(0); i < numExtra; i++ {
+	for i := uint32(0); i < img.numExtra; i++ {
 		if err := jxlExtraChannel(r); err != nil {
-			return 0, false, err
+			return img, err
 		}
 	}
-	xyb, err := r.flag()
+	img.xyb, err = r.flag()
 	if err != nil {
-		return 0, false, err
+		return img, err
 	}
 	if err := jxlColour(r); err != nil {
-		return 0, false, err
+		return img, err
 	}
 	if extraFields {
 		if err := jxlToneMapping(r); err != nil {
-			return 0, false, err
+			return img, err
 		}
 	}
 	ext, err := r.u64()
 	if err != nil {
-		return 0, false, err
+		return img, err
 	}
 	if ext != 0 {
-		return 0, false, fmt.Errorf("%w: JPEG XL header extensions are not supported", ErrUnsupported)
+		return img, fmt.Errorf("%w: JPEG XL header extensions are not supported", ErrUnsupported)
 	}
-	return numExtra, xyb, nil
+	return img, nil
+}
+
+// jxlTransformData skips the transform data bundle that follows the image
+// header and precedes the byte alignment: an opsin inverse matrix (XYB images
+// only) and the custom upsampling and loop filter weights. Every F16 field is
+// 16 bits.
+func jxlTransformData(r *jxlBits, xyb bool) error {
+	allDefault, err := r.flag()
+	if err != nil || allDefault {
+		return err
+	}
+	if xyb {
+		matrixDefault, err := r.flag()
+		if err != nil {
+			return err
+		}
+		if !matrixDefault {
+			// 9 inverse matrix entries, 3 opsin biases, 4 quant biases.
+			if err := r.skip(16 * 16); err != nil {
+				return err
+			}
+		}
+	}
+	mask, err := r.read(3)
+	if err != nil {
+		return err
+	}
+	if mask&1 != 0 {
+		if err := r.skip(15 * 16); err != nil {
+			return err
+		}
+	}
+	if mask&2 != 0 {
+		if err := r.skip(55 * 16); err != nil {
+			return err
+		}
+	}
+	if mask&4 != 0 {
+		return r.skip(210 * 16)
+	}
+	return nil
+}
+
+// jxlAnimationHeader skips the animation bundle (tick rate, loop count) and
+// returns whether frames carry timecodes.
+func jxlAnimationHeader(r *jxlBits) (bool, error) {
+	if _, err := r.u32(jxlTpsNumOpts); err != nil {
+		return false, err
+	}
+	if _, err := r.u32(jxlTpsDenOpts); err != nil {
+		return false, err
+	}
+	if _, err := r.u32(jxlLoopsOpts); err != nil {
+		return false, err
+	}
+	return r.flag()
 }
 
 // jxlExtraChannel reads one extra channel description and refuses a name.
@@ -349,140 +487,259 @@ func jxlToneMapping(r *jxlBits) error {
 }
 
 // jxlLayout gives bit positions in the codestream after its 2-byte signature.
-// frameStart is where the first frame header begins (byte aligned), nameStart is
-// where its name field begins, and headerEnd is the bit after the frame header
-// (loop filter and extensions included). named reports a non-empty frame name.
+// frameStart is where a frame header begins, nameStart is where its name field
+// begins, and headerEnd is the bit after the frame header (loop filter and
+// extensions included). named reports a non-empty frame name.
 type jxlLayout struct {
 	frameStart, nameStart, headerEnd uint64
 	named                            bool
 }
 
-// jxlFrameHeader reads the first frame header through its extensions. A
-// codestream with more than one frame, a cropped or offset frame, a DC or
-// reference frame, or a frame extension is refused: the frames after the first
-// are not walked, and extension bits are not interpreted.
-func jxlFrameHeader(r *jxlBits, numExtra uint32, xyb bool) (jxlLayout, error) {
-	lay := jxlLayout{frameStart: r.pos}
+// jxlFrame is one frame header, with the fields the table of contents needs.
+type jxlFrame struct {
+	jxlLayout
+	frameType      uint32
+	modular        bool
+	passes         uint32
+	groupShift     uint32
+	dcLevel        uint32
+	upsampling     uint32
+	hshift, vshift uint32
+	isLast         bool
+	xsize, ysize   uint32
+}
+
+// jxlFrameHeader reads one frame header through its extensions, following
+// libjxl's field order: regular and skip-progressive frames carry blending,
+// animation and is_last; DC and reference-only frames do not.
+func jxlFrameHeader(r *jxlBits, img jxlImage) (jxlFrame, error) {
+	f := jxlFrame{
+		jxlLayout:  jxlLayout{frameStart: r.pos},
+		frameType:  jxlFrameRegular,
+		passes:     1,
+		groupShift: 1,
+		upsampling: 1,
+		isLast:     true,
+		xsize:      img.xsize,
+		ysize:      img.ysize,
+	}
 	allDefault, err := r.flag()
 	if err != nil {
-		return lay, err
+		return f, err
 	}
 	if allDefault {
-		lay.nameStart, lay.headerEnd = r.pos, r.pos
-		return lay, nil
+		f.nameStart, f.headerEnd = r.pos, r.pos
+		return f, nil
 	}
-	ftype, err := r.read(2)
-	if err != nil {
-		return lay, err
+	if f.frameType, err = r.read(2); err != nil {
+		return f, err
 	}
-	const regular, skipProgressive = 0, 3
-	if ftype != regular && ftype != skipProgressive {
-		return lay, fmt.Errorf("%w: JPEG XL frame type %d is not supported", ErrUnsupported, ftype)
-	}
-	isModular, err := r.flag()
-	if err != nil {
-		return lay, err
+	if f.modular, err = r.flag(); err != nil {
+		return f, err
 	}
 	flags, err := r.u64()
 	if err != nil {
-		return lay, err
+		return f, err
 	}
-	const useDCFrame = 32
-	if flags&useDCFrame != 0 {
-		return lay, fmt.Errorf("%w: a JPEG XL frame that uses a DC frame is not supported", ErrUnsupported)
-	}
-	if !xyb {
-		alt, err := r.flag()
-		if err != nil {
-			return lay, err
+	useDC := flags&jxlUseDCFrame != 0
+	alt := false
+	if !img.xyb {
+		if alt, err = r.flag(); err != nil {
+			return f, err
 		}
-		if alt {
-			// Three 2-bit chroma subsampling modes (YCbCrChromaSubsampling).
-			if err := r.skip(6); err != nil {
-				return lay, err
+	}
+	if alt && !useDC {
+		for c := 0; c < 3; c++ {
+			mode, err := r.read(2)
+			if err != nil {
+				return f, err
+			}
+			f.hshift = max(f.hshift, jxlChromaHShift[mode])
+			f.vshift = max(f.vshift, jxlChromaVShift[mode])
+		}
+	}
+	if !useDC {
+		if f.upsampling, err = r.u32(jxlUpsampleOpts); err != nil {
+			return f, err
+		}
+		for i := uint32(0); i < img.numExtra; i++ {
+			if _, err := r.u32(jxlUpsampleOpts); err != nil {
+				return f, err
 			}
 		}
 	}
-	upsampling := [4]jxlOpt{{0, 1}, {0, 2}, {0, 4}, {0, 8}}
-	if _, err := r.u32(upsampling); err != nil {
-		return lay, err
-	}
-	for i := uint32(0); i < numExtra; i++ {
-		if _, err := r.u32(upsampling); err != nil {
-			return lay, err
+	if f.modular {
+		if f.groupShift, err = r.read(2); err != nil {
+			return f, err
 		}
-	}
-	if isModular {
-		if err := r.skip(2); err != nil {
-			return lay, err
-		}
-	} else if xyb {
+	} else if img.xyb {
+		// x_qm_scale and b_qm_scale, 3 bits each.
 		if err := r.skip(6); err != nil {
-			return lay, err
+			return f, err
 		}
 	}
-	numPasses, err := r.u32([4]jxlOpt{{0, 1}, {0, 2}, {0, 3}, {3, 4}})
-	if err != nil {
-		return lay, err
+	if f.frameType != jxlFrameRefOnly {
+		if f.passes, err = r.u32(jxlPassOpts); err != nil {
+			return f, err
+		}
+		if f.passes != 1 {
+			if err := jxlPassesDownsample(r, f.passes); err != nil {
+				return f, err
+			}
+		}
 	}
-	if numPasses != 1 {
-		numDS, err := r.u32([4]jxlOpt{{0, 0}, {0, 1}, {0, 2}, {1, 3}})
+	if f.frameType == jxlFrameDC {
+		if f.dcLevel, err = r.u32(jxlDCLevelOpts); err != nil {
+			return f, err
+		}
+	}
+	regular := f.frameType == jxlFrameRegular || f.frameType == jxlFrameSkip
+	isPartial := false
+	if f.frameType != jxlFrameDC {
+		custom, err := r.flag()
 		if err != nil {
-			return lay, err
+			return f, err
 		}
-		if err := r.skip(uint(numPasses-1) * 2); err != nil {
-			return lay, err
-		}
-		for i := uint32(0); i < numDS; i++ {
-			if _, err := r.u32(upsampling); err != nil {
-				return lay, err
+		if custom {
+			var x0, y0 int64
+			if regular {
+				ux, err := r.u32(jxlCustomOpts)
+				if err != nil {
+					return f, err
+				}
+				uy, err := r.u32(jxlCustomOpts)
+				if err != nil {
+					return f, err
+				}
+				x0, y0 = jxlUnpackSigned(ux), jxlUnpackSigned(uy)
+			}
+			if f.xsize, err = r.u32(jxlCustomOpts); err != nil {
+				return f, err
+			}
+			if f.ysize, err = r.u32(jxlCustomOpts); err != nil {
+				return f, err
+			}
+			if f.xsize == 0 || f.ysize == 0 {
+				return f, fmt.Errorf("%w: JPEG XL frame has an empty size", ErrMalformed)
+			}
+			if regular {
+				isPartial = x0 > 0 || y0 > 0 ||
+					int64(f.xsize)+x0 < int64(img.xsize) || int64(f.ysize)+y0 < int64(img.ysize)
 			}
 		}
-		for i := uint32(0); i < numDS; i++ {
-			if _, err := r.u32([4]jxlOpt{{0, 0}, {0, 1}, {0, 2}, {3, 0}}); err != nil {
-				return lay, err
+	}
+	blendMode := uint32(jxlBlendReplace)
+	if regular {
+		for i := uint32(0); i <= img.numExtra; i++ {
+			mode, err := jxlBlending(r, img.numExtra)
+			if err != nil {
+				return f, err
+			}
+			if i == 0 {
+				blendMode = mode
 			}
 		}
-	}
-	custom, err := r.flag()
-	if err != nil {
-		return lay, err
-	}
-	if custom {
-		return lay, fmt.Errorf("%w: a cropped or offset JPEG XL frame is not supported", ErrUnsupported)
-	}
-	for i := uint32(0); i <= numExtra; i++ {
-		if err := jxlBlending(r, numExtra); err != nil {
-			return lay, err
+		var duration uint32
+		if img.animation {
+			if duration, err = r.u32(jxlDurationOpts); err != nil {
+				return f, err
+			}
+			if img.timecodes {
+				if err := r.skip(32); err != nil {
+					return f, err
+				}
+			}
+		}
+		if f.isLast, err = r.flag(); err != nil {
+			return f, err
+		}
+		if err := jxlSaveFields(r, &f, duration, blendMode, isPartial); err != nil {
+			return f, err
+		}
+	} else {
+		// DC and reference-only frames have no is_last bit and are never last.
+		f.isLast = false
+		if err := jxlSaveFields(r, &f, 0, blendMode, isPartial); err != nil {
+			return f, err
 		}
 	}
-	isLast, err := r.flag()
-	if err != nil {
-		return lay, err
+	f.nameStart = r.pos
+	if f.named, err = jxlName(r); err != nil {
+		return f, err
 	}
-	if !isLast {
-		return lay, fmt.Errorf("%w: a JPEG XL codestream with more than one frame is not supported", ErrUnsupported)
-	}
-	lay.nameStart = r.pos
-	lay.named, err = jxlName(r)
-	if err != nil {
-		return lay, err
-	}
-	if err := jxlLoopFilter(r, isModular); err != nil {
-		return lay, err
+	if err := jxlLoopFilter(r, f.modular); err != nil {
+		return f, err
 	}
 	ext, err := r.u64()
 	if err != nil {
-		return lay, err
+		return f, err
 	}
 	if ext != 0 {
-		return lay, fmt.Errorf("%w: JPEG XL frame extensions are not supported", ErrUnsupported)
+		return f, fmt.Errorf("%w: JPEG XL frame extensions are not supported", ErrUnsupported)
 	}
-	lay.headerEnd = r.pos
-	return lay, nil
+	f.headerEnd = r.pos
+	return f, nil
+}
+
+// jxlSaveFields reads save_as_reference and save_before_color_transform. Both
+// depend on is_last, the animation duration and the blend mode, so they follow
+// the frame's blending and is_last fields.
+func jxlSaveFields(r *jxlBits, f *jxlFrame, duration, blendMode uint32, isPartial bool) error {
+	if f.frameType == jxlFrameDC {
+		return nil
+	}
+	var saveAsRef uint32
+	if !f.isLast {
+		var err error
+		if saveAsRef, err = r.u32(jxlRefOpts); err != nil {
+			return err
+		}
+	}
+	canBeReferenced := !f.isLast && (duration == 0 || saveAsRef != 0)
+	regular := f.frameType == jxlFrameRegular || f.frameType == jxlFrameSkip
+	if canBeReferenced && blendMode == jxlBlendReplace && !isPartial && regular {
+		return r.skip(1)
+	}
+	if f.frameType == jxlFrameRefOnly {
+		return r.skip(1)
+	}
+	return nil
+}
+
+// jxlPassesDownsample skips the pass shift and downsampling fields of a frame
+// with more than one pass.
+func jxlPassesDownsample(r *jxlBits, passes uint32) error {
+	numDS, err := r.u32(jxlDSOpts)
+	if err != nil {
+		return err
+	}
+	if err := r.skip(uint(passes-1) * 2); err != nil {
+		return err
+	}
+	for i := uint32(0); i < numDS; i++ {
+		if _, err := r.u32(jxlUpsampleOpts); err != nil {
+			return err
+		}
+	}
+	for i := uint32(0); i < numDS; i++ {
+		if _, err := r.u32(jxlDSShiftOpts); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// jxlUnpackSigned reverses libjxl's signed packing of frame origins.
+func jxlUnpackSigned(u uint32) int64 {
+	if u%2 == 1 {
+		return -int64(u+1) / 2
+	}
+	return int64(u) / 2
 }
 
 // jxlLoopFilter skips the loop filter bundle. Its F16 fields are 16 bits each.
+// A non-default bundle ends with its own extension selector (libjxl's
+// LoopFilter::VisitFields), which must be zero.
 func jxlLoopFilter(r *jxlBits, isModular bool) error {
 	allDefault, err := r.flag()
 	if err != nil || allDefault {
@@ -504,9 +761,28 @@ func jxlLoopFilter(r *jxlBits, isModular bool) error {
 		}
 	}
 	epfIters, err := r.read(2)
-	if err != nil || epfIters == 0 {
+	if err != nil {
 		return err
 	}
+	if epfIters > 0 {
+		if err := jxlEdgePreserving(r, isModular); err != nil {
+			return err
+		}
+	}
+	ext, err := r.u64()
+	if err != nil {
+		return err
+	}
+	if ext != 0 {
+		return fmt.Errorf("%w: JPEG XL loop filter extensions are not supported", ErrUnsupported)
+	}
+	return nil
+}
+
+// jxlEdgePreserving skips the edge-preserving filter fields of a loop filter
+// with at least one iteration. The modular sigma is only present for modular
+// frames.
+func jxlEdgePreserving(r *jxlBits, isModular bool) error {
 	if !isModular {
 		sharp, err := r.flag()
 		if err != nil {
@@ -546,62 +822,58 @@ func jxlLoopFilter(r *jxlBits, isModular bool) error {
 	return nil
 }
 
-// jxlBlending reads one blending bundle for a full-frame regular or
-// skip-progressive frame: mode, alpha channel, clamp and source.
-func jxlBlending(r *jxlBits, numExtra uint32) error {
-	mode, err := r.u32([4]jxlOpt{{0, 0}, {0, 1}, {0, 2}, {2, 3}})
+// jxlBlending reads one blending bundle: mode, alpha channel, clamp and source.
+// It returns the blend mode, which decides whether the frame can be referenced.
+func jxlBlending(r *jxlBits, numExtra uint32) (uint32, error) {
+	mode, err := r.u32(jxlBlendOpts)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	const replace, blend, alphaWeightedAdd, mul = 0, 2, 3, 4
-	if mode > mul {
-		return fmt.Errorf("%w: JPEG XL blend mode %d is not valid", ErrMalformed, mode)
+	if mode > jxlBlendMul {
+		return 0, fmt.Errorf("%w: JPEG XL blend mode %d is not valid", ErrMalformed, mode)
 	}
-	usesAlpha := mode == blend || mode == alphaWeightedAdd
+	usesAlpha := mode == jxlBlendBlend || mode == jxlBlendAlphaAdd
 	if numExtra > 0 && usesAlpha {
-		if _, err := r.u32([4]jxlOpt{{0, 0}, {0, 1}, {0, 2}, {3, 3}}); err != nil {
-			return err
+		if _, err := r.u32(jxlBlendAlphaOpt); err != nil {
+			return 0, err
 		}
 	}
-	if (numExtra > 0 && usesAlpha) || mode == mul {
+	if (numExtra > 0 && usesAlpha) || mode == jxlBlendMul {
 		if err := r.skip(1); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	if mode != replace {
-		return r.skip(2)
+	if mode != jxlBlendReplace {
+		if err := r.skip(2); err != nil {
+			return 0, err
+		}
 	}
-	return nil
+	return mode, nil
+}
+
+// jxlStart checks the bare codestream signature and returns a reader after it.
+func jxlStart(cs []byte) (*jxlBits, error) {
+	if len(cs) < 2 || cs[0] != 0xFF || cs[1] != 0x0A {
+		return nil, fmt.Errorf("%w: JPEG XL codestream signature is missing", ErrMalformed)
+	}
+	return &jxlBits{b: cs[2:]}, nil
 }
 
 // jxlLocateFrame reads the codestream header and the first frame header and
-// returns their bit positions. It refuses headers it cannot read.
+// returns the first frame's bit positions. It refuses headers it cannot read.
 func jxlLocateFrame(cs []byte) (jxlLayout, error) {
-	if len(cs) < 2 || cs[0] != 0xFF || cs[1] != 0x0A {
-		return jxlLayout{}, fmt.Errorf("%w: JPEG XL codestream signature is missing", ErrMalformed)
-	}
-	r := &jxlBits{b: cs[2:]}
-	if err := jxlSizeHeader(r); err != nil {
+	r, err := jxlStart(cs)
+	if err != nil {
 		return jxlLayout{}, err
 	}
-	numExtra, xyb, err := jxlImageMetadata(r)
+	img, err := jxlImageHeader(r)
 	if err != nil {
+		return jxlLayout{}, err
+	}
+	if err := jxlTransformData(r, img.xyb); err != nil {
 		return jxlLayout{}, err
 	}
 	r.align()
-	return jxlFrameHeader(r, numExtra, xyb)
-}
-
-// jxlCheckCodestream refuses a codestream whose frame carries a name, which
-// would need re-encoding of the header to remove. Extra channel names and ICC
-// profiles are refused where they are read.
-func jxlCheckCodestream(cs []byte) error {
-	lay, err := jxlLocateFrame(cs)
-	if err != nil {
-		return err
-	}
-	if lay.named {
-		return fmt.Errorf("%w: a JPEG XL frame name is stored in the codestream and cannot be removed", ErrUnsupported)
-	}
-	return nil
+	f, err := jxlFrameHeader(r, img)
+	return f.jxlLayout, err
 }

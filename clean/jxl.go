@@ -25,13 +25,23 @@ var jxlNakedSignature = []byte{0xFF, 0x0A}
 // cleanJXL cleans a naked codestream or a container.
 func cleanJXL(j *job, data []byte) ([]byte, error) {
 	if !bytes.HasPrefix(data, jxlSignatureBox) {
-		if err := jxlCheckCodestream(data); err != nil {
+		end, err := jxlWalk(data)
+		if err != nil {
 			return nil, err
 		}
-		j.keep(KindStructure, "JPEG XL codestream header checked", 1)
-		return append([]byte(nil), data...), nil
+		j.keep(KindStructure, "JPEG XL codestream frames and table of contents checked", 1)
+		jxlRemoveTrailing(j, len(data)-end)
+		return append([]byte(nil), data[:end]...), nil
 	}
 	return cleanJXLContainer(j, data)
+}
+
+// jxlRemoveTrailing lists the bytes that follow the last frame of a codestream.
+// They belong to no frame, so they are dropped.
+func jxlRemoveTrailing(j *job, n int) {
+	if n > 0 {
+		j.remove(KindTrailing, "bytes after the last JPEG XL frame", n)
+	}
 }
 
 // cleanJXLContainer rebuilds a JPEG XL container from its allow-listed boxes.
@@ -105,10 +115,13 @@ func cleanJXLContainer(j *job, data []byte) ([]byte, error) {
 	if !bytes.HasPrefix(codestream, jxlNakedSignature) {
 		return nil, fmt.Errorf("%w: JPEG XL codestream signature is missing", ErrMalformed)
 	}
-	if err := jxlCheckCodestream(codestream); err != nil {
+	end, err := jxlWalk(codestream)
+	if err != nil {
 		return nil, err
 	}
-	j.keep(KindStructure, "JPEG XL codestream header checked", 1)
+	j.keep(KindStructure, "JPEG XL codestream frames and table of contents checked", 1)
+	jxlRemoveTrailing(j, len(codestream)-end)
+	codestream = codestream[:end]
 	box, err := makeJP2Box("jxlc", codestream)
 	if err != nil {
 		return nil, err

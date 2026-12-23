@@ -184,12 +184,19 @@ func TestJXLNakedCodestreamKept(t *testing.T) {
 	}
 }
 
-// TestJXLFrameDCRefused checks a progressive DC frame, which is a second
-// frame, is refused rather than passed unchecked.
-func TestJXLFrameDCRefused(t *testing.T) {
+// TestJXLFrameDCWalked checks a progressive DC frame, which is a second frame,
+// is walked to the end of the codestream and accepted unchanged.
+func TestJXLFrameDCWalked(t *testing.T) {
 	cs := jxlCodestream(t, "rgb_dc.jxl")
-	if err := jxlCheckCodestream(cs); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("DC frame not refused: %v", err)
+	if end, err := jxlWalk(cs); err != nil || end != len(cs) {
+		t.Fatalf("DC frame walk ends at %d of %d: %v", end, len(cs), err)
+	}
+	res, err := Clean(context.Background(), cs, Options{})
+	if err != nil {
+		t.Fatalf("DC frame not accepted: %v", err)
+	}
+	if !bytes.Equal(res.Data, cs) {
+		t.Error("DC frame codestream changed")
 	}
 }
 
@@ -253,18 +260,20 @@ func TestJXLLoopFilterLayouts(t *testing.T) {
 	stream := cs[2:]
 	// Each layout is written after the empty frame name and before the
 	// extension selector, which the loop below appends.
+	// A non-default loop filter ends with its own extension selector ("00").
 	cases := []struct {
 		name string
 		lf   func(w *jxlBitWriter)
 	}{
 		{"all default", func(w *jxlBitWriter) { w.bits("1") }},
-		{"gaborish off, epf off", func(w *jxlBitWriter) { w.bits("0"); w.bits("0"); w.bits("00") }},
-		{"gaborish on, default weights, epf off", func(w *jxlBitWriter) { w.bits("0"); w.bits("1"); w.bits("0"); w.bits("00") }},
+		{"gaborish off, epf off", func(w *jxlBitWriter) { w.bits("0"); w.bits("0"); w.bits("00"); w.bits("00") }},
+		{"gaborish on, default weights, epf off", func(w *jxlBitWriter) { w.bits("0"); w.bits("1"); w.bits("0"); w.bits("00"); w.bits("00") }},
 		{"gaborish custom, epf off", func(w *jxlBitWriter) {
 			w.bits("0")
 			w.bits("1")
 			w.bits("1")
 			w.zeros(6 * 16)
+			w.bits("00")
 			w.bits("00")
 		}},
 		{"epf on with sharp, weights and sigma custom", func(w *jxlBitWriter) {
@@ -277,6 +286,7 @@ func TestJXLLoopFilterLayouts(t *testing.T) {
 			w.zeros(5 * 16)
 			w.bits("1") // sigma: quant multiplier and three scales
 			w.zeros(4 * 16)
+			w.bits("00") // loop filter extensions: none
 		}},
 		{"epf on with sigma custom only", func(w *jxlBitWriter) {
 			w.bits("0")
@@ -286,6 +296,7 @@ func TestJXLLoopFilterLayouts(t *testing.T) {
 			w.bits("0") // channel scales default
 			w.bits("1") // sigma custom
 			w.zeros(4 * 16)
+			w.bits("00") // loop filter extensions: none
 		}},
 	}
 	for _, c := range cases {
@@ -303,5 +314,69 @@ func TestJXLLoopFilterLayouts(t *testing.T) {
 		if got.headerEnd != w.n {
 			t.Errorf("%s: header ends at bit %d, want %d", c.name, got.headerEnd, w.n)
 		}
+	}
+}
+
+// TestJXLTrailingBytesDropped checks that bytes after the last frame are dropped
+// and listed, for a naked codestream and for a container's codestream box.
+func TestJXLTrailingBytesDropped(t *testing.T) {
+	cs := jxlCodestream(t, "plain_enc.jxl")
+	tail := []byte("trailing data")
+	res, err := Clean(context.Background(), append(append([]byte{}, cs...), tail...), Options{})
+	if err != nil {
+		t.Fatalf("naked codestream with trailing bytes: %v", err)
+	}
+	if !bytes.Equal(res.Data, cs) {
+		t.Error("naked codestream: trailing bytes kept")
+	}
+	if !reportHasKind(res, KindTrailing, len(tail)) {
+		t.Error("naked codestream: trailing bytes not listed")
+	}
+	withTail := jxlContainer(t, append(append([]byte{}, cs...), tail...))
+	res, err = Clean(context.Background(), withTail, Options{})
+	if err != nil {
+		t.Fatalf("container with trailing bytes: %v", err)
+	}
+	if !bytes.Equal(res.Data, jxlContainer(t, cs)) {
+		t.Error("container: trailing bytes inside the codestream box kept")
+	}
+	if !reportHasKind(res, KindTrailing, len(tail)) {
+		t.Error("container: trailing bytes not listed")
+	}
+}
+
+// TestJXLCutCodestreamRefused checks that a codestream cut inside its last frame
+// is refused rather than cleaned.
+func TestJXLCutCodestreamRefused(t *testing.T) {
+	cs := jxlCodestream(t, "rgb_lossy.jxl")
+	if _, err := Clean(context.Background(), cs[:len(cs)-10], Options{}); err == nil {
+		t.Fatal("cut codestream was accepted")
+	}
+}
+
+// reportHasKind reports whether the result lists count bytes or items of kind.
+func reportHasKind(res Result, kind Kind, count int) bool {
+	for _, f := range res.Report.Removed {
+		if f.Kind == kind && f.Count == count {
+			return true
+		}
+	}
+	return false
+}
+
+// TestJXLTOCEntriesDCLevel checks the table of contents count of a progressive
+// DC frame uses the DC-level size. A 1000x750 frame at DC level 1 is one group
+// (5 DC levels down, 125x94 blocks); without the shift it would be 12 groups
+// plus the DC sections. The counts follow libjxl's FrameDimensions.
+func TestJXLTOCEntriesDCLevel(t *testing.T) {
+	dc := jxlFrame{frameType: jxlFrameDC, dcLevel: 1, groupShift: 1, passes: 1, upsampling: 1, xsize: 1000, ysize: 750}
+	if n, err := jxlTOCEntries(dc); err != nil || n != 1 {
+		t.Errorf("DC level 1 entries = %d (%v), want 1", n, err)
+	}
+	full := dc
+	full.frameType = jxlFrameRegular
+	full.dcLevel = 0
+	if n, err := jxlTOCEntries(full); err != nil || n != 15 {
+		t.Errorf("full frame entries = %d (%v), want 15", n, err)
 	}
 }
