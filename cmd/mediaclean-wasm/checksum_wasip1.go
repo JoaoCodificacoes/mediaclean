@@ -24,3 +24,21 @@ func useHostChecksum() {
 		return hostCRC32(uint32(uintptr(unsafe.Pointer(&b[0]))), uint32(len(b)))
 	})
 }
+
+// hostScanFF is provided by the host: it returns the offset from ptr of the first
+// 0xFF among the n bytes at ptr that is followed by a byte other than 0x00 and a
+// restart marker, or n. The host reads the module's memory; the answer is checked
+// by the clean package before it is used.
+//
+//go:wasmimport mediaclean scan_ff
+func hostScanFF(ptr, n uint32) uint32
+
+// useHostScan routes the JPEG entropy scan's byte search to the host.
+func useHostScan() {
+	clean.SetHostScanFF(func(p []byte) int {
+		if len(p) == 0 {
+			return 0
+		}
+		return int(hostScanFF(uint32(uintptr(unsafe.Pointer(&p[0]))), uint32(len(p))))
+	})
+}
