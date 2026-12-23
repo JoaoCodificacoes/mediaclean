@@ -34,7 +34,7 @@ gate or fuzz target for it; the ZIP fuzz target covers the parser.
 
 ## Shared OPC code (for after the merge)
 
-The Office agent's OPC code (`/home/user/swarm/ooxml`) has the package reader this refusal is a
+The Office agent's OPC code (in its own clone, not copied here) has the package reader this refusal is a
 stand-in for: content-type and relationship parsing. After merging, its relationship and
 content-type reader should be shared, so that a clean XPS cleaner can reuse it. This branch did not
 copy or read that code.
