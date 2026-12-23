@@ -238,10 +238,10 @@ func TestTIFFCameraRawRefused(t *testing.T) {
 	orf := plain(nil)
 	copy(orf[0:4], "IIRO") // Olympus magic
 	cases := map[string][]byte{
-		"CR2 signature":        cr2,
-		"RW2 signature":        rw2,
-		"ORF signature":        orf,
-		"CFA pattern":          plain(nil, tifBytes(33422, 1, []byte{0, 1, 1, 2})),
+		"CR2 signature": cr2,
+		"RW2 signature": rw2,
+		"ORF signature": orf,
+		"CFA pattern":   plain(nil, tifBytes(33422, 1, []byte{0, 1, 1, 2})),
 	}
 	for name, data := range cases {
 		t.Run(name, func(t *testing.T) {
