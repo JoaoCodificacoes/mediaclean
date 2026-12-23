@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"compress/flate"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"hash/crc32"
 	"io"
@@ -129,33 +128,26 @@ type zipOut struct {
 // cleaned, is kept byte for byte and listed under Kept with its name. Only a
 // resource limit, a cancelled context or a CRC failure refuses the archive.
 func cleanZIPMember(j *job, m zipMember) (zipOut, error) {
-	keep := func(reason string) zipOut {
-		j.keep(KindUnknownBlock, "ZIP member kept without cleaning ("+reason+"): "+m.name, 1)
-		return zipOut{m: m, data: m.data, crc: m.crc, csize: m.csize, usize: m.usize}
-	}
 	plain, err := zipInflate(j, m)
 	if err != nil {
 		return zipOut{}, err
 	}
 	if plain == nil {
-		return keep("compression method not supported"), nil
+		j.keep(KindUnknownBlock, "ZIP member kept without cleaning (compression method not supported): "+m.name, 1)
+		return zipOut{m: m, data: m.data, crc: m.crc, csize: m.csize, usize: m.usize}, nil
 	}
-	cleaned, sub, err := cleanEmbedded(j, plain)
-	switch {
-	case err == nil:
-		mergeMemberReport(j, m.name, sub.report())
-		stored, err := zipDeflate(m.method, cleaned)
-		if err != nil {
-			return zipOut{}, err
-		}
-		return zipOut{m: m, data: stored, crc: crc32.ChecksumIEEE(cleaned), csize: uint32(len(stored)), usize: uint32(len(cleaned))}, nil
-	case errors.Is(err, ErrUnsupported):
-		return keep("type not supported"), nil
-	case errors.Is(err, ErrMalformed), errors.Is(err, ErrEncrypted):
-		return keep("could not be cleaned: " + err.Error()), nil
-	default:
+	cleaned, ok, err := cleanMember(j, "ZIP member", m.name, plain)
+	if err != nil {
 		return zipOut{}, err
 	}
+	if !ok {
+		return zipOut{m: m, data: m.data, crc: m.crc, csize: m.csize, usize: m.usize}, nil
+	}
+	stored, err := zipDeflate(m.method, cleaned)
+	if err != nil {
+		return zipOut{}, err
+	}
+	return zipOut{m: m, data: stored, crc: crc32.ChecksumIEEE(cleaned), csize: uint32(len(stored)), usize: uint32(len(cleaned))}, nil
 }
 
 // parseZIP reads the end record, the central directory and the local headers,
@@ -492,23 +484,4 @@ func zipWrite(members []zipOut) ([]byte, error) {
 // le16Bytes returns v as two little-endian bytes.
 func le16Bytes(v uint16) []byte {
 	return binary.LittleEndian.AppendUint16(nil, v)
-}
-
-// cleanEmbedded cleans a file found inside another file. It returns the
-// cleaned bytes and the job that cleaned them, whose report says what was
-// removed and kept. It returns ErrUnsupported when no cleaner handles the bytes.
-func cleanEmbedded(j *job, data []byte) ([]byte, *job, error) {
-	format, err := detect(data, j.opts)
-	if err != nil {
-		return nil, nil, err
-	}
-	c, err := j.child(format)
-	if err != nil {
-		return nil, nil, err
-	}
-	out, err := runFormat(c, data)
-	if err != nil {
-		return nil, nil, err
-	}
-	return out, c, nil
 }
