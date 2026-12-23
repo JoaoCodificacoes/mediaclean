@@ -185,7 +185,7 @@ func cleanEPUBPass(j *job, data []byte, id string) ([]byte, error) {
 	if arc.unreferred > 0 {
 		j.remove(KindTrailing, "bytes the ZIP directory does not describe", arc.unreferred)
 	}
-	return zipWrite(out)
+	return zipWrite(out, arc.zip64)
 }
 
 // epubMemberOut decides and produces one member. keep is false for a member

@@ -178,7 +178,7 @@ func cleanODF(j *job, data []byte) ([]byte, error) {
 	if arc.unreferred > 0 {
 		j.remove(KindTrailing, "bytes the ZIP directory does not describe", arc.unreferred)
 	}
-	return zipWrite(out)
+	return zipWrite(out, arc.zip64)
 }
 
 // odfListed returns the full paths in the manifest, and refuses a manifest

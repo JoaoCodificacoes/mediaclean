@@ -293,6 +293,53 @@ func cssSplitTop(s string, sep byte) []string {
 	return append(out, s[from:])
 }
 
+// cssHasBareBrace reports a { or } outside strings and escapes.
+func cssHasBareBrace(s string) bool {
+	for i := 0; i < len(s); {
+		switch s[i] {
+		case '\\':
+			i += 2
+			continue
+		case '"', '\'':
+			end, err := cssStringEnd(s, i)
+			if err != nil {
+				return true
+			}
+			i = end
+			continue
+		case '{', '}':
+			return true
+		}
+		i++
+	}
+	return false
+}
+
+// cssIdent reports whether s is written as a CSS identifier: letters, digits,
+// hyphens, underscores, non-ASCII characters and escapes.
+func cssIdent(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '\\':
+			i++
+			if i < len(s) && isHexDigit(s[i]) {
+				// A hex escape takes one space after it.
+				for i+1 < len(s) && isHexDigit(s[i+1]) {
+					i++
+				}
+				if i+1 < len(s) && isCSSSpace(s[i+1]) {
+					i++
+				}
+			}
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '_', c >= 0x80:
+		default:
+			return false
+		}
+	}
+	return s != ""
+}
+
 // cssOneDeclaration checks one "name: value" piece. It returns the piece as
 // written, or the reason it is dropped.
 func cssOneDeclaration(piece string, env *cssEnv) (string, *cssDrop) {
@@ -300,19 +347,27 @@ func cssOneDeclaration(piece string, env *cssEnv) (string, *cssDrop) {
 	if err != nil {
 		return "", &cssDrop{KindUnknownBlock, "malformed declaration (no colon)"}
 	}
+	if cssHasBareBrace(piece) {
+		// In the output the brace would close the block early, and the text
+		// after it would not be a declaration that was checked here.
+		return "", &cssDrop{KindUnknownBlock, "malformed declaration (brace in a name or value)"}
+	}
 	name := strings.TrimSpace(piece[:colon])
 	value := strings.TrimSpace(piece[colon+1:])
 	dn := strings.ToLower(strings.TrimSpace(cssDecode(name)))
 	if dn == "" || value == "" {
 		return "", &cssDrop{KindUnknownBlock, "malformed declaration (empty name or value)"}
 	}
-	if oddTrailingBackslash(value) {
-		// The writer puts a brace after the value; a backslash before it would
-		// escape that brace.
-		return "", &cssDrop{KindUnknownBlock, "malformed declaration (value ends in an escape)"}
+	if !cssIdent(name) || !cssValueLocal(name) {
+		return "", &cssDrop{KindUnknownBlock, "malformed declaration (name is not an identifier)"}
+	}
+	if oddTrailingBackslash(name) || oddTrailingBackslash(value) {
+		// The writer puts a colon after the name and a brace after the value; a
+		// backslash before either would escape it.
+		return "", &cssDrop{KindUnknownBlock, "malformed declaration (name or value ends in an escape)"}
 	}
 	if strings.HasPrefix(dn, "--") {
-		if !cssValueLocal(value) {
+		if !env.valueOK(value) {
 			return "", &cssDrop{KindProvenance, "CSS custom property with an external reference"}
 		}
 		if !env.varKept(strings.TrimSpace(cssDecode(name))) {
@@ -322,13 +377,13 @@ func cssOneDeclaration(piece string, env *cssEnv) (string, *cssDrop) {
 		}
 		return name + ":" + value, nil
 	}
-	if strings.HasPrefix(dn, "-") {
+	if strings.HasPrefix(dn, "-") && !env.standalone {
 		return "", &cssDrop{KindStructure, "vendor or editor CSS property " + dn}
 	}
-	if !svgCSSProperty[dn] {
+	if !env.standalone && !svgCSSProperty[dn] {
 		return "", &cssDrop{KindUnknownBlock, "CSS property " + dn + " is not in the allow-list"}
 	}
-	if !cssValueLocal(value) {
+	if !env.valueOK(value) {
 		return "", &cssDrop{KindProvenance, "CSS property " + dn + " with an external reference"}
 	}
 	if dn == "font-family" || dn == "font" {
@@ -381,7 +436,11 @@ func cssRules(s string, b *strings.Builder, env *cssEnv) error {
 			return err
 		}
 		sel := strings.TrimSpace(s[i:open])
-		if d := env.selectorDrop(sel); d != nil {
+		if oddTrailingBackslash(sel) {
+			// Trimming took the space the backslash escaped; it would now escape
+			// the opening brace.
+			env.add(cssDrop{KindUnknownBlock, "CSS rule whose selector ends in an escape"})
+		} else if d := env.selectorDrop(sel); d != nil {
 			env.add(*d)
 		} else {
 			decls, err := cssDeclarations(s[open+1:end], env)
@@ -409,8 +468,16 @@ func cssAtRule(s string, i int, b *strings.Builder, env *cssEnv) (int, error) {
 		name = name[:k]
 	}
 	if s[stop] == ';' {
-		if name == "import" {
+		if name == "import" && env.standalone && env.importOK(s[i:stop]) {
+			// A standalone sheet keeps an import of a relative or web file as written.
+			b.WriteString(strings.TrimSpace(s[i:stop]) + ";")
+		} else if name == "import" {
 			env.add(cssDrop{KindProvenance, "CSS @import (an external file)"})
+		} else if env.standalone && name != "" && env.valueOK(strings.TrimSpace(s[i:stop])) {
+			// A standalone sheet keeps an at-rule it does not know (@charset,
+			// @namespace, a build directive such as @tailwind) as written.
+			b.WriteString(strings.TrimSpace(s[i:stop]) + ";")
+			env.keep("CSS at-rule @" + name + " kept as written")
 		} else {
 			env.add(cssDrop{KindUnknownBlock, "CSS at-rule @" + name})
 		}
@@ -422,9 +489,13 @@ func cssAtRule(s string, i int, b *strings.Builder, env *cssEnv) (int, error) {
 	}
 	prelude := strings.TrimSpace(s[i:stop])
 	body := s[stop+1 : end]
+	if oddTrailingBackslash(prelude) {
+		env.add(cssDrop{KindUnknownBlock, "CSS at-rule whose prelude ends in an escape"})
+		return end + 1, nil
+	}
 	switch name {
 	case "media", "supports", "document", "-moz-document", "keyframes", "-webkit-keyframes", "-moz-keyframes", "-o-keyframes":
-		if !cssValueLocal(prelude) {
+		if !env.valueOK(prelude) {
 			env.add(cssDrop{KindProvenance, "CSS @" + name + " with an external reference"})
 			return end + 1, nil
 		}
@@ -444,7 +515,23 @@ func cssAtRule(s string, i int, b *strings.Builder, env *cssEnv) (int, error) {
 			b.WriteString(prelude + "{" + strings.Join(decls, ";") + "}")
 		}
 	default:
-		env.add(cssDrop{KindUnknownBlock, "CSS at-rule @" + name})
+		if !env.standalone {
+			env.add(cssDrop{KindUnknownBlock, "CSS at-rule @" + name})
+			break
+		}
+		// A standalone sheet keeps a block at-rule it does not know (@layer,
+		// @container, a build directive), with the rules in it filtered the same way.
+		if !env.valueOK(prelude) {
+			env.add(cssDrop{KindProvenance, "CSS @" + name + " with an external reference"})
+			return end + 1, nil
+		}
+		var inner strings.Builder
+		if err := cssRules(body, &inner, env); err != nil {
+			return 0, err
+		}
+		if inner.Len() > 0 {
+			b.WriteString(prelude + "{" + inner.String() + "}")
+		}
 	}
 	return end + 1, nil
 }

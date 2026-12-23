@@ -13,10 +13,22 @@ import (
 // the end-of-image marker, such as the secondary pictures of an MPO file or the
 // video of a motion photo, are dropped and reported.
 func cleanJPEG(j *job, data []byte) ([]byte, error) {
+	return cleanJPEGMode(j, data, false)
+}
+
+// cleanJPEGFrame cleans one Motion JPEG frame of an AVI file. It is cleanJPEG
+// except that the AVI1 APP0 segment, which muxers write to say how the frame is
+// interleaved, is kept. Huffman tables may be absent, as they often are in AVI
+// frames; the decoder uses the standard ones.
+func cleanJPEGFrame(j *job, data []byte) ([]byte, error) {
+	return cleanJPEGMode(j, data, true)
+}
+
+func cleanJPEGMode(j *job, data []byte, aviFrame bool) ([]byte, error) {
 	if len(data) < 4 || data[0] != 0xFF || data[1] != 0xD8 {
 		return nil, fmt.Errorf("%w: missing JPEG start marker", ErrMalformed)
 	}
-	st := jpegState{}
+	st := jpegState{aviFrame: aviFrame}
 	out := make([]byte, 0, len(data))
 	out = append(out, 0xFF, 0xD8)
 	pos := 2
@@ -82,6 +94,7 @@ type jpegState struct {
 	sawFrame bool
 	sawScan  bool
 	exifDone bool
+	aviFrame bool // keep the AVI1 APP0 segment of Motion JPEG frames
 }
 
 // handleSegment decides what happens to one non-scan segment and appends the
@@ -100,6 +113,8 @@ func (st *jpegState) handleSegment(j *job, out []byte, marker byte, body []byte)
 		st.sawFrame = true
 		return appendSegment(out, marker, body), nil
 	case marker == 0xC4, marker == 0xDB, marker == 0xDD, marker == 0xDC, marker == 0xC8, marker == 0xCC:
+		return appendSegment(out, marker, body), nil
+	case marker == 0xE0 && st.aviFrame && bytes.HasPrefix(body, []byte("AVI1")):
 		return appendSegment(out, marker, body), nil
 	case marker == 0xE0:
 		return st.appSegmentJFIF(j, out, marker, body), nil
@@ -220,7 +235,7 @@ func (st *jpegState) appSegmentICC(j *job, out []byte, marker byte, body []byte)
 func jpegScanEnd(data []byte, start int) int {
 	i := start
 	for i < len(data) {
-		i = nextFF(data, i)
+		i = nextScanCandidate(data, i)
 		if i+1 >= len(data) {
 			return len(data)
 		}

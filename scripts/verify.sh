@@ -24,6 +24,12 @@ run_quick() {
 
 run_gates() {
   python3 -I scripts/gates/selftest.py
+  python3 -I scripts/gates/torrent.py --selftest
+  python3 -I scripts/gates/tar.py --selftest
+  python3 -I scripts/gates/gzip.py --selftest
+  python3 -I scripts/gates/xml.py --selftest
+  python3 -I scripts/gates/css.py --selftest
+  python3 -I scripts/gates/zip.py --selftest
   python3 -I scripts/gates/pdf_corpus.py --selftest
 }
 

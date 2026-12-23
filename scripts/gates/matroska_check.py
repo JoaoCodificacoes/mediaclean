@@ -73,6 +73,34 @@ def kept_streams(path):
     return keep
 
 
+def is_ogg(path):
+    with open(path, "rb") as f:
+        return f.read(4) == b"OggS"
+
+
+def ogg_chained(path):
+    """True when the file holds more than one link for the same serial number."""
+    with open(path, "rb") as f:
+        data = f.read()
+    seen = {}
+    off = 0
+    while off + 27 <= len(data) and data[off:off + 4] == b"OggS":
+        flags = data[off + 5]
+        serial = data[off + 14:off + 18]
+        n = data[off + 26]
+        size = sum(data[off + 27:off + 27 + n])
+        if flags & 2:
+            seen[serial] = seen.get(serial, 0) + 1
+        off += 27 + n + size
+    return any(v > 1 for v in seen.values())
+
+
+def zero_duration(line):
+    """True when a framemd5 line (dts, pts, duration, size, hash) has duration 0."""
+    fields = [x.strip() for x in line.split(",")]
+    return len(fields) >= 3 and fields[2] == "0"
+
+
 def compare_stream(src, out, si, oi, codec_type):
     """framemd5 of one stream of src against one stream of out. Returns (ok, detail)."""
     a, err_a = framemd5(src, ["-map", "0:%d" % si, "-c", "copy"])
@@ -81,6 +109,13 @@ def compare_stream(src, out, si, oi, codec_type):
         return False, "ffmpeg could not read stream: %s %s" % (err_a.strip(), err_b.strip())
     if a == b:
         return True, "stream %d identical" % si
+    if len(a) == len(b) and is_ogg(src):
+        # ffmpeg passes the header packets of chained links on as zero-duration
+        # packets. Those are the rewritten comment headers; any other difference
+        # still fails.
+        diffs = [i for i in range(len(a)) if a[i] != b[i]]
+        if diffs and all(zero_duration(a[i]) and zero_duration(b[i]) for i in diffs):
+            return True, "stream %d identical except %d zero-duration header packets" % (si, len(diffs))
     if codec_type == "video":
         a2, _ = framemd5(src, ["-map", "0:%d" % si])
         b2, _ = framemd5(out, ["-map", "0:%d" % oi])
@@ -140,6 +175,14 @@ def seek_compare(src, out):
         a, _ = framemd5(src, ["-ss", "0.5", "-map", "0:%d" % si, "-c", "copy"])
         b, _ = framemd5(out, ["-ss", "0.5", "-map", "0:%d" % oi, "-c", "copy"])
         if a is None or b is None or a != b:
+            # Packet bytes may legitimately change (see compare_stream): then the
+            # decoded frames read from 0.5 s must match instead.
+            if ct == "video":
+                a2, _ = framemd5(src, ["-ss", "0.5", "-map", "0:%d" % si])
+                b2, _ = framemd5(out, ["-ss", "0.5", "-map", "0:%d" % oi])
+                if a2 is not None and a2 == b2:
+                    msgs.append(si)
+                    continue
             return False, "stream %d differs after seeking to 0.5 s" % si
         msgs.append(si)
     return True, "streams %s match after seeking" % msgs
@@ -173,10 +216,16 @@ def check_file(cli, src):
             details.append("packets: %s (%s)" % ("PASS" if ok else "FAIL", "; ".join(msgs)))
             if not ok:
                 return "FAIL", details
-            ok2, msgs2 = seek_compare(src, out)
-            details.append("seek: %s (%s)" % ("PASS" if ok2 else "FAIL", msgs2))
-            if not ok2:
-                return "FAIL", details
+            if is_ogg(src) and ogg_chained(src):
+                # ffmpeg's seek in a chained Ogg file is not consistent even for
+                # the original file (a 0.5 s seek skips the first link), so it
+                # cannot judge the cleaned file here.
+                details.append("seek: NOT CHECKED (chained Ogg: ffmpeg seek is inconsistent on the input)")
+            else:
+                ok2, msgs2 = seek_compare(src, out)
+                details.append("seek: %s (%s)" % ("PASS" if ok2 else "FAIL", msgs2))
+                if not ok2:
+                    return "FAIL", details
         with open(src, "rb") as f:
             is_ebml = f.read(4) == b"\x1a\x45\xdf\xa3"
         if not is_ebml:

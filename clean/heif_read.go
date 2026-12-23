@@ -610,6 +610,9 @@ func parseHEIFIref(j *job, m *heifMeta, data []byte, b isoBox) error {
 		if err != nil {
 			return err
 		}
+		if cnt == 0 {
+			return fmt.Errorf("%w: item %d has a %q reference to nothing", ErrMalformed, from, k.typ)
+		}
 		ref := heifRef{typ: k.typ, from: from}
 		for i := 0; i < int(cnt); i++ {
 			var to uint32

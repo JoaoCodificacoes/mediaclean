@@ -20,8 +20,8 @@ func runFormat(j *job, data []byte) ([]byte, error) {
 		return cleanPNM(j, data)
 	case FormatSVG:
 		return cleanSVG(j, data)
-	case FormatSVGZ:
-		return cleanSVGZ(j, data)
+	case FormatSVGZ, FormatGZIP, FormatTARGZ:
+		return cleanGzip(j, data)
 	case FormatMP4, FormatMOV, FormatM4A, FormatM4V, FormatM4B, Format3GP, FormatF4V:
 		return cleanISOBMFF(j, data)
 	case FormatMP3:
@@ -30,6 +30,8 @@ func runFormat(j *job, data []byte) ([]byte, error) {
 		return cleanADTS(j, data)
 	case FormatWAV:
 		return cleanWAV(j, data)
+	case FormatAVI:
+		return cleanAVI(j, data)
 	case FormatAIFF:
 		return cleanAIFF(j, data)
 	case FormatFLAC:
@@ -40,6 +42,14 @@ func runFormat(j *job, data []byte) ([]byte, error) {
 		return cleanODF(j, data)
 	case FormatEPUB:
 		return cleanEPUB(j, data)
+	case FormatTorrent:
+		return cleanTorrent(j, data)
+	case FormatTAR:
+		return cleanTAR(j, data)
+	case FormatXML:
+		return cleanXML(j, data)
+	case FormatCSS:
+		return cleanCSS(j, data)
 	case FormatPDF:
 		return cleanPDF(j, data)
 	case FormatMKV, FormatMKA, FormatWebM:

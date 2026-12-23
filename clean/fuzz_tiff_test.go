@@ -14,6 +14,8 @@ func FuzzTIFF(f *testing.F) {
 	f.Add(tifGray(true, true, 9, 7))
 	f.Add(hiddenTIFF(false, false))
 	f.Add(hiddenTIFF(true, true))
+	f.Add(tiffDNGFile())
+	f.Add(tiffDNGFile(tifASCII(0x0110, "Canary-free model")))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		res, err := Clean(context.Background(), data, Options{})
 		if err != nil {

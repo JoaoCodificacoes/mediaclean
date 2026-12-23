@@ -589,6 +589,12 @@ func writeHEIF(j *job, data []byte, ftyp []byte, m *heifMeta, keep map[uint32]bo
 				return nil, err
 			}
 		}
+		// Only an identity item has no data of its own. Anything else without
+		// data, before or after filtering, has no picture, and readers may take a zero length to mean the
+		// whole file.
+		if len(raw) == 0 && it.typ != "iden" {
+			return nil, fmt.Errorf("%w: item %d (%s) has no data", ErrMalformed, it.id, it.typ)
+		}
 		assoc, err := remapAssoc(it, newIdx, keep, m)
 		if err != nil {
 			return nil, err
