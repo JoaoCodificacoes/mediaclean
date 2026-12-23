@@ -92,7 +92,21 @@ func cleanEMF(data []byte, t *ooxTally) ([]byte, error) {
 				t.add(false, KindStructure, "EMF+ comment records kept (drawing layer)", 1)
 				break
 			}
-			// A comment with data can hold drawing records (a GDIC comment
+			if size >= 20 && string(rec[12:16]) == "GDIC" && le32(rec, 16) == gdicBeginGroup {
+				// The group's description is a name. It is cleared; the group and
+				// its rectangle are kept, so the drawing does not change.
+				for i := 36; i < size; i++ {
+					rec[i] = 0
+				}
+				b.Write(rec)
+				t.add(true, KindStructure, "EMF group description cleared", 1)
+				break
+			}
+			if size >= 20 && string(rec[12:16]) == "GDIC" && le32(rec, 16) == gdicEndGroup {
+				b.Write(rec)
+				break
+			}
+			// A comment with other data can hold drawing records (a GDIC comment
 			// does, and dropping one changed the rendered text), so it is refused.
 			if size > 12 {
 				return nil, fmt.Errorf("%w: EMF comment record with data", ErrUnsupported)
@@ -155,8 +169,12 @@ func cleanWMF(data []byte, t *ooxTally) ([]byte, error) {
 			out.Write(rec)
 			return finishWMF(out.Bytes(), base, t)
 		case fn == wmfEscape:
-			// An escape carries device-specific drawing data. Dropping one changed
-			// the rendered text in the content gate, so the file is refused.
+			// Printer control escapes and the EMF copy in an MFCOMMENT escape are
+			// dropped; any other escape carries drawing data and refuses the file.
+			if note, ok := wmfEscapeKind(rec); ok {
+				t.add(true, note.kind, note.text, 1)
+				break
+			}
 			return nil, fmt.Errorf("%w: WMF escape record", ErrUnsupported)
 		case containsUint16(wmfImageRecords, fn) && hasEmbeddedJPEGOrPNG(rec):
 			return nil, fmt.Errorf("%w: WMF bitmap record holds a JPEG or PNG stream", ErrUnsupported)
@@ -190,4 +208,32 @@ func containsUint16(list []uint16, v uint16) bool {
 		}
 	}
 	return false
+}
+
+// GDI public comment identifiers and group comment types (MS-EMF).
+const (
+	gdicBeginGroup = 0x00000002
+	gdicEndGroup   = 0x00000003
+)
+
+// wmfPrinterEscapes lists escape functions that only control a printer.
+var wmfPrinterEscapes = []uint16{0x0001, 0x0002, 0x0008, 0x0011, 0x0012, 0x0013}
+
+type wmfEscapeNote struct {
+	kind Kind
+	text string
+}
+
+// wmfEscapeKind reports whether a WMF escape record can be dropped without
+// changing the drawing. The EMF copy in a WMFC MFCOMMENT escape is not in this
+// list: the render changes without it (224041.docx, Symbol glyphs), so such a
+// file is refused.
+func wmfEscapeKind(rec []byte) (wmfEscapeNote, bool) {
+	if len(rec) < 10 {
+		return wmfEscapeNote{}, false
+	}
+	if containsUint16(wmfPrinterEscapes, le16(rec, 6)) {
+		return wmfEscapeNote{KindDevice, "WMF printer escape removed"}, true
+	}
+	return wmfEscapeNote{}, false
 }

@@ -151,3 +151,22 @@ func mustDocx(t *testing.T, pic []byte, name, ct string) []byte {
 	data, _ := docxWithPicture(t, name, ct, pic)
 	return data
 }
+
+// A GDI BeginGroup comment keeps the group and clears its description.
+func TestMetafileEMFBeginGroupDescriptionCleared(t *testing.T) {
+	// Identifier GDIC, comment type BeginGroup, a rectangle, then the name.
+	body := make([]byte, 0, 64)
+	body = append(body, []byte("GDIC")...)
+	body = append(body, 2, 0, 0, 0)
+	body = append(body, make([]byte, 16)...)
+	body = append(body, []byte("G\x00R\x00O\x00U\x00P\x00C\x00A\x00N\x00A\x00R\x00Y\x00")...)
+	pic := emfFixture("d", body, "VISIBLEEMF7731")
+	res := mustClean(t, mustDocx(t, pic, "image1.emf", "image/x-emf"), Options{})
+	media := readPkg(t, res.Data)["word/media/image1.emf"]
+	if bytes.Contains(media, []byte("C\x00A\x00N\x00A")) {
+		t.Error("group description survived")
+	}
+	if !bytes.Contains(media, []byte("GDIC")) {
+		t.Error("group comment was dropped")
+	}
+}
