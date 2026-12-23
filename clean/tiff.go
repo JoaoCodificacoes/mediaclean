@@ -168,6 +168,9 @@ type tiffParser struct {
 
 // cleanTIFF checks the TIFF, rebuilds it from the allow-list and returns it.
 func cleanTIFF(j *job, data []byte) ([]byte, error) {
+	if len(data) >= 10 && string(data[8:10]) == "CR" && string(data[0:4]) == "II*\x00" {
+		return cleanCR2(j, data) // Canon CR2: cleaned in place, see cr2.go
+	}
 	p, err := newTIFFParser(j, data)
 	if err != nil {
 		return nil, err
