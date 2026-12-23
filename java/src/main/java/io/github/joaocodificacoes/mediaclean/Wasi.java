@@ -3,6 +3,7 @@ package io.github.joaocodificacoes.mediaclean;
 import com.dylibso.chicory.runtime.HostFunction;
 import com.dylibso.chicory.runtime.ImportFunction;
 import com.dylibso.chicory.runtime.ImportValues;
+import com.dylibso.chicory.runtime.Memory;
 import com.dylibso.chicory.runtime.Instance;
 import com.dylibso.chicory.runtime.WasmFunctionHandle;
 import com.dylibso.chicory.wasm.types.FunctionType;
@@ -25,8 +26,10 @@ import java.util.zip.CRC32;
  *   <li>no output: writes to stdout and stderr are discarded.</li>
  * </ul>
  *
- * <p>One host function outside WASI is provided: {@code mediaclean.crc32}, the CRC-32
- * of a byte range, computed by {@link CRC32}. It reads only the module's own memory.
+ * <p>Two host functions outside WASI are provided, both reading only the module's own
+ * memory: {@code mediaclean.crc32}, the CRC-32 of a byte range, computed by {@link CRC32};
+ * and {@code mediaclean.scan_ff}, the next candidate of a JPEG entropy scan (see
+ * {@link ScanFinder}).
  *
  * <p>A call that is not in this list traps at link time, so the module cannot use
  * a capability that was not granted here.
@@ -64,6 +67,12 @@ final class Wasi {
             throw new IllegalStateException("the cleaner called exit with status " + a[0]);
         }));
         fs.add(fn("sched_yield", List.of(), List.of(I32), (i, a) -> ok()));
+        fs.add(new HostFunction("mediaclean", "scan_ff", FunctionType.of(List.of(I32, I32), List.of(I32)), (i, a) -> {
+            int ptr = (int) a[0];
+            int n = (int) a[1];
+            Memory mem = i.memory();
+            return new long[] {ScanFinder.find((off, len) -> mem.readBytes(ptr + off, len), 0, n, ScanFinder.CHUNK)};
+        }));
         fs.add(new HostFunction("mediaclean", "crc32", FunctionType.of(List.of(I32, I32), List.of(I32)), (i, a) -> {
             CRC32 crc = new CRC32();
             crc.update(i.memory().readBytes((int) a[0], (int) a[1]));

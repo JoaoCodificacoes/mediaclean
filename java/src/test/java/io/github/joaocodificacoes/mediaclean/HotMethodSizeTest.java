@@ -29,6 +29,7 @@ class HotMethodSizeTest {
      */
     static final List<String> HOT = List.of(
             "clean.jpegScanEnd",
+            "clean.nextScanCandidate",
             "clean.nextFF",
             "clean.readMarker");
 
