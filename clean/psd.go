@@ -419,7 +419,13 @@ func cleanPSDLayerMask(j *job, body []byte, h psdHeader) ([]byte, error) {
 		if err := psdCheckBlockKey(j, key, "document"); err != nil {
 			return nil, err
 		}
-		if !psdKeepGlobalKeys[key] && !psdKeepLayerKeys[key] || psdLinkedKeys[key] {
+		if psdLinkedKeys[key] && psdIsEmbedded(blk) {
+			cleaned, err := psdCleanLinked(j, blk, "document "+key)
+			if err != nil {
+				return nil, err
+			}
+			blk = cleaned
+		} else if psdLinkedKeys[key] || !psdKeepGlobalKeys[key] && !psdKeepLayerKeys[key] {
 			psdDropBlock(j, key, "document")
 			continue
 		}
@@ -636,7 +642,13 @@ func cleanPSDLayerExtra(j *job, extra []byte, h psdHeader, layer int) ([]byte, e
 		if err := psdCheckBlockKey(j, key, fmt.Sprintf("layer %d", layer)); err != nil {
 			return nil, err
 		}
-		if !psdKeepLayerKeys[key] || psdLinkedKeys[key] || key == "shmd" {
+		if psdLinkedKeys[key] && psdIsEmbedded(blk) {
+			cleaned, err := psdCleanLinked(j, blk, fmt.Sprintf("layer %d %s", layer, key))
+			if err != nil {
+				return nil, err
+			}
+			blk = cleaned
+		} else if psdLinkedKeys[key] || !psdKeepLayerKeys[key] || key == "shmd" {
 			psdDropBlock(j, key, fmt.Sprintf("layer %d", layer))
 			continue
 		}
