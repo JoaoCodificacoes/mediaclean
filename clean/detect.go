@@ -41,6 +41,8 @@ func detect(data []byte, o Options) (Format, error) {
 		return FormatPNM, nil
 	case len(data) >= 2 && data[0] == 0x1F && data[1] == 0x8B:
 		return detectGzipSVG(data, o)
+	case isHEIFBrand(data):
+		return detectHEIF(data), nil
 	case isISOBMFF(data):
 		return detectISOBMFF(data), nil
 	case bytes.HasPrefix(data, []byte("PK\x03\x04")), bytes.HasPrefix(data, []byte("PK\x05\x06")):
@@ -157,6 +159,48 @@ func isISOBMFF(data []byte) bool {
 		return true
 	}
 	return false
+}
+
+// isHEIFBrand reports whether an ftyp box names a HEIF or AVIF brand, as the
+// major brand or in the compatible list.
+func isHEIFBrand(data []byte) bool {
+	if len(data) < 12 || string(data[4:8]) != "ftyp" {
+		return false
+	}
+	size := int(be32(data, 0))
+	if size < 16 || size > len(data) {
+		size = len(data)
+	}
+	return detectHEIF(data[:size]) != "" || string(data[8:12]) == "mif1" || string(data[8:12]) == "msf1"
+}
+
+// detectHEIF names the HEIF family of a file: AVIF when the brands say so, HEIC
+// for the other HEIF brands. It returns "" when no HEIF brand is present.
+func detectHEIF(data []byte) Format {
+	if len(data) < 16 || string(data[4:8]) != "ftyp" {
+		return ""
+	}
+	brands := []string{string(data[8:12])}
+	size := int(be32(data, 0))
+	if size > len(data) {
+		size = len(data)
+	}
+	for p := 16; p+4 <= size; p += 4 {
+		brands = append(brands, string(data[p:p+4]))
+	}
+	heif := false
+	for _, b := range brands {
+		switch b {
+		case "avif", "avis":
+			return FormatAVIF
+		case "heic", "heix", "hevc", "heim", "heis", "hevm", "hevs", "mif1", "mif2", "mif3", "msf1":
+			heif = true
+		}
+	}
+	if heif {
+		return FormatHEIC
+	}
+	return ""
 }
 
 // detectISOBMFF picks the format name from the major brand. The choice only

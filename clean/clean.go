@@ -51,6 +51,8 @@ const (
 	FormatOGG  Format = "OGG"
 	FormatTIFF Format = "TIFF"
 	FormatPSD  Format = "PSD"
+	FormatHEIC Format = "HEIC"
+	FormatAVIF Format = "AVIF"
 )
 
 // Kind says what a removed or kept item is. The values are stable: callers may
@@ -84,6 +86,7 @@ const (
 	KindStructure    Kind = "structure"
 	KindSignature    Kind = "signature"
 	KindHidden       Kind = "hidden_content"
+	KindAuxiliary    Kind = "auxiliary_image"
 )
 
 // Finding is one group of items of one kind in one place in the file.
