@@ -91,7 +91,7 @@ PSD and PSB:
 
 ## Reproduce
 
-    cd /home/user/swarm/tiff-psd
+    cd <repository root>
     GOMAXPROCS=2 go test -count=1 ./clean
     GOMAXPROCS=2 go build -o /tmp/mediaclean ./cmd/mediaclean
     /tmp/mediaclean FILE.psd        # writes FILE.cleaned.psd next to it
