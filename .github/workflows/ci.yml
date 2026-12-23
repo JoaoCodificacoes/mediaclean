@@ -48,6 +48,20 @@ jobs:
           go build -o "$RUNNER_TEMP/mediaclean" ./cmd/mediaclean
           NODE_PATH="$RUNNER_TEMP/render/node_modules" "$RUNNER_TEMP/gates/bin/python" -I scripts/gates/planted.py "$RUNNER_TEMP/mediaclean"
 
+  java:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - name: build and test the in-process library
+        working-directory: java
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          mvn -B -q verify
+
   web:
     runs-on: ubuntu-latest
     timeout-minutes: 20

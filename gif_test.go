@@ -8,6 +8,7 @@ import (
 	"image/color/palette"
 	"image/gif"
 	"testing"
+	"time"
 )
 
 func TestGIFTenThousandFramesRefusedBeforeDecode(t *testing.T) {
@@ -34,10 +35,20 @@ func TestGIFScreenSizeLimit(t *testing.T) {
 }
 
 // TestGIFAreaLimit: each frame counts the whole screen, so 50 frames of
-// 1024 x 1024 is 52 M pixels (refused) and 47 is 49.3 M (accepted).
+// 1024 x 1024 is 52 M pixels (refused) and 47 is 49.3 M (accepted). The accepted
+// case gets a long time budget: it checks the area limit, and the race detector
+// on a busy machine needs more than the default 20 s to decode it.
 func TestGIFAreaLimit(t *testing.T) {
 	wantRefused(t, KindGIF, gifFrames(t, 50, 1024, 1024, 1), ReasonTooManyPixels)
-	mustProcess(t, KindGIF, gifFrames(t, 47, 1024, 1024, 1))
+	l := DefaultLimits()
+	l.TimeBudget = 10 * time.Minute
+	p, err := New(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Process(context.Background(), KindGIF, gifFrames(t, 47, 1024, 1024, 1)); err != nil {
+		t.Fatalf("GIF inside the area limit refused: %v", err)
+	}
 }
 
 func TestGIFZeroScreenRefused(t *testing.T) {

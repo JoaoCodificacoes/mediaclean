@@ -3,7 +3,6 @@ package clean
 import (
 	"bytes"
 	"fmt"
-	"regexp"
 	"strconv"
 )
 
@@ -49,7 +48,33 @@ func (f *pdfFile) info() pdfObj {
 	return nil
 }
 
-var pdfObjHeader = regexp.MustCompile(`(?:^|[^0-9])([0-9]{1,10})[ \t\r\n\f\x00]+([0-9]{1,5})[ \t\r\n\f\x00]+obj`)
+// pdfObjHeaders calls found for every "N G obj" header in b, in file order, with
+// the bounds of N. It is written by hand because regexp pulls in Unicode tables
+// whose initialiser is too large for a Java method, which breaks the Java build.
+func pdfObjHeaders(b []byte, found func(start, end int)) {
+	back := func(i int, in func(byte) bool) int {
+		for i > 0 && in(b[i-1]) {
+			i--
+		}
+		return i
+	}
+	digit := func(c byte) bool { return c >= '0' && c <= '9' }
+	for pos := 0; ; {
+		k := bytes.Index(b[pos:], []byte("obj"))
+		if k < 0 {
+			return
+		}
+		obj := pos + k
+		pos = obj + 3
+		genEnd := back(obj, pdfWhite)
+		gen := back(genEnd, digit)
+		end := back(gen, pdfWhite)
+		start := back(end, digit)
+		if genEnd < obj && gen < genEnd && genEnd-gen <= 5 && end < gen && start < end && end-start <= 10 {
+			found(start, end)
+		}
+	}
+}
 
 // openPDF parses the file structure. It returns an error only when no
 // catalogue can be found at all.
@@ -359,13 +384,12 @@ func (f *pdfFile) scanAll() {
 		return
 	}
 	f.scan = map[int]int{}
-	for _, m := range pdfObjHeader.FindAllSubmatchIndex(f.b, -1) {
-		n, err := strconv.Atoi(string(f.b[m[2]:m[3]]))
-		if err != nil || n <= 0 {
-			continue
+	pdfObjHeaders(f.b, func(start, end int) {
+		n, err := strconv.Atoi(string(f.b[start:end]))
+		if err == nil && n > 0 {
+			f.scan[n] = start
 		}
-		f.scan[n] = m[2]
-	}
+	})
 }
 
 // findRootByScan looks for the catalogue when no trailer gave one: the last
