@@ -74,6 +74,8 @@ def make_xlsx(path):
     ws["A1"].comment = Comment("Comment body", CANARY)
     ws["B1"] = "link"
     ws["B1"].hyperlink = "file:///C:/Users/%s/secret.xlsx" % CANARY
+    from openpyxl.packaging.custom import StringProperty
+    wb.custom_doc_props.append(StringProperty(name="Owner", value=CANARY))
     wb.defined_names[CANARY] = openpyxl.workbook.defined_name.DefinedName(
         CANARY, attr_text="Data!$A$1")
     wb.save(path)
