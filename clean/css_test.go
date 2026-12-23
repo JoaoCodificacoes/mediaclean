@@ -60,9 +60,13 @@ func TestCSSExternalURLsRemoved(t *testing.T) {
 	res := mustCSS(t, `@import url(https://example.com/CANARY7731.css);
 .a { background: url(https://example.com/CANARY7731.png); }
 .b { background-image: url(file:///home/CANARY7731.png); }
+.c { color: green; }
 `)
 	if bytes.Contains(res.Data, []byte("CANARY7731")) {
 		t.Fatalf("an external target survived:\n%s", res.Data)
+	}
+	if !bytes.Contains(res.Data, []byte("green")) {
+		t.Fatal("the rule without a reference was dropped")
 	}
 }
 
@@ -98,6 +102,16 @@ func TestCSSOrdinaryRulesKept(t *testing.T) {
 	for _, want := range []string{"@media", "font-size", "h1 + p[lang=en]", "margin", "-webkit-font-smoothing"} {
 		if !bytes.Contains(res.Data, []byte(want)) {
 			t.Fatalf("%q dropped:\n%s", want, res.Data)
+		}
+	}
+}
+
+// TestCSSEmptyResultRefused checks a sheet with no rules left is refused rather
+// than written as an empty file, which could not be read back as CSS.
+func TestCSSEmptyResultRefused(t *testing.T) {
+	for _, in := range []string{"{}", "p { background: url(CANARY7731.png) }", "@charset \"x\";"} {
+		if _, err := Clean(context.Background(), []byte(in), Options{}); !errors.Is(err, ErrUnsupported) {
+			t.Fatalf("%q: err = %v, want ErrUnsupported", in, err)
 		}
 	}
 }

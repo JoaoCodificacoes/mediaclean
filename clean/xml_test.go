@@ -181,3 +181,12 @@ func TestXMLIdempotent(t *testing.T) {
 		t.Fatal("canary survived")
 	}
 }
+
+// TestXMLMetadataRootRefused checks a document whose root element is a metadata
+// element is refused: removing the root would leave no XML at all.
+func TestXMLMetadataRootRefused(t *testing.T) {
+	in := []byte(`<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="CANARY7731"/></rdf:RDF>`)
+	if _, err := Clean(context.Background(), in, Options{}); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("err = %v, want ErrUnsupported", err)
+	}
+}

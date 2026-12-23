@@ -61,6 +61,7 @@ type xmlWriter struct {
 	names    []string            // written name of each open element ("" when dropped)
 	cut      int                 // open elements inside a removed subtree (their content is dropped)
 	sawRoot  bool
+	rootGone bool // the root element is a metadata element and was removed
 	rootDone bool
 	vocab    map[string]int // unknown vocabulary -> names kept
 }
@@ -70,6 +71,9 @@ type xmlWriter struct {
 // comments and most processing instructions are dropped, and DTDs with entities
 // or an internal subset are refused.
 func cleanXML(j *job, data []byte) ([]byte, error) {
+	if enc, bad := xmlEncodingProblem(skipBOMSpace(data)); bad {
+		return nil, fmt.Errorf("%w: XML encoding %q is not UTF-8", ErrUnsupported, enc)
+	}
 	w := &xmlWriter{j: j, dec: xml.NewDecoder(bytes.NewReader(data)), vocab: map[string]int{}}
 	w.dec.Strict = true
 	for {
@@ -90,6 +94,9 @@ func cleanXML(j *job, data []byte) ([]byte, error) {
 	if !w.sawRoot || len(w.scopes) != 0 {
 		return nil, fmt.Errorf("%w: XML has no complete root element", ErrMalformed)
 	}
+	if w.rootGone {
+		return nil, fmt.Errorf("%w: the root element is a metadata element; nothing would be left", ErrUnsupported)
+	}
 	w.reportVocab()
 	return w.out.Bytes(), nil
 }
@@ -106,7 +113,7 @@ func (w *xmlWriter) reportVocab() {
 		if name == "" {
 			name = "(no namespace)"
 		}
-		w.j.keep(KindStructure, fmt.Sprintf("XML content of vocabulary %s kept as the user's data: %d names", name, w.vocab[k]), w.vocab[k])
+		w.j.keep(KindStructure, fmt.Sprintf("XML content of vocabulary %s kept as the user's data: %d elements and attributes", name, w.vocab[k]), w.vocab[k])
 	}
 }
 
@@ -162,13 +169,6 @@ func (w *xmlWriter) procInst(t xml.ProcInst) error {
 	inst := string(t.Inst)
 	switch t.Target {
 	case "xml":
-		if enc := pseudoAttr(inst, "encoding"); enc != "" {
-			switch strings.ToLower(enc) {
-			case "utf-8", "utf8", "us-ascii":
-			default:
-				return fmt.Errorf("%w: XML encoding %q is not UTF-8", ErrUnsupported, enc)
-			}
-		}
 		w.out.WriteString("<?xml " + inst + "?>")
 	case "xml-stylesheet":
 		href := pseudoAttr(inst, "href")
@@ -241,6 +241,9 @@ func (w *xmlWriter) start(t xml.StartElement) error {
 		return nil
 	}
 	if kind, meta := metadataVocab[t.Name.Space]; meta {
+		if len(w.scopes) == 1 {
+			w.rootGone = true
+		}
 		w.j.remove(kind, "XML element of a metadata vocabulary "+w.qname(t.Name, scope, true), 1)
 		w.cut++
 		w.names = append(w.names, "")
@@ -346,6 +349,11 @@ func detectXML(data []byte) bool {
 	if len(s) == 0 || s[0] != '<' {
 		return false
 	}
+	if _, bad := xmlEncodingProblem(s); bad {
+		// A declared non-UTF-8 encoding is XML too: it is recognised here so the
+		// cleaner refuses it with a reason, rather than as an unknown format.
+		return true
+	}
 	dec := xml.NewDecoder(bytes.NewReader(s))
 	dec.Strict = true
 	seen := false
@@ -361,4 +369,21 @@ func detectXML(data []byte) bool {
 			seen = true
 		}
 	}
+}
+
+// xmlEncodingProblem reads the encoding named in a leading XML declaration. It
+// returns the name and true when the name is not UTF-8 or US-ASCII.
+func xmlEncodingProblem(s []byte) (string, bool) {
+	if !bytes.HasPrefix(s, []byte("<?xml")) {
+		return "", false
+	}
+	enc := pseudoAttr(string(s[:min(len(s), 200)]), "encoding")
+	if enc == "" {
+		return "", false
+	}
+	switch strings.ToLower(enc) {
+	case "utf-8", "utf8", "us-ascii":
+		return enc, false
+	}
+	return enc, true
 }
