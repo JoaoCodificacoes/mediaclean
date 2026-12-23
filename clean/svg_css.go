@@ -234,31 +234,30 @@ func cssValueLocal(v string) bool {
 
 // cssDeclarations filters a declaration list (a style attribute, or the body of
 // a rule). It strips comments first, then checks each declaration. It returns the
-// kept declarations as written and what was dropped. An unterminated string or
-// comment is malformed for the whole list.
-func cssDeclarations(block string) ([]string, []cssDrop, error) {
+// kept declarations as written; what was dropped or kept goes to env. An
+// unterminated string or comment is malformed for the whole list.
+func cssDeclarations(block string, env *cssEnv) ([]string, error) {
 	s, comments, err := cssStripComments(block)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	var kept []string
-	var drops []cssDrop
 	for i := 0; i < comments; i++ {
-		drops = append(drops, cssDrop{KindComment, "CSS comment"})
+		env.add(cssDrop{KindComment, "CSS comment"})
 	}
 	for _, piece := range cssSplitTop(s, ';') {
 		piece = strings.TrimSpace(piece)
 		if piece == "" {
 			continue
 		}
-		decl, drop := cssOneDeclaration(piece)
+		decl, drop := cssOneDeclaration(piece, env)
 		if drop != nil {
-			drops = append(drops, *drop)
+			env.add(*drop)
 			continue
 		}
 		kept = append(kept, decl)
 	}
-	return kept, drops, nil
+	return kept, nil
 }
 
 // cssSplitTop splits s at each sep outside strings, escapes and parentheses. The
@@ -296,7 +295,7 @@ func cssSplitTop(s string, sep byte) []string {
 
 // cssOneDeclaration checks one "name: value" piece. It returns the piece as
 // written, or the reason it is dropped.
-func cssOneDeclaration(piece string) (string, *cssDrop) {
+func cssOneDeclaration(piece string, env *cssEnv) (string, *cssDrop) {
 	colon, err := cssFindTop(piece, 0, ":")
 	if err != nil {
 		return "", &cssDrop{KindUnknownBlock, "malformed declaration (no colon)"}
@@ -316,6 +315,11 @@ func cssOneDeclaration(piece string) (string, *cssDrop) {
 		if !cssValueLocal(value) {
 			return "", &cssDrop{KindProvenance, "CSS custom property with an external reference"}
 		}
+		if !env.varKept(strings.TrimSpace(cssDecode(name))) {
+			// Its name and value are text the picture never shows: no var() in
+			// the output reads it.
+			return "", &cssDrop{KindUnknownBlock, "CSS custom property not used by any var() in the output"}
+		}
 		return name + ":" + value, nil
 	}
 	if strings.HasPrefix(dn, "-") {
@@ -327,30 +331,32 @@ func cssOneDeclaration(piece string) (string, *cssDrop) {
 	if !cssValueLocal(value) {
 		return "", &cssDrop{KindProvenance, "CSS property " + dn + " with an external reference"}
 	}
+	if dn == "font-family" || dn == "font" {
+		env.keep("CSS font-family names kept (free text)")
+	}
 	return name + ":" + value, nil
 }
 
 // cssSheet filters a stylesheet (the text of a style element). The result is
-// the kept rules; drops says what was removed. An error means the text is
+// the kept rules; env records what was removed and kept. An error means the text is
 // malformed as a whole and nothing of it may be used.
-func cssSheet(text string) (string, []cssDrop, error) {
+func cssSheet(text string, env *cssEnv) (string, error) {
 	s, comments, err := cssStripComments(text)
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
-	var drops []cssDrop
 	for i := 0; i < comments; i++ {
-		drops = append(drops, cssDrop{KindComment, "CSS comment"})
+		env.add(cssDrop{KindComment, "CSS comment"})
 	}
 	var b strings.Builder
-	if err := cssRules(s, &b, &drops); err != nil {
-		return "", nil, err
+	if err := cssRules(s, &b, env); err != nil {
+		return "", err
 	}
-	return b.String(), drops, nil
+	return b.String(), nil
 }
 
-// cssRules writes the kept rules of s into b, and records drops.
-func cssRules(s string, b *strings.Builder, drops *[]cssDrop) error {
+// cssRules writes the kept rules of s into b, and records drops in env.
+func cssRules(s string, b *strings.Builder, env *cssEnv) error {
 	for i := 0; ; {
 		for i < len(s) && isCSSSpace(s[i]) {
 			i++
@@ -359,7 +365,7 @@ func cssRules(s string, b *strings.Builder, drops *[]cssDrop) error {
 			return nil
 		}
 		if s[i] == '@' {
-			next, err := cssAtRule(s, i, b, drops)
+			next, err := cssAtRule(s, i, b, env)
 			if err != nil {
 				return err
 			}
@@ -375,14 +381,13 @@ func cssRules(s string, b *strings.Builder, drops *[]cssDrop) error {
 			return err
 		}
 		sel := strings.TrimSpace(s[i:open])
-		if !cssValueLocal(sel) {
-			*drops = append(*drops, cssDrop{KindProvenance, "CSS rule with an external reference"})
+		if d := env.selectorDrop(sel); d != nil {
+			env.add(*d)
 		} else {
-			decls, dr, err := cssDeclarations(s[open+1 : end])
+			decls, err := cssDeclarations(s[open+1:end], env)
 			if err != nil {
 				return err
 			}
-			*drops = append(*drops, dr...)
 			if len(decls) > 0 {
 				b.WriteString(sel + "{" + strings.Join(decls, ";") + "}")
 			}
@@ -394,7 +399,7 @@ func cssRules(s string, b *strings.Builder, drops *[]cssDrop) error {
 // cssAtRule handles the at-rule that starts at i and returns the index after it.
 // Rules inside @media, @supports and @keyframes are kept; declarations inside
 // @font-face and similar are filtered; any other at-rule is dropped.
-func cssAtRule(s string, i int, b *strings.Builder, drops *[]cssDrop) (int, error) {
+func cssAtRule(s string, i int, b *strings.Builder, env *cssEnv) (int, error) {
 	stop, err := cssFindTop(s, i, "{;")
 	if err != nil {
 		return 0, err
@@ -405,9 +410,9 @@ func cssAtRule(s string, i int, b *strings.Builder, drops *[]cssDrop) (int, erro
 	}
 	if s[stop] == ';' {
 		if name == "import" {
-			*drops = append(*drops, cssDrop{KindProvenance, "CSS @import (an external file)"})
+			env.add(cssDrop{KindProvenance, "CSS @import (an external file)"})
 		} else {
-			*drops = append(*drops, cssDrop{KindUnknownBlock, "CSS at-rule @" + name})
+			env.add(cssDrop{KindUnknownBlock, "CSS at-rule @" + name})
 		}
 		return stop + 1, nil
 	}
@@ -420,27 +425,26 @@ func cssAtRule(s string, i int, b *strings.Builder, drops *[]cssDrop) (int, erro
 	switch name {
 	case "media", "supports", "document", "-moz-document", "keyframes", "-webkit-keyframes", "-moz-keyframes", "-o-keyframes":
 		if !cssValueLocal(prelude) {
-			*drops = append(*drops, cssDrop{KindProvenance, "CSS @" + name + " with an external reference"})
+			env.add(cssDrop{KindProvenance, "CSS @" + name + " with an external reference"})
 			return end + 1, nil
 		}
 		var inner strings.Builder
-		if err := cssRules(body, &inner, drops); err != nil {
+		if err := cssRules(body, &inner, env); err != nil {
 			return 0, err
 		}
 		if inner.Len() > 0 {
 			b.WriteString(prelude + "{" + inner.String() + "}")
 		}
 	case "font-face", "page", "viewport", "counter-style", "font-feature-values":
-		decls, dr, err := cssDeclarations(body)
+		decls, err := cssDeclarations(body, env)
 		if err != nil {
 			return 0, err
 		}
-		*drops = append(*drops, dr...)
 		if len(decls) > 0 {
 			b.WriteString(prelude + "{" + strings.Join(decls, ";") + "}")
 		}
 	default:
-		*drops = append(*drops, cssDrop{KindUnknownBlock, "CSS at-rule @" + name})
+		env.add(cssDrop{KindUnknownBlock, "CSS at-rule @" + name})
 	}
 	return end + 1, nil
 }

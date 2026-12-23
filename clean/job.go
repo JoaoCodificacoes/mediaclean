@@ -78,3 +78,14 @@ func addFinding(list []Finding, f Finding) []Finding {
 	}
 	return append(list, f)
 }
+
+// absorb adds the findings of a job that ran a trial pass, so the trial's
+// result is the result of this job.
+func (j *job) absorb(t *job) {
+	for _, f := range t.removed {
+		j.removed = addFinding(j.removed, f)
+	}
+	for _, f := range t.kept {
+		j.kept = addFinding(j.kept, f)
+	}
+}

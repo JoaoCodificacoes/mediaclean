@@ -17,11 +17,11 @@ func FuzzSVGCSS(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, text string) {
-		out, _, err := cssSheet(text)
+		out, err := cssSheet(text, &cssEnv{allVars: true})
 		if err != nil {
 			return
 		}
-		again, _, err := cssSheet(out)
+		again, err := cssSheet(out, &cssEnv{allVars: true})
 		if err != nil {
 			t.Fatalf("kept output is malformed when filtered again: %q", out)
 		}

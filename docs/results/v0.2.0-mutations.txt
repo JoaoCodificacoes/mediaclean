@@ -38,8 +38,17 @@ CAUGHT       encoder name in MP3 frame not listed           TestMP3EncoderNameIn
 CAUGHT       fragment samples not neutralised               TestFragmentedVideoSEIIsNeutralised
 CAUGHT       fragmented AAC track not listed as kept        TestFragmentedAACTrackIsListedAsKept
 CAUGHT       FLAC removed tag text not reported             TestFLACReportNamesRemovedTagText
-CAUGHT       SVG style attributes dropped                   TestSVGStyleAttributeKeepsDrawingProperties, TestSVGStyleMalformedIsDroppedNotPassedRaw
-CAUGHT       SVG style element text written unfiltered      TestSVGRemovesExternalCSSButKeepsFragments, TestSVGStyleAtRulesAndStringsAreHandled, TestSVGStyleElementDropsOnlyTheBadRule, TestSVGStyleEscapesAndCommentsCannotHideAnURL
+CAUGHT       FLAC bytes after the last frame kept           TestFLACCanaryAfterLastFrameIsRemoved, TestFLACID3v1TailIsNamed
+CAUGHT       FLAC frame footer CRC-16 not checked           TestFLACDamagedLastFrameIsRefused
+CAUGHT       FLAC valid frames after a gap not refused      TestFLACGapBetweenFramesIsRefused
+CAUGHT       FLAC 32-bit sample size code refused           TestFLACThirtyTwoBitSampleCodeIsAccepted
+CAUGHT       SVG unread custom property kept                TestSVGChainOfUnreadPropertiesIsDropped, TestSVGUnreferencedCustomPropertyIsDropped
+CAUGHT       SVG custom property chain not settled          TestSVGChainOfUnreadPropertiesIsDropped
+CAUGHT       SVG selector on a removed attribute kept       TestSVGSelectorOnRemovedAttributeIsDropped
+CAUGHT       SVG selector on an unknown element kept        TestSVGSelectorOnUnknownElementIsDropped
+CAUGHT       SVG CSS font-family not reported               TestSVGFontFamilyIsKeptAndReported
+CAUGHT       SVG style attributes dropped                   TestSVGCustomPropertyReadInStyleAttributeIsKept, TestSVGStyleAttributeKeepsDrawingProperties, TestSVGStyleMalformedIsDroppedNotPassedRaw
+CAUGHT       SVG style element text written unfiltered      TestSVGChainOfUnreadPropertiesIsDropped, TestSVGRemovesExternalCSSButKeepsFragments, TestSVGSelectorOnRemovedAttributeIsDropped, TestSVGSelectorOnUnknownElementIsDropped, TestSVGStyleAtRulesAndStringsAreHandled, TestSVGStyleElementDropsOnlyTheBadRule, TestSVGStyleEscapesAndCommentsCannotHideAnURL, TestSVGUnreferencedCustomPropertyIsDropped
 CAUGHT       SVG class names not reported                   TestSVGClassNamesAreReported
 CAUGHT       CSS value ending in an escape not dropped      FuzzSVGCSS, FuzzSVGCSS/seed#15, TestSVGStyleTrailingEscapeCannotEatABrace
 CAUGHT       JPEG ICC profile dropped silently              TestJPEGScrubsICCIdentityKeepsColourData

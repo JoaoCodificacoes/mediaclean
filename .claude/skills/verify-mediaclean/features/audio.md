@@ -11,8 +11,11 @@ DWVW and others are refused.
 
 FLAC: keep STREAMINFO, SEEKTABLE and CUESHEET (structure); remove PADDING,
 APPLICATION, PICTURE. VORBIS_COMMENT tags are removed, the vendor string is removed.
-Audio frames are copied from the first sync word to the end. There is no per-frame
-walk: flac -t in the recover gate checks every frame and the MD5 signature.
+Audio frames are walked one by one (clean/flac_frame.go): each frame's header CRC-8,
+every subframe, the zero padding and the footer CRC-16 must check out. Frames are copied byte
+for byte. Bytes before the first frame and after the last one are dropped and reported (ID3v1,
+APEv2 and Lyrics3 tails are named). A damaged frame, or a valid frame after a gap, is refused.
+flac -t in the recover gate checks the frames and the MD5 signature.
 
 MP3: remove the ID3v2 prefix, ID3v1, APEv2 and Lyrics3 tails. Layer III frames are
 walked with the bitrate and sample-rate tables; frames are copied byte for byte. Xing

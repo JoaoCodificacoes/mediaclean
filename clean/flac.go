@@ -19,12 +19,12 @@ const (
 // cleanFLAC keeps the stream information, seek table and cue sheet, and drops
 // the Vorbis comment (tags and vendor string), pictures, application blocks,
 // padding and unknown blocks. The audio frames are copied byte for byte.
-// Bytes before the first frame and an ID3 tag or other tail after the audio
-// are dropped and reported.
 //
-// Limit: frames are not parsed one by one. The audio region runs from the first
-// frame sync word to the start of the tail. A valid FLAC stream has no gaps in
-// that region; the decoder check (flac -t) in the gates confirms it.
+// The audio region is found by walking the frames (flac_frame.go): each frame's
+// header CRC-8, subframes and footer CRC-16 must check out. Bytes before the
+// first frame, and bytes after the last one (an ID3v1 or APE tag, or anything
+// else), are dropped and reported. A damaged frame, or valid frames after a gap,
+// is refused.
 func cleanFLAC(j *job, data []byte) ([]byte, error) {
 	start := 0
 	if bytes.HasPrefix(data, []byte("ID3")) {
@@ -40,7 +40,6 @@ func cleanFLAC(j *job, data []byte) ([]byte, error) {
 	if len(data) < start+4 || string(data[start:start+4]) != "fLaC" {
 		return nil, fmt.Errorf("%w: missing fLaC marker", ErrMalformed)
 	}
-	end := removeTail(j, data, start+4)
 	pos := start + 4
 	var blocks []byte
 	lastKept := -1 // offset in blocks of the last kept block header
@@ -48,25 +47,29 @@ func cleanFLAC(j *job, data []byte) ([]byte, error) {
 		lastKept = len(blocks)
 		blocks = flacBlock(blocks, typ, body)
 	}
-	sawStreamInfo, last := false, false
+	var streamInfo []byte
+	last := false
 	for !last {
 		if err := j.tick(); err != nil {
 			return nil, err
 		}
-		if pos+4 > end {
+		if pos+4 > len(data) {
 			return nil, fmt.Errorf("%w: FLAC metadata runs past the file", ErrMalformed)
 		}
 		last = data[pos]&0x80 != 0
 		typ := int(data[pos] & 0x7F)
 		n := int(be24(data[pos+1 : pos+4]))
-		if pos+4+n > end {
+		if pos+4+n > len(data) {
 			return nil, fmt.Errorf("%w: FLAC metadata block is too long", ErrMalformed)
 		}
 		body := data[pos+4 : pos+4+n]
 		pos += 4 + n
 		switch typ {
 		case flacStreamInfo:
-			sawStreamInfo = true
+			if streamInfo != nil {
+				return nil, fmt.Errorf("%w: FLAC has two STREAMINFO blocks", ErrMalformed)
+			}
+			streamInfo = body
 			keepBlock(typ, body)
 			j.keep(KindStructure, "FLAC STREAMINFO", 1)
 		case flacSeekTable:
@@ -87,17 +90,27 @@ func cleanFLAC(j *job, data []byte) ([]byte, error) {
 			j.remove(KindUnknownBlock, "FLAC metadata block type", 1)
 		}
 	}
-	if !sawStreamInfo {
+	if streamInfo == nil {
 		return nil, fmt.Errorf("%w: FLAC has no STREAMINFO block", ErrMalformed)
 	}
+	if len(streamInfo) < 14 {
+		return nil, fmt.Errorf("%w: FLAC STREAMINFO is too short", ErrMalformed)
+	}
+	si := flacStream{bps: int(streamInfo[12]&1)<<4 | int(streamInfo[13]>>4) + 1}
 	// The last block of the output carries the last-block flag.
 	blocks[lastKept] |= 0x80
-	first := flacFirstFrame(data, pos, end)
-	if first < 0 {
-		return nil, fmt.Errorf("%w: FLAC has no audio frames", ErrMalformed)
+	first, end, err := newFLACWalker(j, data, si).walk(pos)
+	if err != nil {
+		return nil, err
 	}
 	if first > pos {
 		j.remove(KindUnknownBlock, "bytes before the first FLAC frame", first-pos)
+	}
+	// Tags after the last frame (ID3v1, APE, Lyrics3) are named; any other bytes
+	// there are dropped as trailing data.
+	tailEnd := removeTail(j, data, end)
+	if tailEnd > end {
+		j.remove(KindTrailing, "bytes after the last FLAC frame", tailEnd-end)
 	}
 	out := make([]byte, 0, len(blocks)+(end-first)+4)
 	out = append(out, "fLaC"...)
@@ -142,18 +155,6 @@ func flacVorbisTally(j *job, body []byte) {
 		j.removeValue(KindTags, "FLAC Vorbis comment tag", string(body[p:p+n]))
 		p += n
 	}
-}
-
-// flacFirstFrame returns the offset of the first frame sync word at or after
-// pos, or -1 when none lies before end. Frame headers start with 0xFFF8 (fixed
-// block size) or 0xFFF9 (variable block size).
-func flacFirstFrame(data []byte, pos, end int) int {
-	for p := pos; p+1 < end; p++ {
-		if data[p] == 0xFF && (data[p+1] == 0xF8 || data[p+1] == 0xF9) {
-			return p
-		}
-	}
-	return -1
 }
 
 // be24 reads a big-endian three-byte value.

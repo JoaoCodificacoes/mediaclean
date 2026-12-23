@@ -135,7 +135,7 @@ func flacMetaBlock(typ byte, last bool, body []byte) []byte {
 }
 
 func TestFLACRemovesTagsKeepsFrames(t *testing.T) {
-	streamInfo := make([]byte, 34)
+	streamInfo := flacTestStreamInfo(44100, 2, 16)
 	var comments []byte
 	vendor := []byte("reference libFLAC")
 	comments = binary.LittleEndian.AppendUint32(comments, uint32(len(vendor)))
@@ -144,7 +144,7 @@ func TestFLACRemovesTagsKeepsFrames(t *testing.T) {
 	tag := []byte("ARTIST=Jane Example")
 	comments = binary.LittleEndian.AppendUint32(comments, uint32(len(tag)))
 	comments = append(comments, tag...)
-	frame := []byte{0xFF, 0xF8, 0x69, 0x18, 1, 2, 3, 4, 5, 6, 7, 8}
+	frame := flacTestFrame(0, 64, 2, 16, 7, false)
 	in := append([]byte("fLaC"), flacMetaBlock(0, false, streamInfo)...)
 	in = append(in, flacMetaBlock(4, true, comments)...)
 	in = append(in, frame...)
@@ -219,7 +219,7 @@ func TestMP3EncoderNameInFrameDataIsKeptAndReported(t *testing.T) {
 // TestFLACReportNamesRemovedTagText: with IncludeValues the removed Vorbis comment
 // and vendor string are named in the report, not only counted.
 func TestFLACReportNamesRemovedTagText(t *testing.T) {
-	streamInfo := make([]byte, 34)
+	streamInfo := flacTestStreamInfo(44100, 2, 16)
 	var comments []byte
 	vendor := []byte("reference libFLAC")
 	comments = binary.LittleEndian.AppendUint32(comments, uint32(len(vendor)))
@@ -230,7 +230,7 @@ func TestFLACReportNamesRemovedTagText(t *testing.T) {
 	comments = append(comments, tag...)
 	in := append([]byte("fLaC"), flacMetaBlock(0, false, streamInfo)...)
 	in = append(in, flacMetaBlock(4, true, comments)...)
-	in = append(in, []byte{0xFF, 0xF8, 0x69, 0x18, 1, 2, 3, 4, 5, 6, 7, 8}...)
+	in = append(in, flacTestFrame(0, 64, 2, 16, 7, false)...)
 	res := mustClean(t, in, Options{IncludeValues: true})
 	named := func(kind Kind, want string) bool {
 		for _, f := range res.Report.Removed {

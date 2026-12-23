@@ -192,6 +192,61 @@ def gen_svg(d):
     return out
 
 
+def id3v1_tag():
+    """A 128-byte ID3v1 tag with the canary in the title and comment fields."""
+    tag = bytearray(128)
+    tag[0:3] = b"TAG"
+    tag[3:33] = TEXT.encode()[:30].ljust(30, b" ")
+    tag[63:93] = TEXT.encode()[:30].ljust(30, b" ")
+    tag[127] = 255
+    return bytes(tag)
+
+
+def apev2_footer():
+    """An APEv2 tag with one text item that holds the canary, footer only."""
+    key = b"Title"
+    value = TEXT.encode()
+    item = (len(value).to_bytes(4, "little") + (0).to_bytes(4, "little") + key + b"\x00" + value)
+    size = len(item) + 32  # items plus the footer; no header
+    footer = (b"APETAGEX" + (2000).to_bytes(4, "little") + size.to_bytes(4, "little")
+              + (1).to_bytes(4, "little") + (0).to_bytes(4, "little") + bytes(8))
+    return item + footer
+
+
+# Appended-data cases. Every generated format gets the raw tail (bytes after the
+# last structure). MP3 and FLAC also get an ID3v1 tag and an APEv2 tag, because
+# those are the tails their cleaners name. A cleaner that refuses the file is a
+# REFUSED, never a pass that hides the canary.
+RAW_TAIL = b"\n" + TEXT.encode() + b"\n"
+TAILS = {
+    "tail": RAW_TAIL,
+    "id3v1": lambda: id3v1_tag(),
+    "apev2": lambda: apev2_footer(),
+}
+TAIL_FORMATS = {"mp3": ("tail", "id3v1", "apev2"), "flac": ("tail", "id3v1", "apev2")}
+
+
+def with_tails(files):
+    """For each generated file, writes a copy with each tail appended. Returns the
+    extra {label+tail: path} entries. The original file is not changed."""
+    extra = {}
+    for label, path in list(files.items()):
+        if not path:
+            continue
+        names = TAIL_FORMATS.get(label, ("tail",))
+        for name in names:
+            data = TAILS[name]
+            if callable(data):
+                data = data()
+            with open(path, "rb") as f:
+                body = f.read()
+            out = path + "." + name
+            with open(out, "wb") as f:
+                f.write(body + data)
+            extra[label + "+" + name] = out
+    return extra
+
+
 # Each generator returns {format label: path or None}. None means the tool is missing
 # or could not write the field: the file is NOT CHECKED, never a pass.
 GENERATORS = [
@@ -252,6 +307,7 @@ def main(argv):
                 counts["NOT CHECKED"] += 1
                 continue
             files.update(fn(d))
+        files.update(with_tails(files))
         for label, path in sorted(files.items()):
             if not path:
                 print("NOT CHECKED %s (generated): the tool did not write the planted file" % label)
@@ -293,6 +349,12 @@ def main(argv):
             if rc == 1:
                 verdict = "FAIL"
                 notes.append("encoders: " + (last[0] if last else "failed"))
+            if "+" in label and not silent:
+                # An appended tail must be named: trailing data or a named tag.
+                kinds = {f.get("Kind") for f in (rep.get("Removed") or [])}
+                if not kinds & {"trailing_data", "tags", "unknown_block", "padding", "cover_art"}:
+                    verdict = "FAIL"
+                    notes.append("tail: appended bytes not reported as removed")
             counts[verdict] += 1
             print("%-11s %s (generated)%s" % (verdict, label, ("; " + "; ".join(notes)) if notes else ""))
     finally:

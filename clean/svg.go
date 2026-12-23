@@ -54,10 +54,46 @@ var svgElementsRemoved = map[string]Kind{
 // cleaned with this package. Input that uses DTD entities or a non-UTF-8
 // encoding is refused.
 func cleanSVG(j *job, data []byte) ([]byte, error) {
-	dec := xml.NewDecoder(bytes.NewReader(data))
-	dec.Strict = true
-	w := &svgWriter{j: j, dec: dec}
-	return w.run(data)
+	// A custom property is written only when the output reads it with var().
+	// Dropping one can leave another unread, so the pass is repeated with the
+	// names the last output reads until that set stops changing. The first pass
+	// keeps every custom property. Each later pass can only drop declarations,
+	// so the set shrinks and the loop ends.
+	allVars := true
+	var names map[string]bool
+	for round := 0; round < svgVarRounds; round++ {
+		trial := newJob(j.ctx, j.opts, j.format)
+		w := &svgWriter{j: trial, dec: xml.NewDecoder(bytes.NewReader(data)), allVars: allVars, vars: names}
+		w.dec.Strict = true
+		out, err := w.run(data)
+		if err != nil {
+			return nil, err
+		}
+		next := cssVarNames(out)
+		if !allVars && sameNames(next, names) {
+			j.absorb(trial)
+			return out, nil
+		}
+		allVars, names = false, next
+	}
+	return nil, fmt.Errorf("%w: SVG custom properties do not settle", ErrLimit)
+}
+
+// svgVarRounds caps the passes that settle the custom property set. Each pass
+// after the first can only remove names, so a real file needs a few passes.
+const svgVarRounds = 16
+
+// sameNames reports whether two name sets hold the same names.
+func sameNames(a, b map[string]bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k := range a {
+		if !b[k] {
+			return false
+		}
+	}
+	return true
 }
 
 // cleanSVGZ decompresses, cleans and recompresses an SVGZ file. The gzip header
@@ -109,6 +145,25 @@ type svgWriter struct {
 	depth  int
 	sawSVG bool
 	marks  []svgMark // one per written open element
+	// allVars and vars say which custom properties the CSS filter may keep
+	// (see cleanSVG).
+	allVars bool
+	vars    map[string]bool
+}
+
+// newCSSEnv returns the CSS filter state for one style sheet or attribute.
+func (w *svgWriter) newCSSEnv() *cssEnv {
+	return &cssEnv{allVars: w.allVars, vars: w.vars}
+}
+
+// reportCSS records what the CSS filter removed and kept.
+func (w *svgWriter) reportCSS(e *cssEnv, where string) {
+	for _, d := range e.drops {
+		w.j.remove(d.kind, "SVG "+where+": "+d.reason, 1)
+	}
+	for _, k := range e.keeps {
+		w.j.keep(KindStructure, k, 1)
+	}
 }
 
 // run walks every token and writes the kept ones.
@@ -285,22 +340,16 @@ func (w *svgWriter) end(t xml.EndElement) error {
 // writeStyleSheet writes the filtered text of a style element. Malformed CSS is
 // dropped as a whole; nothing of it goes through unfiltered.
 func (w *svgWriter) writeStyleSheet(css []byte) {
-	sheet, drops, err := cssSheet(string(css))
+	env := w.newCSSEnv()
+	sheet, err := cssSheet(string(css), env)
 	if err != nil {
 		w.j.remove(KindUnknownBlock, "SVG style element is malformed CSS (dropped)", 1)
 		return
 	}
-	w.reportCSSDrops(drops, "style element")
+	w.reportCSS(env, "style element")
 	if strings.TrimSpace(sheet) != "" {
 		w.j.keep(KindStructure, "SVG style rules kept (drawing properties)", 1)
 		xml.EscapeText(&w.out, []byte(sheet))
-	}
-}
-
-// reportCSSDrops records each dropped piece of CSS with its reason.
-func (w *svgWriter) reportCSSDrops(drops []cssDrop, where string) {
-	for _, d := range drops {
-		w.j.remove(d.kind, "SVG "+where+": "+d.reason, 1)
 	}
 }
 
@@ -412,12 +461,13 @@ func (w *svgWriter) plainAttribute(local, value string) (string, bool, error) {
 		w.j.keep(KindStructure, "aria and role attributes (accessibility, kept as written)", 1)
 		return value, true, nil
 	case lower == "style":
-		decls, drops, err := cssDeclarations(value)
+		env := w.newCSSEnv()
+		decls, err := cssDeclarations(value, env)
 		if err != nil {
 			w.j.remove(KindUnknownBlock, "SVG style attribute is malformed CSS (dropped)", 1)
 			return "", false, nil
 		}
-		w.reportCSSDrops(drops, "style attribute")
+		w.reportCSS(env, "style attribute")
 		if len(decls) == 0 {
 			return "", false, nil
 		}
@@ -436,6 +486,9 @@ func (w *svgWriter) plainAttribute(local, value string) (string, bool, error) {
 		return "", false, nil
 	}
 	if cssValueIsLocal(value) {
+		if lower == "font-family" {
+			w.j.keep(KindStructure, "font-family names kept (free text)", 1)
+		}
 		return value, true, nil
 	}
 	w.j.remove(KindProvenance, "SVG attribute "+local+" with an external reference", 1)
