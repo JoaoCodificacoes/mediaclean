@@ -242,8 +242,6 @@ func TestTIFFCameraRawRefused(t *testing.T) {
 		"CR2 signature":        cr2,
 		"RW2 signature":        rw2,
 		"ORF signature":        orf,
-		"Nikon make":           plain(nil, tifASCII(271, "NIKON CORPORATION")),
-		"Sony make":            plain(nil, tifASCII(271, "SONY")),
 		"CFA pattern":          plain(nil, tifBytes(33422, 1, []byte{0, 1, 1, 2})),
 	}
 	for name, data := range cases {
@@ -669,5 +667,21 @@ func TestTIFFOddStripSecondCleanRemovesNothing(t *testing.T) {
 	}
 	if len(twice.Report.Removed) != 0 {
 		t.Fatalf("second report removes %d items: %+v", len(twice.Report.Removed), twice.Report.Removed)
+	}
+}
+
+// TestTIFFCameraMakeAloneIsCleaned: a TIFF whose Make names a camera maker but
+// that has no sensor data, DNG tag or raw magic is an ordinary TIFF. It is
+// cleaned, not refused.
+func TestTIFFCameraMakeAloneIsCleaned(t *testing.T) {
+	for _, maker := range []string{"CANON", "NIKON CORPORATION", "SONY"} {
+		t.Run(maker, func(t *testing.T) {
+			data := tifFile(tifSpec{pages: []tifPage{{
+				w: 4, h: 4, spp: 1, bps: 8, compression: 1, rps: 4,
+				blobs: tifStrips(tifPixels(4, 4, 1), 4, 4, 1, 4),
+				extra: []tifEnt{tifASCII(271, maker)},
+			}}})
+			mustClean(t, data, Options{})
+		})
 	}
 }

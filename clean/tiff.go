@@ -116,13 +116,6 @@ var tiffDropKinds = map[uint16]struct {
 	34737: {KindGPS, "GeoTIFF GeoAsciiParams"},
 }
 
-// tiffVendors are camera makers. A file whose Make starts with one of these is
-// treated as a camera raw file. Scanners and other producers are not on the list.
-var tiffVendors = []string{
-	"NIKON", "SONY", "CANON", "OLYMPUS", "OM DIGITAL", "PANASONIC", "PENTAX",
-	"RICOH", "SAMSUNG", "FUJIFILM", "LEICA", "HASSELBLAD", "PHASE ONE",
-}
-
 // tiffRaw is one IFD entry as read from the file. val is the value bytes, a view
 // into the input, in the file's byte order.
 type tiffRaw struct {
@@ -496,14 +489,9 @@ func (p *tiffParser) checkCamera(n *tiffIFD, depth, idx int) error {
 	if _, ok := n.get(tiffTagCFARepeat); ok {
 		p.setCamera("sensor (CFA)")
 	}
-	if e, ok := n.get(tiffTagMake); ok && depth == 0 && idx == 1 {
-		maker := strings.ToUpper(strings.TrimRight(string(e.val), "\x00 "))
-		for _, v := range tiffVendors {
-			if strings.HasPrefix(maker, v) {
-				p.setCamera("vendor " + v)
-			}
-		}
-	}
+	// The maker is not a reason: an ordinary TIFF made by a camera maker's software
+	// has no sensor data and is cleaned. Vendor raw formats with a TIFF structure
+	// carry the DNG or CFA tags above, or a magic that the parser checks.
 	return nil
 }
 
