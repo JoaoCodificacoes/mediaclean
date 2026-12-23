@@ -20,8 +20,8 @@ func runFormat(j *job, data []byte) ([]byte, error) {
 		return cleanPNM(j, data)
 	case FormatSVG:
 		return cleanSVG(j, data)
-	case FormatSVGZ:
-		return cleanSVGZ(j, data)
+	case FormatSVGZ, FormatGZIP, FormatTARGZ:
+		return cleanGzip(j, data)
 	case FormatMP4, FormatMOV, FormatM4A, FormatM4V, FormatM4B, Format3GP, FormatF4V:
 		return cleanISOBMFF(j, data)
 	case FormatMP3:

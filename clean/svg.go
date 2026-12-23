@@ -2,7 +2,6 @@ package clean
 
 import (
 	"bytes"
-	"compress/gzip"
 	"encoding/base64"
 	"encoding/xml"
 	"fmt"
@@ -94,35 +93,6 @@ func sameNames(a, b map[string]bool) bool {
 		}
 	}
 	return true
-}
-
-// cleanSVGZ decompresses, cleans and recompresses an SVGZ file. The gzip header
-// carries no name or time, so the output is the same for the same input.
-func cleanSVGZ(j *job, data []byte) ([]byte, error) {
-	zr, err := gzip.NewReader(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("%w: bad gzip header", ErrMalformed)
-	}
-	inner, err := io.ReadAll(io.LimitReader(zr, j.opts.MaxDecompressedBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("%w: bad gzip stream", ErrMalformed)
-	}
-	if int64(len(inner)) > j.opts.MaxDecompressedBytes {
-		return nil, fmt.Errorf("%w: decompressed size exceeds %d bytes", ErrLimit, j.opts.MaxDecompressedBytes)
-	}
-	clean, err := cleanSVG(j, inner)
-	if err != nil {
-		return nil, err
-	}
-	var buf bytes.Buffer
-	zw := gzip.NewWriter(&buf)
-	if _, err := zw.Write(clean); err != nil {
-		return nil, fmt.Errorf("%w: gzip write failed", ErrMalformed)
-	}
-	if err := zw.Close(); err != nil {
-		return nil, fmt.Errorf("%w: gzip write failed", ErrMalformed)
-	}
-	return buf.Bytes(), nil
 }
 
 // svgMark is an open element that was written. For a style element it keeps

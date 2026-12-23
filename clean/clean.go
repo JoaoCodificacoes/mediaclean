@@ -31,6 +31,8 @@ const (
 	FormatPNM     Format = "PNM"
 	FormatSVG     Format = "SVG"
 	FormatSVGZ    Format = "SVGZ"
+	FormatGZIP    Format = "GZIP"
+	FormatTARGZ   Format = "TAR.GZ"
 	FormatMP4     Format = "MP4"
 	FormatMOV     Format = "MOV"
 	FormatM4A     Format = "M4A"

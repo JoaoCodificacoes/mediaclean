@@ -2,9 +2,7 @@ package clean
 
 import (
 	"bytes"
-	"compress/gzip"
 	"fmt"
-	"io"
 )
 
 // detect names the format of data from its bytes. The file name and any
@@ -31,7 +29,7 @@ func detect(data []byte, o Options) (Format, error) {
 	case isPNM(data):
 		return FormatPNM, nil
 	case len(data) >= 2 && data[0] == 0x1F && data[1] == 0x8B:
-		return detectGzipSVG(data, o)
+		return detectGzip(data, o)
 	case isISOBMFF(data):
 		return detectISOBMFF(data), nil
 	case bytes.HasPrefix(data, []byte("PK\x03\x04")), bytes.HasPrefix(data, []byte("PK\x05\x06")):
@@ -116,27 +114,6 @@ func detectISOBMFF(data []byte) Format {
 		return FormatMOV
 	}
 	return FormatMP4
-}
-
-// detectGzipSVG decompresses a gzip stream up to the decompressed limit and
-// checks that the result is SVG. The limit stops a gzip bomb before it fills
-// memory.
-func detectGzipSVG(data []byte, o Options) (Format, error) {
-	zr, err := gzip.NewReader(bytes.NewReader(data))
-	if err != nil {
-		return "", fmt.Errorf("%w: bad gzip header", ErrMalformed)
-	}
-	inner, err := io.ReadAll(io.LimitReader(zr, o.MaxDecompressedBytes+1))
-	if err != nil {
-		return "", fmt.Errorf("%w: bad gzip stream", ErrMalformed)
-	}
-	if int64(len(inner)) > o.MaxDecompressedBytes {
-		return "", fmt.Errorf("%w: decompressed size exceeds %d bytes", ErrLimit, o.MaxDecompressedBytes)
-	}
-	if isSVGText(inner) {
-		return FormatSVGZ, nil
-	}
-	return "", fmt.Errorf("%w: gzip content is not SVG", ErrUnsupported)
 }
 
 // detectAfterID3 looks past an ID3v2 tag for the audio format that follows it.

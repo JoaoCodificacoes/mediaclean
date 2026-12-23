@@ -241,3 +241,57 @@ was added for it.
 - The directory, device and FIFO entries are written with no data; a directory header with data is
   refused.
 - Multi-volume archives, old GNU names, dump directories, PAX sparse and bzip2/xz are refused.
+
+## gzip (.gz, .gzip, .svgz, .tar.gz, .tgz)
+
+Every gzip file goes through one cleaner (`clean/gzip.go`). It reads all members as one stream and
+writes one member with a fixed header: no file name, no comment, no extra field, MTIME 0, the
+platform byte 255, and the default compression level. The name, comment, time, platform byte and
+extra field are removed and reported. Bytes after the last member are dropped and reported.
+
+The content inside is cleaned as a file of its own (SVG, a PNG or another known format, a TAR
+archive): `cleanEmbedded`, with its findings merged. Content of an unknown type refuses the file
+with ErrUnsupported ("gzip content is not a known format"): the gzip layer must not hide content
+that cannot be checked. The format label is SVGZ, TAR.GZ or GZIP, by the content.
+Detection reads the content up to the decompressed-data limit; a stream that inflates past it
+is refused with ErrLimit (`TestGzipBombRefused`). A bad CRC or length in a trailer is refused
+(ErrMalformed).
+
+Choices:
+- The output uses Go's compressor at BestCompression. It is deterministic, so the same input gives
+  the same output.
+- The multi-member case is written as one member: the content is the same; only the framing changes.
+- SVGZ now goes through this cleaner (it was a separate single-member function); the SVG cleaner is
+  unchanged.
+
+### Gates and corpus
+
+- `scripts/gates/gzip.py` checks, with zlib and the system `gzip -t`: one member, nothing after it,
+  FLG 0, MTIME 0, platform byte 255, and the decompressed content equal to the source's. A removal
+  inside the content (its own cleaner) means that content is checked by that cleaner's gate instead.
+  `--selftest` (run by `scripts/verify.sh gates`) checks a clean file passes and three bad outputs fail.
+
+| Source | Files | Pass | Refused | Notes |
+|---|---|---|---|---|
+| Real `.tar.gz` from the Go module cache (gonum `nquad_tests.tar.gz`, `ntriple_tests.tar.gz`) and Python `dateutil-zoneinfo.tar.gz` (a PyPI package) | 3 | 3 | 0 | content cleaned by the TAR gate |
+| Real man pages from `/etc/alternatives` (gzip by Debian's tooling, named, with times) | 30 | 0 | 30 | groff content: not a known format, refused for that reason |
+| Generated: system `gzip -n` and `gzip -9` (plain text, PNG, SVG), Python `gzip` with name and time (SVG, two members, trailing bytes), GNU tar piped through gzip, posix tar with owner names | 11 | 11 | 0 (plain text refused as expected: 1) | counted: 10 pass, 1 refused in the generated set of 11 |
+
+The refusals are the stated behaviour (unknown content, not a bug); the only "not checked" case
+would be a source that zlib cannot read, and none occurred.
+
+### Fuzzing and mutations
+
+- `FuzzGzip` (`clean/fuzz_gzip_test.go`): 60 s, `GOMAXPROCS=2`, 695,189 executions, no failure.
+- gzip mutations (5 in `scripts/gates/mutate.py`), all caught: original name not reported, bytes
+  after the members not reported, second member not read, unknown content passed through, inner
+  content not cleaned. The last was first caught by no test that checked the content: the canary
+  checks ran on compressed bytes. They now decompress first (`TestGzipHeaderFieldsRemoved`,
+  `TestGzipTarGzCleaned`).
+
+### Known limits (gzip)
+
+- A stream whose content is of a type this package does not clean is refused. The man pages above are
+  an example: they are real gzip files that are not cleaned.
+- A compressed stream of very large content is refused by the decompressed-data limit (64 MiB by
+  default), not cleaned in part.
