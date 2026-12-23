@@ -434,6 +434,8 @@ MUTATIONS = [
      '\t{"tBaK", "TAK",', '\t{"XXXX", "TAK",'),
     ("Musepack SV8 refusal removed", "clean/rare.go",
      '\t{"MPCK", "Musepack SV8",', '\t{"XXXX", "Musepack SV8",'),
+    ("WavPack refusal removed", "clean/rare.go",
+     '\t{"wvpk", "WavPack",', '\t{"XXXX", "WavPack",'),
     ("ASF top-level encryption not refused", "clean/asf.go",
      'return nil, fmt.Errorf("%w: ASF %s object", ErrEncrypted, name)\n\t\tcase "content description":',
      'j.remove(KindUnknownBlock, "enc", 1)\n\t\tcase "content description":'),

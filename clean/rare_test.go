@@ -18,6 +18,7 @@ func TestRareAudioRefused(t *testing.T) {
 		{"tBaK", "TAK"},
 		{"MP+", "Musepack SV7"},
 		{"MPCK", "Musepack SV8"},
+		{"wvpk", "WavPack"},
 	}
 	id3 := []byte("ID3\x03\x00\x00\x00\x00\x00\x00")
 	for _, r := range cases {

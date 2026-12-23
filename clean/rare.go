@@ -20,6 +20,8 @@ var rareAudio = []struct {
 		"the frames and their metadata frames (encoder information, pictures, simple wave data) are not parsed"},
 	{"MP+", "Musepack SV7",
 		"the frames and the tags are not parsed"},
+	{"wvpk", "WavPack",
+		"the blocks (RIFF header and trailer, encoder information, configuration and unknown optional data) are not parsed, so text in them cannot be checked"},
 	{"MPCK", "Musepack SV8",
 		"the packets (encoder information, replay gain, chapters) are not parsed"},
 }
