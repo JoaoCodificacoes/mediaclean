@@ -647,6 +647,9 @@ func (p *ooxPlan) pptRules(root *xmlNode, t *ooxTally) error {
 func dropRelRefs(root *xmlNode, rid string, t *ooxTally) error {
 	attrRemove := map[string]bool{
 		"hyperlink": true, "hlinkClick": true, "hlinkHover": true, "hlinkMouseOver": true, "pageSetup": true,
+		// A picture linked from outside the file keeps its frame and alt text
+		// without the image; the render gate checks the result.
+		"blip": true, "imagedata": true,
 	}
 	elemRemove := map[string]bool{
 		"attachedTemplate": true, "tags": true, "commentRel": true, "sldId": true, "sld": true,
@@ -664,8 +667,12 @@ func dropRelRefs(root *xmlNode, rid string, t *ooxTally) error {
 		if !found || err != nil {
 			return xmlKeep
 		}
+		// A linked DrawingML picture (r:link) changes the text flow when its link
+		// is removed (shp-inline-shape-access.docx), so only embedded and VML
+		// pictures are dropped to a placeholder.
+		linked := e.local == "blip" && hasRelAttr(e, rid, "link")
 		switch {
-		case attrRemove[e.local]:
+		case attrRemove[e.local] && !linked:
 			kept := e.attrs[:0]
 			for _, a := range e.attrs {
 				if a.space != nsRel || a.value != rid {
@@ -739,4 +746,14 @@ func ooxRefuseDocPropBinding(root *xmlNode) error {
 // still shows the property it reads.
 func ooxRefuseDocPropStep(root *xmlNode, _ *ooxTally) error {
 	return ooxRefuseDocPropBinding(root)
+}
+
+// hasRelAttr reports whether e has the relationship attribute local name set to rid.
+func hasRelAttr(e *xmlNode, rid, local string) bool {
+	for _, a := range e.attrs {
+		if a.space == nsRel && a.local == local && a.value == rid {
+			return true
+		}
+	}
+	return false
 }
