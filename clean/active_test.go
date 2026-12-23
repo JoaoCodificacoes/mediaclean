@@ -33,6 +33,9 @@ func TestODFActiveContentRemoved(t *testing.T) {
 	if strings.Contains(out, "/submit") {
 		t.Errorf("form submit target kept")
 	}
+	if !strings.Contains(out, "<form:form") {
+		t.Errorf("form control removed with its submit target; it should stay")
+	}
 	if !strings.Contains(out, "http://example.invalid/link") {
 		t.Errorf("hyperlink, which the reader must click, was removed")
 	}
@@ -92,6 +95,9 @@ func TestEPUBActiveContentRemoved(t *testing.T) {
 		if strings.Contains(out, bad) {
 			t.Errorf("active content %q kept", bad)
 		}
+	}
+	if !strings.Contains(out, `<input name="q"/>`) {
+		t.Errorf("form control removed with its submit target; it should stay")
 	}
 	if !strings.Contains(out, "var n = 1") {
 		t.Errorf("inline script text removed without RemoveHiddenContent")

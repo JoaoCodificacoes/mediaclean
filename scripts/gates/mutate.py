@@ -496,6 +496,16 @@ MUTATIONS = [
      'e.setOrAddAttr(nsText, "fixed", "true")', '_ = e'),
     ("ODF bookmark-ref missing from schema table", "clean/odf_schema_names.go",
      'bookmark-end bookmark-ref bookmark-start', 'bookmark-end bookmark-start'),
+    ("remote target on an element not removed on open", "clean/xml_policy.go",
+     'return ok && (scheme == "http" || scheme == "https")', 'return false && ok && (scheme == "http" || scheme == "https")'),
+    ("meta refresh kept", "clean/xml_policy.go",
+     'if isRefreshMeta(n) {', 'if false && isRefreshMeta(n) {'),
+    ("form submit target kept", "clean/xml_policy.go",
+     'return e.ns == nsForm || e.ns == nsXHTML && e.local == "form"', 'return false'),
+    ("inline EPUB script kept silently", "clean/epub_jscomment.go",
+     'j.keep(KindScript, name+": inline script kept (runs when the page opens; listed)", 1)', '_ = name'),
+    ("ODF macro kept silently", "clean/odf.go",
+     'j.keep(KindScript, "macro kept (RemoveHiddenContent is off): "+name, 1)', '_ = name'),
 ]
 
 def go_test(dst):
