@@ -10,14 +10,26 @@ refused.
 
 | Set | Pass | Refused | Fail |
 |---|---|---|---|
-| Real public samples (18 files) | 12 | 6 | 0 |
-| Adversarial files built for this family (7) | 7 | 0 | 0 |
+| Real public samples (18 files) | 11 | 7 | 0 |
+| Adversarial files built for this family (9) | 9 | 0 | 0 |
 
-The 12 cleaned real samples and the 7 adversarial files pass the content gate
-(`scripts/gates/matroska_check.py`): ffmpeg packets or decoded frames of every stream are identical,
-seeking at 0.5 s matches, and a second clean changes nothing.
+The cleaned real samples and the adversarial files pass two gates:
+- the frame gate (`scripts/gates/matroska_check.py`): ffmpeg packets or decoded frames of every stream
+  are identical, seeking at 0.5 s matches, and a second clean changes nothing;
+- the playback-properties gate (`scripts/gates/props_check.py`): ffprobe's view of every kept stream
+  (codec, dimensions, sample and display aspect ratio, pixel format, colour, rotation, dispositions,
+  sample rate, channel layout, frame rates) and the duration are unchanged. The frame gate alone
+  missed a lost aspect ratio (`adv/asf5/wide.wmv`, 64:45), which is why this gate exists.
 
-Refused (6), each with its reason:
+Not inspected, listed in the report by FourCC (copied, with a finding):
+- `MP43` (Microsoft MPEG-4 v3, no cleaner): 4 real samples. Copied with a finding
+  "NOT INSPECTED (no cleaner)". A file with extra bytes for such a codec is refused instead.
+- `WMV1`, `WMV2`, `WMV3`, `WVC1`, `WMVA`, `WMVP`, `WVP2` (Windows Media video): copied with a finding
+  "copied, not inspected". VC-1 user-data start codes are not checked.
+- Uncompressed formats (BI_RGB and the YUV FourCCs in the list `aviIsNoTextCodec`): copied, with
+  the finding that they have no place for text.
+
+Refused (7), each with its reason:
 - `Saolin.audio_0x75-VoxwareMetaSound.V4CC_MP42.asf`: the MPEG-4 video object 55 starts with a
   compressed payload (replicated data length 1). Such a payload carries no size, and no earlier
   payload of the object gives one, so the object's frame boundaries cannot be checked. Refused as
@@ -26,6 +38,9 @@ Refused (6), each with its reason:
 - `The_Matrix_2.asf`, `e.asf`, `new_fileformat.asf`, `wmapro-in-wmavoice.wmv`: the data object declares
   more bytes than the file holds. The public copies are cut short (the 3.6 MB `e.asf` declares 30 MB);
   a second download gave the same size. Refused as malformed.
+- `welcome3.wmv`: MPEG-4 video whose compressed payloads (replicated length 1) belong to objects
+  with no sized payload in the file. Their size cannot be known, so the file is refused rather than
+  guessed (it passed before M4S2/MP4S were processed as MPEG-4).
 - `img_0001.asf`: the header GUID is damaged, so the file is not recognised as ASF and is refused as
   unsupported. A damaged header is not repaired.
 
@@ -34,6 +49,13 @@ Refused (6), each with its reason:
 - **Header objects, by name**
   - File properties: kept; file ID and creation date zeroed; file size set to the output length; the
     seekable flag (0x02) is set when a simple index is kept and cleared otherwise.
+  - Metadata: the metadata object, metadata library and extended content description keep only
+    playback values with a fixed name, a numeric type and a range check: AspectRatioX and AspectRatioY
+    (1 to 65535), IsVBR (0 or 1), WM/WMADRCPeakReference, WM/WMADRCPeakTarget,
+    WM/WMADRCAverageReference, WM/WMADRCAverageTarget (numeric), and DeviceConformanceTemplate when
+    it is one of the known profile names. Everything else (including WM/EncodingSettings) is dropped
+    and listed. The language list is kept only when its names are RFC 1766 style tags; otherwise the
+    stream language index is cleared.
   - Stream properties: kept with the codec data checked. The four reserved bytes are written as zero.
     The type-specific data must fill its declared length; the error-correction data is kept and listed.
     Video type-specific data is an 11-byte video media type header plus a BITMAPINFOHEADER and its
@@ -69,7 +91,9 @@ Refused (6), each with its reason:
   an object cannot be checked, the file is refused.
   - Motion JPEG: COM and APP1 to APP13, APP15 segment payloads are zeroed; APP0 (JFIF) and APP14 (Adobe)
     are kept.
-  - MPEG-4 Part 2: user data is zeroed, except an encoder name that decoders need (kept with a finding).
+  - MPEG-4 Part 2 (MP4V, MP42, DIVX, DX50, XVID, 3IVX, 3IV2, FMP4, M4S2, MP4S): user data is zeroed,
+    except an encoder name that decoders need (kept with a finding). The codec data after the
+    BITMAPINFOHEADER (biSize counts it) is rewritten the same way.
   - H.264 and H.265: SEI is neutralised with the rule the AVI and ISO cleaners use; parameter sets are kept.
     In the format data, an Annex B extra-data block is neutralised, an `avcC` record (first byte 1) is kept
     and listed, and any other extra bytes refuse the file.
@@ -100,7 +124,8 @@ Refused (6), each with its reason:
     cleaner is not slow on it. This is the fuzzer's behaviour, not a hang in the cleaner, but the
     explanation is inferred from these runs.
   - No failing input was written.
-- Mutations: `scripts/gates/mutate.py` with `MUTATE_ONLY=ASF`: 15 of 15 CAUGHT (packet padding not
+- Mutations: `scripts/gates/mutate.py` with `MUTATE_ONLY=ASF`: 18 of 18 CAUGHT (the 15 below, plus
+  the playback record, the M4S2 list and the BITMAPINFOHEADER extra bytes); earlier: 15 of 15 CAUGHT (packet padding not
   zeroed; padding length ignored; packet length ignored; file ID kept in file properties; creation date
   kept; file ID kept in data object; simple index entries unchecked; seekable flag not set; stream
   reserved bytes copied; JPEG comment not zeroed; MPEG-4 user data not zeroed; index object kept;
