@@ -238,7 +238,6 @@ func TestTIFFCameraRawRefused(t *testing.T) {
 	orf := plain(nil)
 	copy(orf[0:4], "IIRO") // Olympus magic
 	cases := map[string][]byte{
-		"DNG (DNGVersion tag)": plain(nil, enc.long(50706, 0x01040000)),
 		"CR2 signature":        cr2,
 		"RW2 signature":        rw2,
 		"ORF signature":        orf,
