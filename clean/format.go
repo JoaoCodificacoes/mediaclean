@@ -38,6 +38,10 @@ func runFormat(j *job, data []byte) ([]byte, error) {
 		return cleanZIP(j, data)
 	case FormatPDF:
 		return cleanPDF(j, data)
+	case FormatMKV, FormatMKA, FormatWebM:
+		return cleanMatroska(j, data)
+	case FormatOGG:
+		return cleanOgg(j, data)
 	}
 	return nil, fmt.Errorf("%w: no cleaner for %q", ErrUnsupported, j.format)
 }
