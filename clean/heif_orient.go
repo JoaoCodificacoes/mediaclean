@@ -2,27 +2,27 @@ package clean
 
 import "fmt"
 
-// Orientation in HEIF comes from the irot and imir properties. An Exif
-// orientation tag describes the same picture transforms for viewers that read
-// Exif instead. Before the Exif item is dropped, its orientation is written as
-// irot/imir properties on the picture it describes, so no viewer turns the
-// picture. Transforms are compared as group elements, never as raw numbers.
+// Orientation in HEIF and AVIF comes from the irot and imir properties alone:
+// decoders display a picture as those properties say and ignore Exif. Exif
+// orientation is informational, so it is never turned into a transform. The
+// transforms are compared with the Exif value only to report a disagreement.
+// Transforms are compared as group elements, never as raw numbers.
 //
 // A transform is written as state {rot, flip}: rotate counter-clockwise by
 // rot*90 degrees, then flip top to bottom when flip is 1. Every one of the
 // eight orientations has this form. imir with axis LR is the flip-top-bottom
 // state after a half turn.
 
+// heifIMirTB is the imir axis value that flips top to bottom. HEIF writes
+// axis 0 for a vertical mirror line, which is what libheif applies as a flip
+// of the rows.
+const heifIMirTB = 0
+
 // heifXform is one of the eight orientations of a picture.
 type heifXform struct {
 	rot  int // counter-clockwise quarter turns, 0 to 3
 	flip int // 0 or 1: flip top to bottom after the turn
 }
-
-// heifIMirTB is the imir axis value that flips top to bottom. HEIF writes
-// axis 0 for a vertical mirror line, which is what libheif applies as a flip
-// of the rows; a test checks this against libheif output.
-const heifIMirTB = 0
 
 func (s heifXform) rotBy(k int) heifXform {
 	return heifXform{rot: (s.rot + k) & 3, flip: s.flip}
@@ -94,28 +94,6 @@ func itemXform(m *heifMeta, it *heifItem) (s heifXform, has, clap bool, err erro
 		}
 	}
 	return s, has, clap, nil
-}
-
-// xformProps writes a transform as irot then imir properties, in that order.
-// The flip is always the top-to-bottom mirror, so the result is exact for any
-// state. The properties are built as whole boxes.
-func xformProps(s heifXform) []heifProp {
-	var out []heifProp
-	if s.flip == 0 {
-		if s.rot != 0 {
-			out = append(out, heifProp{typ: "irot", raw: boxBytes("irot", []byte{byte(s.rot)})})
-		}
-		return out
-	}
-	// Flip-top-bottom after a turn by k: the turn that precedes the flip is
-	// the one that leaves rot after the flip, which is (4-rot) mod 4.
-	k := (4 - s.rot) & 3
-	if k != 0 {
-		out = append(out, heifProp{typ: "irot", raw: boxBytes("irot", []byte{byte(k)})})
-	}
-	mirror := byte(heifIMirTB)
-	out = append(out, heifProp{typ: "imir", raw: boxBytes("imir", []byte{mirror})})
-	return out
 }
 
 // boxBytes builds a plain box with the given type and payload.

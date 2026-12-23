@@ -1,6 +1,7 @@
 package clean
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"sort"
@@ -11,17 +12,14 @@ import (
 // kept (the primary picture, its derived grids and overlays, alpha, and the HDR
 // gain map), with their bytes copied from wherever iloc points. Everything else
 // is dropped and listed: Exif and XMP items, C2PA manifests, thumbnails, depth
-// maps and portrait mattes, and unknown items. Orientation from Exif is written
-// as irot/imir first, so the picture is not turned.
+// maps and portrait mattes, and unknown items. Exif orientation is dropped
+// without a transform: the picture displays as its irot/imir properties say.
 //
 // Image sequences (a moov box) are refused for now.
 func cleanHEIF(j *job, data []byte) ([]byte, error) {
-	top, trailing, err := parseTopLevel(j, data)
+	top, end, err := heifTop(j, data)
 	if err != nil {
 		return nil, err
-	}
-	if trailing > 0 {
-		j.remove(KindTrailing, "after the last top-level box", trailing)
 	}
 	if len(top) == 0 || top[0].typ != "ftyp" {
 		return nil, fmt.Errorf("%w: HEIF file does not start with ftyp", ErrMalformed)
@@ -57,6 +55,12 @@ func cleanHEIF(j *job, data []byte) ([]byte, error) {
 	m, err := parseHEIFMeta(j, data, meta)
 	if err != nil {
 		return nil, err
+	}
+	if end < len(data) {
+		if err := checkHEIFTrailer(data, end, m); err != nil {
+			return nil, err
+		}
+		j.remove(KindTrailing, heifTrailerText(data[end:]), len(data)-end)
 	}
 	keep, err := planHEIF(m)
 	if err != nil {
@@ -141,10 +145,78 @@ func isKeptAux(t string) bool {
 	return false
 }
 
+// heifTop reads the top-level boxes of a HEIF file. The complete file ends at
+// the first box that does not parse, or at a second ftyp box, which starts an
+// appended file such as a motion photo's MP4. The bytes from there on are
+// trailing data when checkHEIFTrailer accepts them. Fewer than eight bytes
+// after the last box are trailing data too.
+func heifTop(j *job, data []byte) ([]isoBox, int, error) {
+	var boxes []isoBox
+	pos := 0
+	for len(data)-pos >= 8 {
+		if err := j.tick(); err != nil {
+			return nil, 0, err
+		}
+		if len(boxes) > 0 && string(data[pos+4:pos+8]) == "ftyp" {
+			break
+		}
+		size := uint64(be32(data, pos))
+		hdr := 8
+		switch size {
+		case 1:
+			if len(data)-pos < 16 {
+				return boxes, pos, nil
+			}
+			size = be64(data, pos+8)
+			hdr = 16
+		case 0:
+			size = uint64(len(data) - pos)
+		}
+		if size < uint64(hdr) || size > uint64(len(data)-pos) {
+			break
+		}
+		boxes = append(boxes, isoBox{typ: string(data[pos+4 : pos+8]), start: pos, hdr: hdr, end: pos + int(size)})
+		pos += int(size)
+	}
+	return boxes, pos, nil
+}
+
+// checkHEIFTrailer accepts the bytes after the complete file only when no
+// extent of any item lies beyond the end of that file. An extent beyond it
+// would mean the picture data is in the trailing bytes, so the file is refused.
+func checkHEIFTrailer(data []byte, end int, m *heifMeta) error {
+	for _, it := range m.items {
+		if it.method != 0 {
+			continue
+		}
+		for _, e := range it.extents {
+			if e.off+e.length > uint64(end) {
+				return fmt.Errorf("%w: item %d extent lies in the trailing bytes", ErrMalformed, it.id)
+			}
+		}
+	}
+	return nil
+}
+
+// heifTrailerText says what kind of trailer follows a HEIF file: an appended
+// MP4 (motion photo), a Samsung SEFT marker, or other bytes.
+func heifTrailerText(tail []byte) string {
+	switch {
+	case len(tail) >= 8 && string(tail[4:8]) == "ftyp":
+		return "trailing appended file (MP4 or similar, for example a motion photo) after the last top-level box"
+	case bytes.Contains(tail, []byte("SEFT")):
+		return "Samsung SEFT trailer after the last top-level box"
+	}
+	return "bytes after the last top-level box"
+}
+
 // planHEIF chooses the items to keep: the primary item, what it derives from
 // (dimg, base, prem), and auxiliary images (auxl) of kept items whose type is
 // kept. A kept item of a type this cleaner cannot handle refuses the file.
 func planHEIF(m *heifMeta) (map[uint32]bool, error) {
+	if err := checkPrimary(m); err != nil {
+		return nil, err
+	}
 	keep := map[uint32]bool{m.primary: true}
 	for changed := true; changed; {
 		changed = false
@@ -180,6 +252,33 @@ func planHEIF(m *heifMeta) (map[uint32]bool, error) {
 		}
 	}
 	return keep, nil
+}
+
+// checkPrimary refuses a primary item that readers would not show as the
+// picture. It must be a picture item, and not a thumbnail or an auxiliary image
+// of another item: a thmb or auxl reference from the primary means it is that
+// item's helper, and a reader shows the item the helper points at.
+func checkPrimary(m *heifMeta) error {
+	it := m.byID[m.primary]
+	if it == nil || kindOfHEIFItem(it.typ) == heifOther {
+		typ := ""
+		if it != nil {
+			typ = it.typ
+		}
+		return fmt.Errorf("%w: primary item %d (type %q) is not a picture", ErrMalformed, m.primary, typ)
+	}
+	for _, r := range m.refs {
+		if r.from != m.primary {
+			continue
+		}
+		switch r.typ {
+		case "thmb":
+			return fmt.Errorf("%w: primary item %d is a thumbnail of item %d", ErrMalformed, m.primary, r.to[0])
+		case "auxl":
+			return fmt.Errorf("%w: primary item %d is an auxiliary image", ErrMalformed, m.primary)
+		}
+	}
+	return nil
 }
 
 // reportDroppedItems lists every item that is not kept, by what it is.
@@ -268,10 +367,10 @@ func hvcLenSize(m *heifMeta, it *heifItem) (int, error) {
 }
 
 // analyzeExif reads the Exif items. Their findings are reported and the items
-// are dropped. Their orientation is written as irot/imir on each kept picture
-// they describe, unless the picture already has transforms, in which case the
-// irot/imir transforms win (they are what decoders apply) and a conflict is
-// reported.
+// are dropped. Exif orientation is informational in HEIF and AVIF: decoders
+// display a picture as its irot and imir properties say, and ignore Exif. So
+// no transform is added. Where a kept picture has irot/imir that disagree with
+// its Exif orientation, the disagreement is reported and the transforms stay.
 func analyzeExif(j *job, data []byte, m *heifMeta, keep map[uint32]bool) error {
 	for _, it := range m.items {
 		if it.typ != "Exif" {
@@ -314,7 +413,7 @@ func analyzeExif(j *job, data []byte, m *heifMeta, keep map[uint32]bool) error {
 				if !keep[to] {
 					continue
 				}
-				if err := applyExifXform(j, m, m.byID[to], want); err != nil {
+				if err := checkExifOrientation(j, m, m.byID[to], want); err != nil {
 					return err
 				}
 			}
@@ -323,31 +422,20 @@ func analyzeExif(j *job, data []byte, m *heifMeta, keep map[uint32]bool) error {
 	return nil
 }
 
-// applyExifXform makes a kept picture carry the transform an Exif orientation
-// describes. Pictures with no transform get irot/imir properties. Pictures that
-// already have one keep theirs, and a difference is reported.
-func applyExifXform(j *job, m *heifMeta, it *heifItem, want heifXform) error {
-	cur, has, clap, err := itemXform(m, it)
+// checkExifOrientation compares the Exif orientation of a kept picture with
+// its irot/imir transforms. A picture with no transforms displays as it is.
+// A picture with transforms keeps them; a disagreement is reported.
+func checkExifOrientation(j *job, m *heifMeta, it *heifItem, want heifXform) error {
+	cur, has, _, err := itemXform(m, it)
 	if err != nil {
 		return err
 	}
-	if has {
-		if cur != want {
-			j.remove(KindOrientation, "Exif orientation differs from irot/imir (Exif dropped, irot/imir kept)", 1)
-		}
+	if !has {
 		return nil
 	}
-	if want == (heifXform{}) {
-		return nil
+	if cur != want {
+		j.remove(KindOrientation, fmt.Sprintf("Exif orientation disagrees with irot/imir on item %d (Exif removed, irot/imir kept)", it.id), 1)
 	}
-	if clap {
-		return fmt.Errorf("%w: item %d has a crop and an Exif orientation", ErrUnsupported, it.id)
-	}
-	for _, p := range xformProps(want) {
-		m.props = append(m.props, p)
-		it.assoc = append(it.assoc, heifAssoc{prop: len(m.props), essential: true})
-	}
-	j.keep(KindOrientation, fmt.Sprintf("Exif orientation written as irot/imir on item %d", it.id), 1)
 	return nil
 }
 

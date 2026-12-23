@@ -19,6 +19,10 @@ type tItem struct {
 	dataRef uint16
 	data    []byte
 	props   []tAssoc
+	// contentType and contentEncoding are the strings after the name in an
+	// infe of type mime or uri; they are written only when set.
+	contentType     string
+	contentEncoding string
 }
 
 // tAssoc links an item to a property by its 1-based index.
@@ -206,6 +210,14 @@ func (f tFile) iinfBox() []byte {
 		infe = append(infe, it.typ...)
 		infe = append(infe, []byte(it.name)...)
 		infe = append(infe, 0)
+		if it.contentType != "" || it.contentEncoding != "" {
+			infe = append(infe, []byte(it.contentType)...)
+			infe = append(infe, 0)
+		}
+		if it.contentEncoding != "" {
+			infe = append(infe, []byte(it.contentEncoding)...)
+			infe = append(infe, 0)
+		}
 		var flags uint32
 		if it.hidden {
 			flags = 1

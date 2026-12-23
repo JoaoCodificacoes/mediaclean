@@ -19,6 +19,7 @@ var heifCanaries = []string{
 	"CANARY_XMP", "CANARY_DEPTH", "CANARY_JUNK", "CANARY_UDES", "CANARY_UUID",
 	"CANARY_XML", "CANARY_HDLR", "CANARY_FREE", "CANARY_UUIDBOX", "CANARY_UNKNOWNBOX",
 	"CANARY_APPENDED", "CANARY_GAP", "CANARY_ALPHANAME", "CANARY_THUMBNAME",
+	"CANARY_CTYPE", "CANARY_CENC", "CANARY_SKIP", "CANARY_UDTA", "CANARY_METAUDTA",
 }
 
 // richHEIF builds a file with a kept primary, alpha, Exif, XMP, a thumbnail, a
@@ -43,7 +44,7 @@ func richHEIF() tFile {
 		items: []tItem{
 			{id: 1, typ: "hvc1", data: primaryData, props: []tAssoc{{prop: 1, essential: true}, {prop: 2}, {prop: 3}, {prop: 4}, {prop: 5}}},
 			{id: 2, typ: "Exif", data: exifItem(0, "CANARY_MAKE")},
-			{id: 3, typ: "mime", name: "application/rdf+xml", data: []byte("CANARY_XMP")},
+			{id: 3, typ: "mime", name: "application/rdf+xml", contentType: "application/CANARY_CTYPE", contentEncoding: "CANARY_CENC", data: []byte("CANARY_XMP")},
 			{id: 4, typ: "hvc1", name: "CANARY_THUMBNAME", data: lenPrefixed(nal(19, []byte("THUMB"))), props: []tAssoc{{prop: 2}}},
 			{id: 5, typ: "hvc1", data: lenPrefixed(nal(19, []byte("CANARY_DEPTH"))), props: []tAssoc{{prop: 6}}},
 			{id: 6, typ: "hvc1", name: "CANARY_ALPHANAME", data: alphaData, props: []tAssoc{{prop: 7}, {prop: 8}}},
@@ -67,12 +68,13 @@ func richHEIF() tFile {
 			{typ: "auxl", from: 6, to: []uint32{1}},
 		},
 		groups:    [][]byte{tFull("altr", 0, 0, append(append(be32b(100), be32b(2)...), append(be32b(1), be32b(4)...)...))},
-		metaExtra: [][]byte{tFull("xml ", 0, 0, []byte("CANARY_XML\x00"))},
-		topBefore: [][]byte{tBox("free", []byte("CANARY_FREE"))},
+		metaExtra: [][]byte{tFull("xml ", 0, 0, []byte("CANARY_XML\x00")), tBox("udta", []byte("CANARY_METAUDTA"))},
+		topBefore: [][]byte{tBox("free", []byte("CANARY_FREE")), tBox("skip", []byte("CANARY_SKIP"))},
 		topAfter: [][]byte{
 			tBox("uuid", topUUID),
 			tBox("zzzz", []byte("CANARY_UNKNOWNBOX")),
 			tBox("apnd", []byte("CANARY_APPENDED")),
+			tBox("udta", []byte("CANARY_UDTA")),
 		},
 		mdatGap:  []byte("CANARY_GAP"),
 		hdlrName: "CANARY_HDLR",
@@ -402,20 +404,11 @@ func TestHEIFAV1OBUFilter(t *testing.T) {
 	}
 }
 
-func TestHEIFExifOrientationBecomesTransform(t *testing.T) {
-	// Expected transforms, written out by hand from the Exif table. irot:n is
-	// n quarter turns counter-clockwise; imir:0 flips top to bottom. The
-	// semantics were checked against libheif (see the orientation gate).
-	want := map[uint16][]string{
-		1: nil,
-		2: {"irot:2", "imir:0"},
-		3: {"irot:2"},
-		4: {"imir:0"},
-		5: {"irot:1", "imir:0"},
-		6: {"irot:3"},
-		7: {"irot:3", "imir:0"},
-		8: {"irot:1"},
-	}
+// TestHEIFExifOrientationNotApplied checks that Exif orientation never adds a
+// transform. Decoders display a HEIF or AVIF picture as its irot and imir
+// properties say; Exif is informational. A picture with no transforms must
+// come out with none, for every Exif orientation.
+func TestHEIFExifOrientationNotApplied(t *testing.T) {
 	for o := uint16(1); o <= 8; o++ {
 		f := tFile{
 			items: []tItem{
@@ -426,14 +419,29 @@ func TestHEIFExifOrientationBecomesTransform(t *testing.T) {
 			refs:  []tRef{{typ: "cdsc", from: 2, to: []uint32{1}}},
 		}
 		res := cleanHEIFBytes(t, f.bytes())
-		got := tPropTypes(t, res.Data, 1)
-		exp := append([]string{"hvcC"}, want[o]...)
-		if fmt.Sprint(got) != fmt.Sprint(exp) {
-			t.Errorf("Exif orientation %d: properties %v, want %v", o, got, exp)
+		if got := tPropTypes(t, res.Data, 1); fmt.Sprint(got) != "[hvcC]" {
+			t.Errorf("Exif orientation %d: properties %v, want [hvcC] only", o, got)
 		}
 		if bytes.Contains(res.Data, []byte("CANARY_MAKE")) {
 			t.Errorf("Exif orientation %d: Make survived", o)
 		}
+	}
+}
+
+// TestHEIFExifOrientationWithCropKept checks that a crop does not make an Exif
+// orientation a refusal: the orientation is dropped, the crop is kept.
+func TestHEIFExifOrientationWithCropKept(t *testing.T) {
+	f := tFile{
+		items: []tItem{
+			{id: 1, typ: "hvc1", data: lenPrefixed(nal(19, []byte("S"))), props: []tAssoc{{prop: 1, essential: true}, {prop: 2, essential: true}}},
+			{id: 2, typ: "Exif", data: exifItem(6, "CANARY_MAKE")},
+		},
+		props: [][]byte{tHvcC(hvcArray(32, nal(32, []byte("VPS")))), tBox("clap", make([]byte, 32))},
+		refs:  []tRef{{typ: "cdsc", from: 2, to: []uint32{1}}},
+	}
+	res := cleanHEIFBytes(t, f.bytes())
+	if got := tPropTypes(t, res.Data, 1); fmt.Sprint(got) != "[hvcC clap]" {
+		t.Errorf("properties %v, want [hvcC clap]", got)
 	}
 }
 
@@ -553,6 +561,33 @@ func TestHEIFRefusals(t *testing.T) {
 		make func() tFile
 		want error
 	}{
+		"primary is a thumbnail of another item": {
+			make: func() tFile {
+				f := base()
+				f.items = append(f.items, tItem{id: 2, typ: "hvc1", data: lenPrefixed(nal(19, []byte("T"))), props: []tAssoc{{prop: 1, essential: true}}})
+				f.refs = []tRef{{typ: "thmb", from: 1, to: []uint32{2}}}
+				f.primary = 1
+				return f
+			},
+			want: ErrMalformed,
+		},
+		"primary is an auxiliary image": {
+			make: func() tFile {
+				f := base()
+				f.items = append(f.items, tItem{id: 2, typ: "hvc1", data: lenPrefixed(nal(19, []byte("T"))), props: []tAssoc{{prop: 1, essential: true}}})
+				f.refs = []tRef{{typ: "auxl", from: 1, to: []uint32{2}}}
+				return f
+			},
+			want: ErrMalformed,
+		},
+		"primary is not a picture item": {
+			make: func() tFile {
+				f := base()
+				f.items[0].typ = "Exif"
+				return f
+			},
+			want: ErrMalformed,
+		},
 		"image sequence (moov)": {
 			make: func() tFile { f := base(); f.topAfter = [][]byte{tBox("moov", nil)}; return f },
 			want: ErrUnsupported,
@@ -737,5 +772,66 @@ func TestHEIFMiniHeaderRefusedExplicitly(t *testing.T) {
 	_, err := Clean(context.Background(), data, Options{})
 	if !errors.Is(err, ErrUnsupported) || strings.Contains(err.Error(), "moov") {
 		t.Fatalf("err = %v, want ErrUnsupported about the mini header", err)
+	}
+}
+
+// TestHEIFTrailingGarbageDropped checks that bytes after a complete file, which
+// do not parse as boxes, are dropped and reported as trailing data.
+func TestHEIFTrailingGarbageDropped(t *testing.T) {
+	base := richHEIF().bytes()
+	data := append(append([]byte{}, base...), []byte("0123456789")...)
+	res := cleanHEIFBytes(t, data)
+	f, ok := findKind(res.Report.Removed, KindTrailing)
+	if !ok || f.Count != 10 {
+		t.Fatalf("trailing data finding = %+v, %v; want 10 bytes", f, ok)
+	}
+	if bytes.Contains(res.Data, []byte("0123456789")) {
+		t.Error("trailing bytes survived")
+	}
+}
+
+// TestHEIFSamsungTrailerDropped checks that a Samsung SEFT marker after the
+// file is dropped, with a finding that names it.
+func TestHEIFSamsungTrailerDropped(t *testing.T) {
+	data := append(richHEIF().bytes(), []byte("\xff\xff\xff\xffSEFH\x00\x00\x00\x10SEFT CANARY_SEFT")...)
+	res := cleanHEIFBytes(t, data)
+	f, ok := findKind(res.Report.Removed, KindTrailing)
+	if !ok || !strings.Contains(f.Location, "SEFT") {
+		t.Fatalf("trailing finding = %+v, %v; want a SEFT finding", f, ok)
+	}
+	if bytes.Contains(res.Data, []byte("CANARY_SEFT")) {
+		t.Error("SEFT trailer survived")
+	}
+}
+
+// TestHEIFAppendedMP4Dropped checks that an MP4 appended after the image (a
+// motion photo) is dropped as one trailing file, not refused as a sequence.
+func TestHEIFAppendedMP4Dropped(t *testing.T) {
+	mp4 := append(append(tBox("ftyp", []byte("isom\x00\x00\x02\x00")), tBox("moov", []byte("CANARY_MP4MOOV"))...),
+		tBox("mdat", []byte("CANARY_MP4DATA"))...)
+	data := append(richHEIF().bytes(), mp4...)
+	res := cleanHEIFBytes(t, data)
+	f, ok := findKind(res.Report.Removed, KindTrailing)
+	if !ok || !strings.Contains(f.Location, "appended file") {
+		t.Fatalf("trailing finding = %+v, %v; want an appended-file finding", f, ok)
+	}
+	for _, c := range []string{"CANARY_MP4MOOV", "CANARY_MP4DATA"} {
+		if bytes.Contains(res.Data, []byte(c)) {
+			t.Errorf("%s survived", c)
+		}
+	}
+}
+
+// TestHEIFTrailerNeverCoversExtent checks that a file whose picture data runs
+// past the complete file is refused, not cut: the bytes after the complete file
+// would then hold picture data.
+func TestHEIFTrailerNeverCoversExtent(t *testing.T) {
+	base := richHEIF().bytes()
+	// Cut 20 bytes into the mdat box: its picture data is then past the
+	// complete file.
+	cut := bytes.Index(base, []byte("mdat")) - 4 + 20
+	_, err := Clean(context.Background(), base[:cut], Options{})
+	if !errors.Is(err, ErrMalformed) {
+		t.Fatalf("err = %v, want ErrMalformed", err)
 	}
 }

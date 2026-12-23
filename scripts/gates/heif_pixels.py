@@ -9,12 +9,11 @@ For each FILE the cleaner runs on a copy. The verdict is:
   REFUSED       the cleaner refused the file (exit status 2), with its message
   NOT CHECKED   the source does not decode with heif-convert, so nothing is compared
 
-What a viewer shows is compared: libheif (heif-convert) applies irot and imir.
-When the source has neither, its Exif orientation is applied the way PIL's
-exif_transpose does. The decoder never sees the Exif, so this is the only
-place orientation is decided.
+What a viewer shows is compared: libheif (heif-convert) applies irot and imir
+and nothing else. Exif orientation is informational in HEIF and AVIF, so it is
+not applied to either side; a cleaned file must display exactly as the source.
 
-Needs heif-convert (libheif), exiftool and Pillow. A missing tool is reported
+Needs heif-convert (libheif), heif-info and Pillow. A missing tool is reported
 as NOT CHECKED, never as a pass.
 """
 import glob
@@ -25,17 +24,6 @@ import sys
 import tempfile
 
 from PIL import Image
-
-EXIF_OPS = {
-    2: Image.Transpose.FLIP_LEFT_RIGHT,
-    3: Image.Transpose.ROTATE_180,
-    4: Image.Transpose.FLIP_TOP_BOTTOM,
-    5: Image.Transpose.TRANSPOSE,
-    6: Image.Transpose.ROTATE_270,
-    7: Image.Transpose.TRANSVERSE,
-    8: Image.Transpose.ROTATE_90,
-}
-
 
 def decode(path, tmp):
     """Decode the primary picture with heif-convert. Returns (image, error)."""
@@ -54,22 +42,12 @@ def decode(path, tmp):
     return Image.open(outs[0]).convert("RGBA"), ""
 
 
-def exif_orientation(path):
-    try:
-        r = subprocess.run(["exiftool", "-s3", "-Orientation#", path],
-                           capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    v = r.stdout.strip()
-    return int(v) if v.isdigit() else None
-
-
 def has_transforms(path):
-    """True when the file has irot or imir, which the decoder applies itself.
+    """True when the file has irot or imir in its primary picture.
 
-    heif-info lists the transformations of the primary picture. If it cannot
-    say, the box names are searched instead: that can only report a transform
-    that is not there, which makes the gate fail, never pass.
+    Used only to report which case was checked. heif-info lists the
+    transformations of the primary picture; if it cannot say, the box names
+    are searched instead.
     """
     try:
         r = subprocess.run(["heif-info", path], capture_output=True, text=True, timeout=60)
@@ -96,9 +74,6 @@ def check(src, out):
         a, err = decode(src, tmp)
         if a is None:
             return "NOT CHECKED (source decoder: %s)" % err
-        o = exif_orientation(src)
-        if o in EXIF_OPS and not has_transforms(src):
-            a = a.transpose(EXIF_OPS[o])
         b, err = decode(out, tmp)
         if b is None:
             return "FAIL (output does not decode: %s)" % err
