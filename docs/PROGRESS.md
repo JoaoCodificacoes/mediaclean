@@ -4,7 +4,7 @@ Owner-facing status for the clean package work (v0.2.0 to v0.6.0). Updated after
 
 ## Now
 
-- v0.2.0 fixes (Part A of the adversarial review): A1 done (chapter and metadata tracks dropped, tref rebuilt). A2 done (SVG attribute allow-list, external references removed, embedded rasters cleaned). A3 done (QuickTime sound v1/v2 for compressed audio, wave by allow-list; PCM v1/v2 still refused). Next: A4 fragmented MP4.
+- v0.2.0 fixes (Part A of the adversarial review): A1 done (chapter and metadata tracks dropped, tref rebuilt). A2 done (SVG attribute allow-list, external references removed, embedded rasters cleaned). A3 done (QuickTime sound v1/v2 for compressed audio, wave by allow-list; PCM v1/v2 still refused). A4 done (fragmented MP4 cleaned by allow-list, offsets rewritten). Next: A5 encoder text (compressorname, H.264/H.265 SEI, MP3 LAME, AAC fill).
 
 - v0.2.0 is verified: 127 pass, 20 refused, 4 not checked, 0 fail across 151 corpus files;
   16 of 16 mutations caught. Measured numbers and limits: `docs/results/v0.2.0.md`.

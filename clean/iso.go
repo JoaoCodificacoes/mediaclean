@@ -91,12 +91,15 @@ func cleanPlain(j *job, data []byte, top []isoBox, moov isoBox) ([]byte, error) 
 		switch b.typ {
 		case "mdat":
 			mdats = append(mdats, span{off: uint64(b.start + b.hdr), n: uint64(b.end - b.start - b.hdr)})
+		case "ftyp", "moov":
 		case "free", "skip", "wide":
 			j.remove(KindPadding, "top-level "+b.typ+" box", 1)
 		case "uuid":
 			j.remove(KindXMP, "top-level uuid box (usually XMP)", 1)
 		case "meta", "pdin", "sidx", "mfra", "udta":
 			j.remove(KindProvenance, "top-level "+b.typ+" box", 1)
+		default:
+			j.remove(KindUnknownBlock, "top-level "+b.typ+" box", 1)
 		}
 	}
 	var kept [][]chunkRef
@@ -230,10 +233,10 @@ func readTracks(j *job, data []byte, kids []isoBox) ([]*isoTrack, error) {
 	return tracks, nil
 }
 
-// cleanFragmented keeps the moof and mdat boxes as they are, in order. It is
-// correct only when every track's data offsets are relative to its moof (the
-// default-base-is-moof flag) and no track is removed, because removing a track
-// would change the fragment layout.
+// cleanFragmented rebuilds the moof boxes by allow-list (see iso_frag.go) and
+// copies the mdat boxes as they are. The moov is rebuilt as for plain files. The
+// data offsets of every fragment are rewritten to the new positions of the
+// samples, so each sample is still found where its fragment says it is.
 func cleanFragmented(j *job, data []byte, top []isoBox, moov isoBox) ([]byte, error) {
 	kids, err := parseBoxes(j, data, moov.start+moov.hdr, moov.end, 1)
 	if err != nil {
@@ -248,14 +251,6 @@ func cleanFragmented(j *job, data []byte, top []isoBox, moov isoBox) ([]byte, er
 			return nil, fmt.Errorf("%w: metadata track in a fragmented file", ErrUnsupported)
 		}
 	}
-	for _, b := range top {
-		if b.typ != "moof" {
-			continue
-		}
-		if err := checkFragmentOffsets(j, data, b); err != nil {
-			return nil, err
-		}
-	}
 	ftyp := []byte(nil)
 	if b, ok := findBox(top, "ftyp"); ok {
 		ftyp = data[b.start:b.end]
@@ -264,56 +259,9 @@ func cleanFragmented(j *job, data []byte, top []isoBox, moov isoBox) ([]byte, er
 	if err != nil {
 		return nil, err
 	}
-	out := make([]byte, 0, len(data))
-	out = append(out, ftyp...)
-	out = append(out, moovOut...)
-	for _, b := range top {
-		switch b.typ {
-		case "moof", "mdat":
-			out = append(out, data[b.start:b.end]...)
-		case "free", "skip", "wide":
-			j.remove(KindPadding, "top-level "+b.typ+" box", 1)
-		case "sidx", "mfra", "meta", "pdin", "styp":
-			j.remove(KindProvenance, "top-level "+b.typ+" box (index or metadata)", 1)
-		case "uuid":
-			j.remove(KindXMP, "top-level uuid box (usually XMP)", 1)
-		}
-	}
-	j.keep(KindStructure, "fragments (moof and mdat) kept in place", 1)
-	return out, nil
-}
-
-// checkFragmentOffsets refuses fragments whose data offsets are absolute. Their
-// values would point at the old file layout, and the cleaner changes the moov
-// size, which moves the fragments.
-func checkFragmentOffsets(j *job, data []byte, moof isoBox) error {
-	kids, err := parseBoxes(j, data, moof.start+moof.hdr, moof.end, 1)
+	pieces, err := fragmentPieces(j, data, top)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, traf := range kids {
-		if traf.typ != "traf" {
-			continue
-		}
-		tk, err := parseBoxes(j, data, traf.start+traf.hdr, traf.end, 2)
-		if err != nil {
-			return err
-		}
-		tfhd, ok := findBox(tk, "tfhd")
-		if !ok {
-			return fmt.Errorf("%w: traf has no tfhd", ErrMalformed)
-		}
-		p := tfhd.payload(data)
-		if len(p) < 4 {
-			return fmt.Errorf("%w: short tfhd", ErrMalformed)
-		}
-		flags := be32(p, 0) & 0xFFFFFF
-		if flags&0x000001 != 0 {
-			return fmt.Errorf("%w: absolute data offsets in a fragment", ErrUnsupported)
-		}
-		if flags&0x020000 == 0 {
-			return fmt.Errorf("%w: fragment offsets are not relative to the moof", ErrUnsupported)
-		}
-	}
-	return nil
+	return assembleFragmented(ftyp, moovOut, pieces)
 }
