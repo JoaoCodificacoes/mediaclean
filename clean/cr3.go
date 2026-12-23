@@ -677,11 +677,12 @@ func (s *cr3State) tiff(b cr3Box, allow map[uint16]cr3Allow, kind Kind, what str
 		return err
 	}
 	ifdAt := from + table.from
-	// A table whose entries hold another TIFF header overlaps that block. Clearing
-	// the old entry slots would destroy it, so the block is refused.
-	for q := ifdAt; q+4 <= from+table.to; q++ {
+	// The table window (three bytes before the entries through the next-IFD slot)
+	// is written by this block. A TIFF header in that window belongs to another
+	// block, so the block is refused rather than written over.
+	for q := max(from, ifdAt-3); q < from+table.to+4 && q+4 <= to; q++ {
 		if string(s.data[q:q+4]) == "II*\x00" {
-			return fmt.Errorf("%w: %s IFD entries overlap another TIFF header; refused", ErrMalformed, what)
+			return fmt.Errorf("%w: %s IFD table overlaps another TIFF header; refused", ErrMalformed, what)
 		}
 	}
 	var keep []cr3Ent
@@ -727,10 +728,9 @@ func (s *cr3State) tiff(b cr3Box, allow map[uint16]cr3Allow, kind Kind, what str
 	}
 	if nextAt != entriesEnd {
 		copy(s.out[nextAt:nextAt+4], s.data[entriesEnd:entriesEnd+4])
-		if entriesEnd > nextAt+4 {
-			clear(s.out[nextAt+4 : entriesEnd])
-		}
 	}
+	// Old entry slots past the kept ones are not cleared here: they are unclaimed,
+	// so the final accounting zeroes them.
 	if removed > 0 {
 		s.j.remove(kind, fmt.Sprintf("%s entries not on the keep list dropped", what), removed)
 	}
