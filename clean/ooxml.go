@@ -748,6 +748,9 @@ func (p *ooxPlan) partData(name string) ([]byte, error) {
 		p.j.keep(KindStructure, name+": embedded font kept as stored", 1)
 		return part.data, nil
 	}
+	if imageExtMismatch(name, part.data) {
+		return nil, fmt.Errorf("%w: %s is named as an image but its content is a document", ErrUnsupported, name)
+	}
 	out, sub, err := cleanEmbedded(p.j, part.data)
 	if err != nil {
 		return nil, fmt.Errorf("embedded %s: %w", name, err)
@@ -915,4 +918,22 @@ func isSheetNameStop(c byte) bool {
 		return true
 	}
 	return false
+}
+
+// imageExtMismatch reports whether a part named as a picture holds a document
+// container instead. Such a file can carry a second format's trailer (a PDF
+// after an EMF's records), and cleaning it as that format would drop the
+// picture's own bytes. The part is refused instead.
+func imageExtMismatch(name string, data []byte) bool {
+	dot := strings.LastIndexByte(name, '.')
+	if dot < 0 {
+		return false
+	}
+	switch strings.ToLower(name[dot+1:]) {
+	case "emf", "wmf", "png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff":
+	default:
+		return false
+	}
+	format, err := detect(data, Options{})
+	return err == nil && (format == FormatPDF || format == FormatZIP)
 }

@@ -948,3 +948,19 @@ func TestOOXMLElementWithoutNamespaceIsDropped(t *testing.T) {
 		t.Error("element without a namespace was copied through")
 	}
 }
+
+// TestOOXMLPictureHoldingPDFIsRefused: an EMF part whose content is a PDF is
+// not cleaned as a PDF, because the PDF trailer rule would drop the picture
+// bytes after its %%EOF. The file is refused.
+func TestOOXMLPictureHoldingPDFIsRefused(t *testing.T) {
+	p, ov := docxParts()
+	p.put("word/_rels/document.xml.rels", docxDocRels(
+		[4]string{"rId20", relBase + "image", "media/image1.emf", ""},
+	))
+	p.putBytes("word/media/image1.emf", []byte("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\nEMFRECORDS7731"))
+	ov["word/media/image1.emf"] = "image/x-emf"
+	_, err := Clean(context.Background(), p.finish(ov), Options{})
+	if !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("err = %v, want ErrUnsupported", err)
+	}
+}
