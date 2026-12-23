@@ -67,6 +67,10 @@ func pdfPlants(t *testing.T) []struct {
 			catalog: "/Metadata 5 0 R",
 			extra:   []string{pdfStreamBody("/Type /Metadata /Subtype /XML", []byte(xmp))},
 		}},
+		{name: "XMP stream without a type", expect: gone, plan: pdfPlan{
+			catalog: "/Metadata 5 0 R",
+			extra:   []string{pdfStreamBody("/Subtype /XML", []byte(xmp))},
+		}},
 		{name: "XMP in page", expect: gone, plan: pdfPlan{
 			page:  "/Metadata 5 0 R",
 			extra: []string{pdfStreamBody("/Type /Metadata /Subtype /XML", []byte(xmp))},
@@ -563,6 +567,25 @@ func TestPDFFlateBombIsLimited(t *testing.T) {
 	_, err := Clean(context.Background(), src, Options{MaxDecompressedBytes: 1 << 20})
 	if !errors.Is(err, ErrLimit) {
 		t.Fatalf("err = %v, want ErrLimit", err)
+	}
+}
+
+// TestPDFBudgetIsAggregate checks that the decompression budget counts the
+// total of all streams, not only each one: three streams of 600 KiB each are
+// under a 1 MiB limit one by one, but not together.
+func TestPDFBudgetIsAggregate(t *testing.T) {
+	part := make([]byte, 600<<10)
+	src := pdfMake(pdfPlan{
+		res: "<< /XObject << /Fm1 5 0 R /Fm2 6 0 R /Fm3 7 0 R >> >>",
+		extra: []string{
+			pdfFlateStream("/Type /XObject /Subtype /Form /BBox [0 0 1 1]", part),
+			pdfFlateStream("/Type /XObject /Subtype /Form /BBox [0 0 1 1]", part),
+			pdfFlateStream("/Type /XObject /Subtype /Form /BBox [0 0 1 1]", part),
+		},
+	})
+	_, err := Clean(context.Background(), src, Options{MaxDecompressedBytes: 1 << 20})
+	if !errors.Is(err, ErrLimit) {
+		t.Fatalf("err = %v, want ErrLimit for the total", err)
 	}
 }
 

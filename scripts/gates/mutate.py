@@ -140,6 +140,22 @@ MUTATIONS = [
     ("JPEG ICC profile dropped silently", "clean/jpeg.go",
      'j.keep(KindColorProfile, "APP2 ICC profile (identifying fields scrubbed)", 1)',
      'j.keep(KindColorProfile, "APP2 ICC profile (identifying fields scrubbed)", 1)\n\t\tif len(body) > 0 {\n\t\t\treturn out\n\t\t}'),
+    ("PDF XMP metadata not dropped", "clean/pdf_clean.go",
+     '\t"Metadata":       {KindXMP, "XMP metadata"},\n', ''),
+    ("PDF earlier revision overrides newer object", "clean/pdf_xref.go",
+     '\t\tif _, done := f.entries[num]; !done {\n\t\t\tf.entries[num] = e', '\t\tif true {\n\t\t\tf.entries[num] = e'),
+    ("PDF content property list count dropped", "clean/pdf_content.go",
+     '\t\t\t\tprops++\n', ''),
+    ("PDF annotation author not dropped", "clean/pdf_clean.go",
+     'return KindAuthor, "annotation author (T)", true', 'return KindAuthor, "annotation author (T)", false'),
+    ("PDF JavaScript action kept", "clean/pdf_clean.go",
+     'if k, ok := actionKind[s]; ok {', 'if k, ok := actionKind[s]; ok && s != "JavaScript" {'),
+    ("PDF local URI kept", "clean/pdf_clean.go",
+     'ok && isLocalURI(str) {', 'ok && isLocalURI(str) && false {'),
+    ("PDF decompression budget not charged", "clean/pdf_filters.go",
+     'if err := j.addDecompressed(int64(len(out))); err != nil {', 'if err := error(nil); err != nil {'),
+    ("PDF content comments not removed", "clean/pdf_content.go",
+     '\t\t\t*comments++\n', ''),
 ]
 
 def go_test(dst):
@@ -154,7 +170,10 @@ def main():
     base = tempfile.mkdtemp(prefix="mut-")
     results = []
     try:
+        only = os.environ.get("MUTATE_ONLY", "")
         for name, rel, old, new in MUTATIONS:
+            if only and only not in name:
+                continue
             dst = os.path.join(base, "repo")
             if os.path.exists(dst):
                 shutil.rmtree(dst)
