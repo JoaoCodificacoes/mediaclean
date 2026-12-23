@@ -99,6 +99,14 @@ func cleanZIP(j *job, data []byte) ([]byte, error) {
 // dates and history in members the plain ZIP cleaner leaves alone, so it must
 // not be reported as cleaned.
 func documentPackage(members []zipMember) string {
+	// XPS and OXPS parts are looked for first, in every member: an XPS package
+	// usually also has [Content_Types].xml, which alone would read as Office.
+	for _, m := range members {
+		name := strings.ToLower(m.name)
+		if strings.HasSuffix(name, ".fdseq") || strings.HasSuffix(name, ".fdoc") || strings.HasSuffix(name, ".fpage") {
+			return "XPS or OXPS"
+		}
+	}
 	for _, m := range members {
 		name := strings.ToLower(m.name)
 		switch {
