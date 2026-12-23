@@ -359,3 +359,22 @@ func TestTARSparseOverlapRefused(t *testing.T) {
 		t.Fatalf("overlapping sparse map: %v", err)
 	}
 }
+
+// TestTARSpecialFilesRefused checks a character device, a block device and a
+// FIFO are refused with a typed error. Their device numbers would otherwise be
+// changed silently, and the file would no longer describe the same device.
+func TestTARSpecialFilesRefused(t *testing.T) {
+	cases := map[string]tar.Header{
+		"character device": {Typeflag: tar.TypeChar, Name: "dev/tty1", Devmajor: 1, Devminor: 3, Mode: 0600},
+		"block device":     {Typeflag: tar.TypeBlock, Name: "dev/sda", Devmajor: 8, Devminor: 0, Mode: 0660},
+		"FIFO":             {Typeflag: tar.TypeFifo, Name: "pipe", Mode: 0644},
+	}
+	for name, hdr := range cases {
+		t.Run(name, func(t *testing.T) {
+			in := buildTAR(t, tar.FormatUSTAR, tarMember{hdr: hdr})
+			if _, err := Clean(context.Background(), in, Options{}); !errors.Is(err, ErrUnsupported) {
+				t.Fatalf("%s: err = %v, want ErrUnsupported", name, err)
+			}
+		})
+	}
+}

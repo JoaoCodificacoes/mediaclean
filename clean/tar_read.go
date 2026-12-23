@@ -196,7 +196,11 @@ func applyTARRecord(j *job, h *tarHeader, body []byte, pend *tarPending, entries
 		} else {
 			e.data = body
 		}
-	case '1', '2', '3', '4', '5', '6':
+	case '3', '4', '6':
+		// A device or FIFO entry is refused: its device numbers cannot be kept
+		// exactly, and zeroing them would change what the entry describes.
+		return false, fmt.Errorf("%w: TAR entry type %q (device or FIFO)", ErrUnsupported, h.typ)
+	case '1', '2', '5':
 		if len(body) != 0 {
 			return false, fmt.Errorf("%w: TAR entry of type %q carries data", ErrMalformed, h.typ)
 		}

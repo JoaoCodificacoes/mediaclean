@@ -129,7 +129,8 @@ Seeds: the canary torrent, a source-tagged torrent, a torrent with trailing byte
 |---|---|---|
 | uid, gid, uname, gname | removed; written empty or zero (KindDevice) | identify the person who made the archive |
 | mtime, GNU atime and ctime | removed; written zero (KindDates) | time of making |
-| device major and minor numbers | written zero (KindDevice) | not needed for regular content |
+| device major and minor numbers on a regular file, directory or link | written zero (KindDevice) | not needed for those entries |
+| character device, block device, FIFO | refused (ErrUnsupported) | their numbers cannot be kept exactly; zeroing would change the entry |
 | PAX records other than path, linkpath, size | removed, one finding per record class (mtime, uid, comment, xattr, vendor keys) | comments, attributes and times |
 | global PAX header (g) | every record removed (KindUnknownBlock) | global records apply to every member |
 | GNU volume label (V) | removed | label text |
@@ -215,13 +216,14 @@ Real refusals and why:
 - `hdr-only`: a directory header with data.
 - `pax-bad-hdr-file`: a PAX record with a bad length.
 - `pax-global-records`: a global PAX header that sets a path.
+- Any character device, block device or FIFO entry in a corpus file is refused (ErrUnsupported); no Go testdata file in the counts above was changed by this.
 - `pax-nil-sparse-data`, `pax-nil-sparse-hole`, `pax-sparse-big`, `sparse-formats`: PAX sparse.
 - `writer-big`, `writer-big-long`: an entry whose size runs past the end of the file.
 Not checked: `pax-path-hdr` (Python `tarfile` cannot read the source: empty header). The cleaner
 produced an archive; the gate could not compare it.
 
 Real files are in a local scratch directory, not committed. They come from the Go source tree
-(`/usr/local/go1.27.5/src/archive/tar/testdata`, read-only use).
+(the Go standard library's archive/tar testdata, read-only use).
 
 ### Mutations (TAR entries in `scripts/gates/mutate.py`)
 
@@ -274,7 +276,7 @@ Choices:
 | Source | Files | Pass | Refused | Notes |
 |---|---|---|---|---|
 | Real `.tar.gz` from the Go module cache (gonum `nquad_tests.tar.gz`, `ntriple_tests.tar.gz`) and Python `dateutil-zoneinfo.tar.gz` (a PyPI package) | 3 | 3 | 0 | content cleaned by the TAR gate |
-| Real man pages from `/etc/alternatives` (gzip by Debian's tooling, named, with times) | 30 | 0 | 30 | groff content: not a known format, refused for that reason |
+| Real gzipped man pages from the local system (named, with times) | 30 | 0 | 30 | groff content: not a known format, refused for that reason |
 | Generated: system `gzip -n` and `gzip -9` (plain text, PNG, SVG), Python `gzip` with name and time (SVG, two members, trailing bytes), GNU tar piped through gzip, posix tar with owner names | 11 | 11 | 0 (plain text refused as expected: 1) | counted: 10 pass, 1 refused in the generated set of 11 |
 
 The refusals are the stated behaviour (unknown content, not a bug); the only "not checked" case
