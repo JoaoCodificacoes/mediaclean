@@ -155,6 +155,7 @@ func (p *ooxPlan) cleanXMLPart(name string) ([]byte, error) {
 	t.add(true, KindComment, "XML comments", st.comments)
 	t.add(true, KindUnknownBlock, "processing instructions", st.procs)
 	steps := []func(*xmlNode, *ooxTally) error{
+		ooxRefuseDocPropStep,
 		p.leakRules,
 		p.commonRules,
 		p.wordRules,
@@ -711,4 +712,31 @@ func pruneEmpty(root *xmlNode, space, local string) {
 		}
 		return xmlKeep
 	})
+}
+
+// ooxRefuseDocPropBinding refuses a content control bound to a document
+// property (Company, creator and the other core and extended properties). The
+// cleaner removes those properties, and the bound text then renders
+// differently, so the file cannot be cleaned without changing what it shows.
+func ooxRefuseDocPropBinding(root *xmlNode) error {
+	var bad string
+	root.walk(func(e *xmlNode) {
+		if bad != "" || e.space != nsW || e.local != "dataBinding" {
+			return
+		}
+		mapping, _ := e.attr(nsW, "prefixMappings")
+		if strings.Contains(mapping, "/extended-properties") || strings.Contains(mapping, "/core-properties") {
+			bad, _ = e.attr(nsW, "xpath")
+		}
+	})
+	if bad != "" {
+		return fmt.Errorf("%w: content control bound to a document property (%s); removing the property would change the text shown", ErrUnsupported, bad)
+	}
+	return nil
+}
+
+// ooxRefuseDocPropStep runs before any attribute is removed, so the binding
+// still shows the property it reads.
+func ooxRefuseDocPropStep(root *xmlNode, _ *ooxTally) error {
+	return ooxRefuseDocPropBinding(root)
 }

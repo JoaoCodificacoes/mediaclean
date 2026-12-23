@@ -69,3 +69,18 @@ func TestRelSuffixExtendedPropertiesSpellings(t *testing.T) {
 		}
 	}
 }
+
+// A content control bound to a document property is refused: removing the
+// property would change the text that renders.
+func TestOOXMLDocPropBindingRefused(t *testing.T) {
+	root := &xmlNode{kind: xmlElem, space: nsW, local: "document"}
+	bind := &xmlNode{kind: xmlElem, space: nsW, local: "dataBinding", attrs: []xmlAttr{
+		{space: nsW, local: "prefixMappings", value: "xmlns:ns0='http://schemas.openxmlformats.org/officeDocument/2006/extended-properties'"},
+		{space: nsW, local: "xpath", value: "/ns0:Properties[1]/ns0:Company[1]"},
+	}}
+	root.kids = []*xmlNode{bind}
+	err := ooxRefuseDocPropBinding(root)
+	if !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("err = %v, want ErrUnsupported", err)
+	}
+}
