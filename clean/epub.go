@@ -423,6 +423,10 @@ func epubCleanOPF(j *job, name string, pkg, ident *xnode) {
 				c.setText(epubPlaceholderID)
 				j.remove(KindProvenance, name+": identifier replaced with a placeholder", 1)
 			}
+			// The scheme (for example ISBN or URI) describes the old identifier.
+			c.dropAttrs(func(a xattr) bool { return a.local == "scheme" }, func(a xattr) {
+				j.remove(KindProvenance, name+": identifier scheme", 1)
+			})
 			return false
 		case c.is(nsDC, "title"), c.is(nsDC, "language"):
 			j.keep(KindStructure, name+": "+c.name+" kept", 1)

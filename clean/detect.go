@@ -194,6 +194,9 @@ func detectZIPPackage(data []byte) Format {
 		return FormatZIP
 	}
 	start := 30 + 8 + int(le16(data, 28))
+	if start > len(data) {
+		return FormatZIP
+	}
 	size := int(le32(data, 18))
 	if le16(data, 6)&8 != 0 {
 		end := bytes.Index(data[start:], []byte("PK\x07\x08"))

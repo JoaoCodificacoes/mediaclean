@@ -14,7 +14,7 @@ const epubOPFTemplate = `<?xml version="1.0" encoding="UTF-8"?>
 <!-- ` + canary + `-opfcomment -->
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
-<dc:identifier id="uid">%s</dc:identifier>
+<dc:identifier id="uid" opf:scheme="` + canary + `-scheme">%s</dc:identifier>
 <dc:identifier>isbn:` + canary + `-isbn</dc:identifier>
 <dc:title>Test book</dc:title>
 <dc:language>en</dc:language>
@@ -129,6 +129,9 @@ func TestEPUBPlantedRemoved(t *testing.T) {
 	}
 	if !strings.Contains(opf, "urn:mediaclean:anonymous") {
 		t.Errorf("identifier not replaced")
+	}
+	if strings.Contains(opf, "scheme") {
+		t.Errorf("identifier scheme describes the old identifier and must go")
 	}
 	if _, ok := members["iTunesMetadata.plist"]; ok {
 		t.Errorf("iTunesMetadata.plist kept")

@@ -96,9 +96,15 @@ func TestODFEPUBHostile(t *testing.T) {
 		for n := 0; n < len(base); n += 97 {
 			checkCleanFixedPoint(t, base[:n])
 		}
-		for i := 0; i < 150; i++ {
+		for i := 0; i < 400; i++ {
 			damaged := append([]byte(nil), base...)
-			damaged[rng.Intn(len(damaged))] ^= byte(1 << uint(rng.Intn(8)))
+			// Half the flips land in the first 128 bytes, where the local headers
+			// and the mimetype member are.
+			span := len(damaged)
+			if i%2 == 0 && span > 128 {
+				span = 128
+			}
+			damaged[rng.Intn(span)] ^= byte(1 << uint(rng.Intn(8)))
 			checkCleanFixedPoint(t, damaged)
 		}
 	}
