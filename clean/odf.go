@@ -184,15 +184,6 @@ func hasKeptPrefix(kept map[string]bool, dir string) bool {
 // unlisted member is removed.
 func odfDecide(j *job, m zipMember, listed map[string]bool) (bool, error) {
 	name := m.name
-	segs := strings.Split(name, "/")
-	has := func(seg string) bool {
-		for _, s := range segs[:len(segs)-1] {
-			if s == seg {
-				return true
-			}
-		}
-		return false
-	}
 	base := path.Base(name)
 	switch {
 	case name == "META-INF/documentsignatures.xml":
@@ -201,10 +192,10 @@ func odfDecide(j *job, m zipMember, listed map[string]bool) (bool, error) {
 	case strings.HasPrefix(name, "META-INF/"):
 		j.remove(KindUnknownBlock, "package metadata "+name, 1)
 		return false, nil
-	case has("Thumbnails"):
+	case hasDir(name, "Thumbnails"):
 		j.remove(KindThumbnail, name, 1)
 		return false, nil
-	case strings.HasPrefix(name, "Configurations2/"):
+	case hasDir(name, "Configurations2"):
 		j.remove(KindUserData, "interface configuration "+name, 1)
 		return false, nil
 	case name == "VersionList.xml":
@@ -229,12 +220,33 @@ func odfDecide(j *job, m zipMember, listed map[string]bool) (bool, error) {
 		return false, nil
 	}
 	switch {
-	case has("Pictures"):
+	case isODFPicture(name):
 		return true, nil
 	case isODFPart(name, base):
 		return true, nil
 	}
 	return false, fmt.Errorf("%w: member %q has a type this cleaner does not handle", ErrUnsupported, name)
+}
+
+// hasDir reports whether one of the folders of name (at any depth) is dir.
+func hasDir(name, dir string) bool {
+	for _, seg := range strings.Split(path.Dir(name), "/") {
+		if seg == dir {
+			return true
+		}
+	}
+	return false
+}
+
+// isODFPicture reports whether name is an image stored in a Pictures or
+// ObjectReplacements folder (at any depth).
+func isODFPicture(name string) bool {
+	for _, seg := range strings.Split(path.Dir(name), "/") {
+		if seg == "Pictures" || seg == "ObjectReplacements" {
+			return true
+		}
+	}
+	return false
 }
 
 // isODFPart reports whether name is an XML part this cleaner rewrites: the
@@ -270,7 +282,7 @@ func odfWriteMember(j *job, p odfMember) (zipOut, error) {
 	}
 	base := path.Base(m.name)
 	switch {
-	case strings.HasPrefix(m.name, "Pictures/"), strings.Contains(m.name, "/Pictures/"):
+	case isODFPicture(m.name):
 		cleaned, sub, err := cleanEmbedded(j, plain)
 		if err != nil {
 			return zipOut{}, fmt.Errorf("%w: picture %q cannot be cleaned: %v", ErrUnsupported, m.name, err)

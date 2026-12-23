@@ -86,9 +86,18 @@ func parseXML(j *job, data []byte) (*xnode, error) {
 	top := &xnode{kind: xElem}
 	stack := []*xnode{top}
 	scopes := []map[string]string{{"xml": nsXML}}
+	ticks := 0
 	for {
-		if err := j.tick(); err != nil {
-			return nil, err
+		// The entry limit applies to each document, so a package with many
+		// parts is not refused for the sum of their sizes.
+		ticks++
+		if ticks > j.opts.MaxEntries {
+			return nil, fmt.Errorf("%w: XML has more than %d nodes", ErrLimit, j.opts.MaxEntries)
+		}
+		if ticks&1023 == 0 {
+			if err := j.ctx.Err(); err != nil {
+				return nil, err
+			}
 		}
 		tok, err := dec.RawToken()
 		if err == io.EOF {
@@ -299,6 +308,16 @@ func (n *xnode) attrVal(ns, local string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// setAttrValue sets the value of an existing attribute. It does nothing when
+// the attribute is absent, so the caller's check decides what is reported.
+func (n *xnode) setAttrValue(ns, local, value string) {
+	for i := range n.attrs {
+		if n.attrs[i].ns == ns && n.attrs[i].local == local {
+			n.attrs[i].value = value
+		}
+	}
 }
 
 // child returns the first element child with the given namespace and name, or nil.
