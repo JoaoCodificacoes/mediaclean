@@ -187,6 +187,10 @@ func Clean(ctx context.Context, data []byte, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		// A cleaner that did not notice the deadline must not report success after it.
+		return Result{}, err
+	}
 	res := Result{Data: out, Format: format, Report: j.report()}
 	return res, nil
 }

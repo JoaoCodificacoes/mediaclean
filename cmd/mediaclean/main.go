@@ -115,6 +115,9 @@ func readLimited(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !st.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
 	if st.Size() > maxFileBytes {
 		return nil, fmt.Errorf("file is larger than %d bytes", maxFileBytes)
 	}
@@ -122,10 +125,15 @@ func readLimited(path string) ([]byte, error) {
 }
 
 // writeCleaned writes the cleaned bytes to name.cleaned.ext next to the input.
-// O_EXCL means an existing file is never replaced.
+// O_EXCL means an existing file is never replaced. The permissions are those of the
+// input, so cleaning a private file does not publish it.
 func writeCleaned(path string, data []byte) (string, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
 	dst := cleanedName(path)
-	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, st.Mode().Perm()|0o200)
 	if err != nil {
 		return "", err
 	}

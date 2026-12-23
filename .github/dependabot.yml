@@ -1,0 +1,29 @@
+# Security updates open at once. Other updates wait a week after a release, so a
+# broken or hijacked version is usually withdrawn before it reaches us.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+  - package-ecosystem: npm
+    directory: /web
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+  - package-ecosystem: maven
+    directory: /java
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
