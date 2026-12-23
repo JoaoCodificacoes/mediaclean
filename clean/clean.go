@@ -44,6 +44,8 @@ const (
 	FormatAIFF Format = "AIFF"
 	FormatFLAC Format = "FLAC"
 	FormatZIP  Format = "ZIP"
+	FormatODF  Format = "ODF"
+	FormatEPUB Format = "EPUB"
 )
 
 // Kind says what a removed or kept item is. The values are stable: callers may

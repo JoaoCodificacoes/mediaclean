@@ -35,7 +35,7 @@ func detect(data []byte, o Options) (Format, error) {
 	case isISOBMFF(data):
 		return detectISOBMFF(data), nil
 	case bytes.HasPrefix(data, []byte("PK\x03\x04")), bytes.HasPrefix(data, []byte("PK\x05\x06")):
-		return FormatZIP, nil
+		return detectZIPPackage(data), nil
 	case bytes.HasPrefix(data, []byte("ID3")):
 		return detectAfterID3(data)
 	case isSVGText(data):
@@ -182,4 +182,38 @@ func isSVGText(data []byte) bool {
 func skipBOMSpace(data []byte) []byte {
 	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	return bytes.TrimLeft(data, " \t\r\n")
+}
+
+// detectZIPPackage names a ZIP archive that is an OpenDocument or EPUB package.
+// Both must start with a stored member named mimetype whose content is the
+// media type. When the local header carries a data descriptor, its sizes are
+// zero, so the content ends at the next signature instead. Any other archive is
+// a plain ZIP, and the ZIP cleaner decides about its document markers.
+func detectZIPPackage(data []byte) Format {
+	if len(data) < 38 || le16(data, 8) != 0 || le16(data, 26) != 8 || string(data[30:38]) != "mimetype" {
+		return FormatZIP
+	}
+	start := 30 + 8 + int(le16(data, 28))
+	size := int(le32(data, 18))
+	if le16(data, 6)&8 != 0 {
+		end := bytes.Index(data[start:], []byte("PK\x07\x08"))
+		if end < 0 {
+			end = bytes.Index(data[start:], []byte("PK\x03\x04"))
+		}
+		if end < 0 {
+			return FormatZIP
+		}
+		size = end
+	}
+	if size < 0 || start > len(data) || size > len(data)-start {
+		return FormatZIP
+	}
+	mime := string(data[start : start+size])
+	switch {
+	case mime == "application/epub+zip":
+		return FormatEPUB
+	case odfMIME[mime]:
+		return FormatODF
+	}
+	return FormatZIP
 }
