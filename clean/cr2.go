@@ -3,19 +3,25 @@ package clean
 import (
 	"encoding/binary"
 	"fmt"
+	"sort"
 )
 
 // Canon CR2 files are TIFF files with a 16-byte CR2 header: "II*\0", the offset
 // of IFD0, "CR", a version and the offset of the raw IFD. The cleaner changes the
-// file in place. Every structure keeps its offset and its length, so the
-// maker-note offsets, which are absolute, stay valid. A dropped IFD entry is
-// removed from its table, its value bytes are zeroed, and the table is shrunk.
-// A JPEG preview is cleaned by the JPEG cleaner and its length is rewritten.
+// file in place, so every structure keeps its offset and its length, and the
+// maker-note offsets (absolute) and the strip offsets stay valid.
 //
-// Only the Canon maker-note entries that a decoder needs are kept (see
-// cr2MakerKeep). The proof is scripts/gates/dng_libraw.py: LibRaw decodes the
-// original and the cleaned file and compares the sensor values, levels, colour
-// data, white balance and rendered output.
+// The design is claim-based. A structure that is kept (the header, each IFD table,
+// each kept out-of-line value, each strip) is claimed as a live byte span. Every
+// byte that no live span claims is zeroed and counted in a finding. Bytes after
+// the last live span are cut off and counted as trailing. Two live spans that
+// overlap are refused, because a kept structure must not share bytes with another.
+//
+// Kept maker-note entries are Canon's decoding data. The CameraSettings and
+// ShotInfo entries keep only their length field: the proof (LibRaw, see
+// scripts/gates/dng_libraw.py) decodes the same with the other fields zeroed.
+// darktable was not checked. The ColorData entry is kept whole and not zeroed: it
+// was not tested field by field, so no field is removed from it.
 
 const (
 	cr2TagMake       = 0x010f
@@ -28,23 +34,29 @@ const (
 	cr2TagExif       = 0x8769
 	cr2TagGPS        = 0x8825
 	cr2TagMakerNote  = 0x927c
+	cr2HeaderSize    = 16
 	cr2MaxIFDs       = 8
 )
 
-// cr2ImageKeep are the image structure tags of the raw and preview IFDs.
+// cr2ImageKeep are the image structure tags of the raw and preview IFDs. The CR2
+// raw structure tags are 0xc5d8 and 0xc5e0 (raw data description), 0xc5d9 (raw
+// kind), 0xc640 (lossless slice layout a decoder needs), 0xc6c5 and 0xc6dc.
 var cr2ImageKeep = keySet([]uint16{
 	0x0100, 0x0101, 0x0102, 0x0103, 0x0106, 0x0111, 0x0112, 0x0115, 0x0116,
 	0x0117, 0x011a, 0x011b, 0x011c, 0x0128,
-	// CR2 raw structure: 0xc5d8 and 0xc5e0 describe the raw data, 0xc640 holds
-	// the slice layout a decoder needs for the lossless raw strips.
 	0xc5d8, 0xc5d9, 0xc5e0, 0xc640, 0xc6c5, 0xc6dc,
 })
 
 // cr2MakerKeep are the Canon maker-note entries a decoder needs: CameraSettings,
-// ShotInfo, SensorInfo, ColorData and CanonModelID (the model identity, kept like
-// Make and Model; the 7D Mark II decodes differently without it). Serial number,
-// file and directory indices, firmware, owner and camera information are removed.
+// ShotInfo, CanonModelID (the model identity, kept like Make and Model; the 7D
+// Mark II decodes differently without it), SensorInfo and ColorData. Serial
+// number, owner, firmware, file and directory indices, and camera information are
+// removed.
 var cr2MakerKeep = keySet([]uint16{0x0001, 0x0004, 0x0010, 0x00e0, 0x4001})
+
+// cr2ZeroTags are the kept maker-note entries whose short fields after the first
+// (the length) are zeroed. Exposure, lens, self-timer and flash fields live there.
+var cr2ZeroTags = keySet([]uint16{0x0001, 0x0004})
 
 // cr2Entry is one IFD entry and the file position of its 12 bytes.
 type cr2Entry struct {
@@ -58,22 +70,21 @@ type cr2Entry struct {
 // cr2Span is a byte range of the file.
 type cr2Span struct{ from, to int }
 
-// cr2Cleaner holds the file being rewritten and the ranges that stay in use
-// (live) and the ranges that are dropped (dead). Dead ranges are zeroed at the
-// end, after checking that none of them overlaps a live range.
+// cr2Cleaner holds the file being rewritten and the byte spans that are claimed.
 type cr2Cleaner struct {
 	j    *job
 	out  []byte
 	live []cr2Span
-	dead []cr2Span
+	seen map[int]bool
 }
 
 // cleanCR2 cleans a Canon CR2 file.
 func cleanCR2(j *job, data []byte) ([]byte, error) {
-	if len(data) < 16 || string(data[0:4]) != "II*\x00" || string(data[8:10]) != "CR" {
+	if len(data) < cr2HeaderSize || string(data[0:4]) != "II*\x00" || string(data[8:10]) != "CR" {
 		return nil, fmt.Errorf("%w: CR2 header is truncated or wrong", ErrMalformed)
 	}
-	c := &cr2Cleaner{j: j, out: append([]byte(nil), data...)}
+	c := &cr2Cleaner{j: j, out: append([]byte(nil), data...), seen: map[int]bool{}}
+	c.live = append(c.live, cr2Span{from: 0, to: cr2HeaderSize})
 	off := int(binary.LittleEndian.Uint32(data[4:8]))
 	first, _, err := c.entries(off)
 	if err != nil {
@@ -82,22 +93,26 @@ func cleanCR2(j *job, data []byte) ([]byte, error) {
 	if maker := c.stringTag(first, cr2TagMake); len(maker) < 5 || maker[:5] != "Canon" {
 		return nil, fmt.Errorf("%w: CR2 of maker %q is not checked; only Canon is cleaned", ErrUnsupported, maker)
 	}
-	var ifds []int
+	idx := 0
 	for off != 0 {
-		if len(ifds) == cr2MaxIFDs {
+		if idx == cr2MaxIFDs {
 			return nil, fmt.Errorf("%w: CR2 has more than %d IFDs", ErrLimit, cr2MaxIFDs)
 		}
-		ifds = append(ifds, off)
-		next, err := c.ifd(off, len(ifds)-1)
+		if c.seen[off] {
+			return nil, fmt.Errorf("%w: CR2 IFD chain returns to offset %d", ErrMalformed, off)
+		}
+		c.seen[off] = true
+		if err := c.j.tick(); err != nil {
+			return nil, err
+		}
+		next, err := c.ifd(off, idx)
 		if err != nil {
 			return nil, err
 		}
 		off = next
+		idx++
 	}
-	if err := c.finish(); err != nil {
-		return nil, err
-	}
-	return c.out, nil
+	return c.finish()
 }
 
 // u16 and u32 read little-endian values with bounds checks.
@@ -138,16 +153,6 @@ func (c *cr2Cleaner) entries(off int) ([]cr2Entry, int, error) {
 	return ents, end, nil
 }
 
-// valueSpan returns the bytes an entry's value occupies when it is out of line.
-// It returns false when the value is inline (four bytes or fewer).
-func valueSpan(e cr2Entry) (cr2Span, bool) {
-	size := uint64(cr2TypeSize(e.typ)) * uint64(e.cnt)
-	if size <= 4 {
-		return cr2Span{}, false
-	}
-	return cr2Span{from: int(e.val), to: int(e.val) + int(size)}, true
-}
-
 // cr2TypeSize returns the size of one value of a TIFF type (0 for unknown).
 func cr2TypeSize(t uint16) int {
 	switch t {
@@ -161,6 +166,35 @@ func cr2TypeSize(t uint16) int {
 		return 8
 	}
 	return 0
+}
+
+// valueSpan returns the bytes an entry's value occupies when it is out of line
+// (more than four bytes). It returns false for inline values.
+func valueSpan(e cr2Entry) (cr2Span, bool) {
+	size := uint64(cr2TypeSize(e.typ)) * uint64(e.cnt)
+	if size <= 4 {
+		return cr2Span{}, false
+	}
+	return cr2Span{from: int(e.val), to: int(uint64(e.val) + size)}, true
+}
+
+// claim records a live span. The span must lie inside the file.
+func (c *cr2Cleaner) claim(s cr2Span, what string) error {
+	if s.from < 0 || s.to > len(c.out) || s.from > s.to {
+		return fmt.Errorf("%w: CR2 %s lies outside the file", ErrMalformed, what)
+	}
+	if s.from < s.to {
+		c.live = append(c.live, s)
+	}
+	return nil
+}
+
+// claimEntry claims the out-of-line value of an entry, if it has one.
+func (c *cr2Cleaner) claimEntry(e cr2Entry, what string) error {
+	if s, ok := valueSpan(e); ok {
+		return c.claim(s, fmt.Sprintf("%s value of tag %#x", what, e.tag))
+	}
+	return nil
 }
 
 // ifd cleans one IFD and returns the offset of the next one.
@@ -177,9 +211,6 @@ func (c *cr2Cleaner) ifd(off, idx int) (int, error) {
 	maker := c.stringTag(ents, cr2TagMake)
 	var keep []cr2Entry
 	for _, e := range ents {
-		if err := c.j.tick(); err != nil {
-			return 0, err
-		}
 		switch {
 		case e.tag == cr2TagMake || e.tag == cr2TagModel:
 			if idx != 0 {
@@ -187,7 +218,6 @@ func (c *cr2Cleaner) ifd(off, idx int) (int, error) {
 				continue
 			}
 			c.j.keep(KindDevice, where+" camera make or model, kept", 1)
-			c.live = append(c.live, c.valueSpans(e)...)
 			keep = append(keep, e)
 		case e.tag == cr2TagDateTime:
 			c.drop(e, where+" date")
@@ -197,10 +227,8 @@ func (c *cr2Cleaner) ifd(off, idx int) (int, error) {
 			}
 			keep = append(keep, e)
 		case e.tag == cr2TagGPS:
-			c.dropGPS(e, where)
-		case e.tag == cr2TagStripOff, e.tag == cr2TagStripCount:
-			keep = append(keep, e)
-		case e.tag == cr2TagJPEGOff || e.tag == cr2TagJPEGLen:
+			c.j.remove(KindGPS, where+" GPS IFD pointer", 1)
+		case e.tag == cr2TagStripOff, e.tag == cr2TagStripCount, e.tag == cr2TagJPEGOff, e.tag == cr2TagJPEGLen:
 			keep = append(keep, e)
 		case cr2ImageKeep[e.tag]:
 			keep = append(keep, e)
@@ -218,21 +246,28 @@ func (c *cr2Cleaner) ifd(off, idx int) (int, error) {
 			}
 		}
 	}
-	c.write(off, nextPos, keep, next)
+	for _, e := range keep {
+		if e.tag == cr2TagMakerNote {
+			continue // the maker note claims its own kept entries
+		}
+		if err := c.claimEntry(e, where); err != nil {
+			return 0, err
+		}
+	}
+	if err := c.writeTable(off, nextPos, keep, next); err != nil {
+		return 0, err
+	}
 	return int(next), nil
 }
 
-// stringTag returns the text of an ASCII entry, or "" when it is absent.
+// stringTag returns the text of an ASCII entry, or "" when it is absent or out of range.
 func (c *cr2Cleaner) stringTag(ents []cr2Entry, tag uint16) string {
 	for _, e := range ents {
 		if e.tag != tag {
 			continue
 		}
 		s, ok := valueSpan(e)
-		if !ok {
-			return ""
-		}
-		if s.to > len(c.out) {
+		if !ok || s.from < 0 || s.to > len(c.out) {
 			return ""
 		}
 		return string(c.out[s.from:s.to])
@@ -240,19 +275,8 @@ func (c *cr2Cleaner) stringTag(ents []cr2Entry, tag uint16) string {
 	return ""
 }
 
-// valueSpans returns the live span of an out-of-line value, or nothing.
-func (c *cr2Cleaner) valueSpans(e cr2Entry) []cr2Span {
-	if s, ok := valueSpan(e); ok {
-		return []cr2Span{s}
-	}
-	return nil
-}
-
-// drop removes an entry: its out-of-line value becomes dead bytes.
+// drop reports a removed entry. Its value bytes are not claimed, so they are zeroed.
 func (c *cr2Cleaner) drop(e cr2Entry, what string) {
-	if s, ok := valueSpan(e); ok {
-		c.dead = append(c.dead, s)
-	}
 	c.j.remove(cr2Kind(e.tag), what, 1)
 }
 
@@ -267,28 +291,8 @@ func cr2Kind(tag uint16) Kind {
 	return KindUnknownBlock
 }
 
-// dropGPS removes the GPS pointer and the whole GPS table with its values.
-func (c *cr2Cleaner) dropGPS(e cr2Entry, where string) {
-	gps, err := c.u32(e.pos + 8)
-	if err != nil {
-		c.drop(e, where+" GPS pointer")
-		return
-	}
-	ents, _, err := c.entries(int(gps))
-	if err == nil {
-		c.dead = append(c.dead, cr2Span{from: int(gps), to: int(gps) + 2 + 12*len(ents) + 4})
-		for _, g := range ents {
-			if s, ok := valueSpan(g); ok {
-				c.dead = append(c.dead, s)
-			}
-		}
-	}
-	c.dead = append(c.dead, cr2Span{from: e.pos, to: e.pos + 12})
-	c.j.remove(KindGPS, where+" GPS IFD", 1)
-}
-
-// exif handles the Exif IFD. Only the maker-note entry is kept; the maker note
-// is cleaned by its own rules.
+// exif handles the Exif IFD. Only the maker-note entry is kept; the maker note is
+// cleaned by its own rules.
 func (c *cr2Cleaner) exif(e cr2Entry, maker string) error {
 	ptr := int(e.val)
 	ents, nextPos, err := c.entries(ptr)
@@ -306,18 +310,16 @@ func (c *cr2Cleaner) exif(e cr2Entry, maker string) error {
 		}
 		c.drop(g, fmt.Sprintf("Exif tag %#x", g.tag))
 	}
-	c.write(ptr, nextPos, keep, 0)
-	return nil
+	return c.writeTable(ptr, nextPos, keep, 0)
 }
 
-// makerNote cleans a Canon maker note. Other makers are refused: their
-// maker-note formats are not checked here.
+// makerNote cleans a Canon maker note. Only Canon is cleaned here. The kept
+// entries are claimed; the zeroed fields stay inside their claimed spans.
 func (c *cr2Cleaner) makerNote(e cr2Entry, maker string) error {
 	if len(maker) < 5 || maker[:5] != "Canon" {
 		return fmt.Errorf("%w: CR2 maker note of %q is not checked", ErrUnsupported, maker)
 	}
 	mn := int(e.val)
-	blobTo := mn + int(e.cnt)
 	ents, nextPos, err := c.entries(mn)
 	if err != nil {
 		return err
@@ -325,51 +327,42 @@ func (c *cr2Cleaner) makerNote(e cr2Entry, maker string) error {
 	var keep []cr2Entry
 	for _, g := range ents {
 		if cr2MakerKeep[g.tag] {
-			c.live = append(c.live, c.valueSpans(g)...)
+			if err := c.claimEntry(g, "Canon maker note"); err != nil {
+				return err
+			}
+			if cr2ZeroTags[g.tag] && g.typ == 3 {
+				if n := c.zeroShorts(g); n > 0 {
+					c.j.remove(KindUserData, fmt.Sprintf("Canon maker note tag %#x: %d fields zeroed (exposure, ISO, lens, self-timer, flash, white balance mode; LibRaw decodes the same, darktable not checked)", g.tag, n), n)
+				}
+			}
 			keep = append(keep, g)
 			continue
 		}
 		c.drop(g, fmt.Sprintf("Canon maker note tag %#x", g.tag))
 	}
 	c.j.keep(KindUserData, fmt.Sprintf("Canon maker note: %d decoding entries kept", len(keep)), 1)
-	c.write(mn, nextPos, keep, 0)
-	// Everything in the maker-note blob that no kept entry uses is dead: the
-	// table (kept part), the kept values, and the gaps between them.
-	tableEnd := mn + 2 + 12*len(keep) + 4
-	c.live = append(c.live, cr2Span{from: mn, to: tableEnd})
-	c.dead = append(c.dead, cr2ComplementSpans(mn, blobTo, c.live)...)
-	return nil
+	return c.writeTable(mn, nextPos, keep, 0)
 }
 
-// cr2ComplementSpans returns the parts of [from, to) that no span in live covers.
-func cr2ComplementSpans(from, to int, live []cr2Span) []cr2Span {
-	var out []cr2Span
-	pos := from
-	for pos < to {
-		next := to
-		covered := false
-		for _, l := range live {
-			if l.from <= pos && pos < l.to {
-				pos = l.to
-				covered = true
-				break
-			}
-			if l.from > pos && l.from < next {
-				next = l.from
-			}
-		}
-		if !covered {
-			out = append(out, cr2Span{from: pos, to: next})
-			pos = next
-		}
+// zeroShorts zeroes the SHORT fields of a kept entry after the first (the length
+// field) and returns how many it zeroed. The value is claimed, so the bytes are in
+// the file.
+func (c *cr2Cleaner) zeroShorts(e cr2Entry) int {
+	s, ok := valueSpan(e)
+	if !ok {
+		return 0
 	}
-	return out
+	n := 0
+	for i := 2; i+2 <= s.to-s.from; i += 2 {
+		binary.LittleEndian.PutUint16(c.out[s.from+i:], 0)
+		n++
+	}
+	return n
 }
 
-// write rewrites an IFD table with the kept entries and the next-IFD pointer.
-// The rest of the old table is zeroed. A zero next pointer leaves the IFD last.
-func (c *cr2Cleaner) write(off, nextPos int, keep []cr2Entry, next uint32) {
-	oldEnd := nextPos + 4
+// writeTable rewrites an IFD table with the kept entries and the next-IFD pointer,
+// and claims the whole table. The old table tail is not claimed, so it is zeroed.
+func (c *cr2Cleaner) writeTable(off, nextPos int, keep []cr2Entry, next uint32) error {
 	binary.LittleEndian.PutUint16(c.out[off:], uint16(len(keep)))
 	for i, e := range keep {
 		p := off + 2 + 12*i
@@ -380,9 +373,7 @@ func (c *cr2Cleaner) write(off, nextPos int, keep []cr2Entry, next uint32) {
 	}
 	newNext := off + 2 + 12*len(keep)
 	binary.LittleEndian.PutUint32(c.out[newNext:], next)
-	if newNext+4 < oldEnd {
-		c.dead = append(c.dead, cr2Span{from: newNext + 4, to: oldEnd})
-	}
+	return c.claim(cr2Span{from: off, to: newNext + 4}, "IFD table")
 }
 
 // images cleans the strips and the JPEG preview of an IFD, in place.
@@ -394,35 +385,41 @@ func (c *cr2Cleaner) images(ents []cr2Entry, where string) error {
 		}
 	}
 	for _, e := range ents {
-		switch e.tag {
-		case cr2TagStripOff, cr2TagJPEGOff:
-			if e.cnt != 1 {
-				return fmt.Errorf("%w: %s has %d strips; one is supported", ErrUnsupported, where, e.cnt)
+		if e.tag != cr2TagStripOff && e.tag != cr2TagJPEGOff {
+			continue
+		}
+		if e.cnt != 1 {
+			return fmt.Errorf("%w: %s has %d strips; one is supported", ErrUnsupported, where, e.cnt)
+		}
+		if e.tag == cr2TagJPEGOff || comp == 6 {
+			if err := c.jpegSpan(ents, e, where); err != nil {
+				return err
 			}
-			if e.tag == cr2TagJPEGOff || comp == 6 {
-				if err := c.jpegSpan(ents, e, where); err != nil {
-					return err
-				}
-				continue
-			}
-			if comp != 1 {
-				return fmt.Errorf("%w: %s compression %d is not checked", ErrUnsupported, where, comp)
-			}
-			// Uncompressed pixels carry no metadata; the bytes are kept as they are.
-			c.live = append(c.live, cr2Span{from: int(e.val), to: int(e.val) + int(stripCount(ents))})
+			continue
+		}
+		if comp != 1 {
+			return fmt.Errorf("%w: %s compression %d is not checked", ErrUnsupported, where, comp)
+		}
+		// Uncompressed pixels carry no metadata; the bytes are claimed as they are.
+		cnt, ok := stripCount(ents)
+		if !ok {
+			return fmt.Errorf("%w: %s strip has no byte count", ErrMalformed, where)
+		}
+		if err := c.claim(cr2Span{from: int(e.val), to: int(uint64(e.val) + uint64(cnt))}, where+" uncompressed strip"); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
 // stripCount returns the byte count of the strip in ents.
-func stripCount(ents []cr2Entry) uint32 {
+func stripCount(ents []cr2Entry) (uint32, bool) {
 	for _, e := range ents {
 		if e.tag == cr2TagStripCount {
-			return e.val
+			return e.val, true
 		}
 	}
-	return 0
+	return 0, false
 }
 
 // jpegSpan cleans the JPEG at an offset entry. Its count entry is found in ents
@@ -444,7 +441,7 @@ func (c *cr2Cleaner) jpegSpan(ents []cr2Entry, off cr2Entry, where string) error
 	}
 	from := int(off.val)
 	size := int(cnt.val)
-	if from < 0 || size < 4 || from+size > len(c.out) {
+	if from < 0 || size < 4 || uint64(from)+uint64(size) > uint64(len(c.out)) {
 		return fmt.Errorf("%w: %s JPEG runs past the file", ErrMalformed, where)
 	}
 	body := c.out[from : from+size]
@@ -459,8 +456,7 @@ func (c *cr2Cleaner) jpegSpan(ents []cr2Entry, off cr2Entry, where string) error
 		if err := cr2NoMetadataSegments(body); err != nil {
 			return fmt.Errorf("%w: %s raw JPEG %v", ErrUnsupported, where, err)
 		}
-		c.live = append(c.live, cr2Span{from: from, to: from + size})
-		return nil
+		return c.claim(cr2Span{from: from, to: from + size}, where+" raw JPEG")
 	}
 	cleaned, err := cleanJPEG(c.j, body)
 	if err != nil {
@@ -470,11 +466,9 @@ func (c *cr2Cleaner) jpegSpan(ents []cr2Entry, off cr2Entry, where string) error
 		return fmt.Errorf("%w: %s cleaned JPEG is longer than the original", ErrMalformed, where)
 	}
 	copy(c.out[from:], cleaned)
-	c.dead = append(c.dead, cr2Span{from: from + len(cleaned), to: from + size})
-	c.live = append(c.live, cr2Span{from: from, to: from + len(cleaned)})
 	cnt.val = uint32(len(cleaned))
 	binary.LittleEndian.PutUint32(c.out[cnt.pos+8:], cnt.val)
-	return nil
+	return c.claim(cr2Span{from: from, to: from + len(cleaned)}, where+" JPEG")
 }
 
 // cr2SOF returns the frame marker of a JPEG (for example 0xC0 baseline, 0xC3
@@ -525,20 +519,48 @@ func cr2NoMetadataSegments(b []byte) error {
 	return nil
 }
 
-// finish checks that no dead range overlaps a live one, then zeroes the dead ranges.
-func (c *cr2Cleaner) finish() error {
-	for _, d := range c.dead {
-		if d.from < 0 || d.to > len(c.out) || d.from > d.to {
-			return fmt.Errorf("%w: CR2 dropped range is outside the file", ErrMalformed)
+// finish checks the claimed spans and rewrites the file. The spans are sorted once
+// (O(n log n) in the number of spans); overlapping spans are refused. Bytes that no
+// span claims are zeroed and counted; bytes after the last span are cut off and
+// counted as trailing data.
+func (c *cr2Cleaner) finish() ([]byte, error) {
+	return cr2Finish(c.j, c.out, c.live)
+}
+
+// cr2Finish is finish on explicit data, so the sweep can be tested alone.
+func cr2Finish(j *job, out []byte, live []cr2Span) ([]byte, error) {
+	spans := append([]cr2Span(nil), live...)
+	sort.Slice(spans, func(a, b int) bool { return spans[a].from < spans[b].from })
+	pos, unclaimed := 0, 0
+	for _, s := range spans {
+		if s.from < pos {
+			return nil, fmt.Errorf("%w: CR2 structures overlap at byte %d", ErrMalformed, s.from)
 		}
-		for _, l := range c.live {
-			if d.from < l.to && l.from < d.to {
-				return fmt.Errorf("%w: CR2 dropped data overlaps kept data at %d", ErrMalformed, d.from)
-			}
+		if s.from > pos {
+			unclaimed += zeroCount(out[pos:s.from])
+			clear(out[pos:s.from])
+		}
+		pos = s.to
+	}
+	trailing := len(out) - pos
+	// Only non-zero bytes are counted: a zero byte removes nothing, so a second
+	// pass over a cleaned file reports nothing.
+	if unclaimed > 0 {
+		j.remove(KindUnknownBlock, "CR2 bytes no structure uses, zeroed", unclaimed)
+	}
+	if trailing > 0 {
+		j.remove(KindTrailing, "CR2 bytes after the last structure", trailing)
+	}
+	return out[:pos], nil
+}
+
+// zeroCount returns the number of non-zero bytes in b.
+func zeroCount(b []byte) int {
+	n := 0
+	for _, x := range b {
+		if x != 0 {
+			n++
 		}
 	}
-	for _, d := range c.dead {
-		clear(c.out[d.from:d.to])
-	}
-	return nil
+	return n
 }

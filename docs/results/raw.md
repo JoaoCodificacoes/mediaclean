@@ -53,6 +53,13 @@ is a known leftover.
 Four Canon files were tested. Canon cleaning is in place: offsets and lengths do not
 move, and the maker-note offsets stay valid.
 
+Design: claim-based. Each kept structure (header, IFD tables, kept out-of-line values,
+strips and JPEGs) is a live byte span. Every byte outside a live span is zeroed and
+counted in a finding ("CR2 bytes no structure uses, zeroed", non-zero bytes only). Bytes
+after the last live span are cut off and counted as trailing. Overlapping live spans are
+refused. The span check sorts once, so it is O(n log n) in the number of spans; a test
+with 200000 spans checks that it stays within a few seconds.
+
 | Sample | Result |
 |---|---|
 | Canon PowerShot S2 IS `IMG_1107.CR2` (6611520) | same, 9 facts, rendered output |
@@ -73,13 +80,26 @@ number, the file and directory indices, the shutter count, and the camera inform
 (0x000d). The JPEG preview and thumbnail go through the JPEG cleaner. The lossless raw
 strip is only checked for APP and COM segments.
 
+Zeroed fields: inside the kept CameraSettings (0x0001) and ShotInfo (0x0004) entries,
+every SHORT after the first (the length) is zeroed and reported. These hold exposure,
+ISO, lens, self-timer, flash and white balance mode settings. LibRaw decodes the three
+tested files identically with those fields zeroed. darktable is not installed here and
+was not checked, so the fields are zeroed on the LibRaw proof alone. Kept SensorInfo and
+ColorData are not zeroed: the decoder reads them.
+
 Findings: removing the whole maker note changes the sensor data and the white balance on
 two bodies. The allow-list above was derived from the 40D and the 1D Mark II; the 7D
 Mark II needed the model ID (0x0010), which is therefore kept.
 exiftool warns "possibly incorrect maker notes offsets" on the cleaned files. LibRaw
 decodes them identically, so the warning is treated as a tool note, not a fault.
 
-Not tested: CR2 has no unit test yet. The real-file gate above is the only check.
+Tests: generated CR2 files (clean/cr2_build_test.go) carry canaries in the unclaimed
+gap, the tail, GPS, date, software, owner, firmware, camera information, the preview
+Exif, and the removed maker-note entries. The tests check that no canary survives, that
+Make, Model and the kept maker-note tags remain, that the CameraSettings fields are
+zeroed, that a second pass changes nothing, and the hostile cases (IFD loop, huge IFD
+count, huge value count, offset near 2^32, overlapping strip). FuzzCR2 is in
+clean/fuzz_cr2_test.go; DNG seeds are in FuzzTIFF.
 
 ## NEF (refused)
 
@@ -104,7 +124,9 @@ files are not decodable by this LibRaw, so their encryption could not be checked
 ## Limits
 
 - TIFF strip and tile compressed slack: a documented limit, not done.
-- CR2 cleaning has no unit test; it is checked only by the real-file gate.
+- CR2 zeroed maker-note fields are proven with LibRaw only; darktable was not checked.
+  Exposure, ISO, lens and self-timer values are zeroed, so a reader of the file cannot
+  recover them from the maker note.
 - Canon maker notes outside the allow-list are removed. A Canon body that needs another
   entry to decode would show as a gate difference and would have to be added.
 - The Fujifilm DNG rendered output cannot be proved with this LibRaw.
