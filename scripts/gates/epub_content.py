@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Content gate for EPUB files: the spine, its text and its links, and epubcheck.
+
+Usage: python3 -I scripts/gates/epub_content.py ORIGINAL CLEANED
+
+For every spine document (in reading order) the text and the list of links must
+be identical in both files. epubcheck is run on both: the cleaned file may not
+have more errors than the original. Exit 0 PASS, 1 FAIL, 3 NOT CHECKED.
+The XML is read with xml.etree, which never fetches external DTDs or expands
+entities that a document declares.
+"""
+
+import os
+import posixpath
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+import xml.etree.ElementTree as ET
+import zipfile
+
+EPUBCHECK = "/usr/share/java/epubcheck.jar"
+NS_OPF = "{http://www.idpf.org/2007/opf}"
+NS_CONT = "{urn:oasis:names:tc:opendocument:xmlns:container}"
+
+
+SVG_NS = "{http://www.w3.org/2000/svg}"
+
+
+def visible_text(root):
+    """Text of a document, leaving out SVG title and desc elements.
+
+    The SVG cleaner removes <title> and <desc> (metadata, not page content) and
+    minifies the CSS in <style> (whitespace and the last semicolon of a block). Those
+    three are left out of the comparison and their text length is returned, so the
+    PASS line shows how much was excluded.
+    """
+    parts = []
+    skipped = [0]
+
+    def walk(el, hidden):
+        is_skip = el.tag in (SVG_NS + "title", SVG_NS + "desc", SVG_NS + "style")
+        if is_skip:
+            skipped[0] += len("".join(el.itertext()))
+        inner = hidden or is_skip
+        if not inner and el.text:
+            parts.append(el.text)
+        for child in el:
+            walk(child, inner)
+            if not inner and child.tail:
+                parts.append(child.tail)
+
+    walk(root, False)
+    return re.sub(r"\s+", " ", " ".join(parts)).strip(), skipped[0]
+
+
+def image_digest(data):
+    """SHA-256 of the decoded pixels of an image, or None when PIL cannot decode it."""
+    try:
+        import hashlib
+        import io
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as im:
+            return hashlib.sha256(im.convert("RGBA").tobytes()).hexdigest()
+    except Exception:
+        return None
+
+
+def spine(z):
+    """Returns [(name, text, links)] for each spine document, in reading order.
+
+    An image in the spine is compared by its decoded pixels (text is then the digest).
+    """
+    cont = ET.fromstring(z.read("META-INF/container.xml"))
+    opf_path = cont.find(".//" + NS_CONT + "rootfile").get("full-path")
+    opf = ET.fromstring(z.read(opf_path))
+    base = posixpath.dirname(opf_path)
+    manifest = {}
+    for item in opf.iter(NS_OPF + "item"):
+        full = urllib.parse.unquote(posixpath.normpath(posixpath.join(base, item.get("href"))))
+        manifest[item.get("id")] = (full, item.get("media-type"))
+    docs = []
+    for ref in opf.iter(NS_OPF + "itemref"):
+        name, mt = manifest[ref.get("idref")]
+        data = z.read(name)
+        if mt and mt.startswith("image/") and mt != "image/svg+xml":
+            docs.append((name, "pixels:" + str(image_digest(data)), []))
+            continue
+        root = ET.fromstring(data)
+        text, _ = visible_text(root)
+        links = []
+        for el in root.iter():
+            href = el.get("href") or el.get("src")
+            if href is not None and el.tag.split("}")[-1] in ("a", "link", "img", "image", "source", "use"):
+                links.append((el.tag.split("}")[-1], posixpath.normpath(posixpath.join(posixpath.dirname(name), href))))
+        docs.append((name, text, links))
+    return docs
+
+
+def epubcheck_errors(path, work):
+    """Returns the number of errors and fatal errors epubcheck reports, or None."""
+    copy = os.path.join(work, "check-" + str(abs(hash(path))) + ".epub")
+    shutil.copyfile(path, copy)
+    try:
+        r = subprocess.run(["java", "-jar", EPUBCHECK, "--mode", "exp", copy], stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=170, check=False)
+    except (subprocess.TimeoutExpired, FileNotFoundError):
+        return None
+    out = r.stdout.decode("utf-8", "replace")
+    m = re.search(r"Messages: (\d+) fatals? / (\d+) errors? / (\d+) warnings?", out)
+    if not m:
+        return None
+    return int(m.group(1)) + int(m.group(2))
+
+
+def main(argv):
+    if len(argv) < 2:
+        print("usage: epub_content.py ORIGINAL CLEANED", file=sys.stderr)
+        return 1
+    orig, clean = argv[0], argv[1]
+    if not os.path.exists(EPUBCHECK):
+        print("NOT CHECKED: epubcheck missing")
+        return 3
+    with zipfile.ZipFile(orig) as a, zipfile.ZipFile(clean) as b:
+        try:
+            sa = spine(a)
+        except (ET.ParseError, KeyError, zipfile.BadZipFile) as e:
+            print("NOT CHECKED: original spine unreadable: %s" % e)
+            return 3
+        try:
+            sb = spine(b)
+        except (ET.ParseError, KeyError, zipfile.BadZipFile) as e:
+            print("FAIL: cleaned spine unreadable: %s" % e)
+            return 1
+    problems = []
+    for name, text, _ in sa + sb:
+        if text == "pixels:None":
+            problems.append("image in the spine cannot be decoded: %s" % name)
+    if [d[0] for d in sa] != [d[0] for d in sb]:
+        problems.append("reading order differs")
+    for (na, ta, la), (nb, tb, lb) in zip(sa, sb):
+        if ta != tb:
+            problems.append("text differs in %s" % na)
+        if la != lb:
+            problems.append("links differ in %s" % na)
+    work = tempfile.mkdtemp(prefix="epubgate-")
+    try:
+        ea = epubcheck_errors(orig, work)
+        eb = epubcheck_errors(clean, work)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if ea is None or eb is None:
+        problems.append("epubcheck could not run (original %s, cleaned %s)" % (ea, eb))
+    elif eb > ea:
+        problems.append("epubcheck errors rose from %d to %d" % (ea, eb))
+    name = os.path.basename(orig)
+    if problems:
+        print("FAIL: %s: %s" % (name, "; ".join(problems)))
+        return 1
+    print("PASS: %s (%d spine documents, text and links identical; epubcheck errors %s -> %s)"
+          % (name, len(sa), ea, eb))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
