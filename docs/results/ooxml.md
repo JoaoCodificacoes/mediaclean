@@ -41,7 +41,7 @@ Breakdown of the 15 + 10 + 1 + 3 real refusals:
 - DOCX (15): 6 embedded EMF or WMF pictures (no known signature), 6 OLE
   `oleObject` parts, 2 pictures linked to an external file, 1 file with no
   known signature.
-- XLSX (10): 5 data connections (`tableSingleCells` with `connectionId`),
+- XLSX (10): 6 data connections (`tableSingleCells` with `connectionId`),
   2 legacy OLE compound files, 1 `oleObject` part, 1 `queryTable` part.
 - python-docx (1): picture linked to an external local file.
 - python-pptx (3): embedded EMF (no known signature), a picture-named EMF
@@ -119,6 +119,29 @@ reached the Unicode case tables, so `unicode.map.init` was too large and
 `mvn verify` failed. Those are replaced by hand-written matchers (sheet names
 before `!`, generated bookmark names, REF/PAGEREF/NOTEREF fields and external
 workbook references). `cd java && mvn -B -q verify` passes on this branch.
+
+## Office review round (on the fix commits after 90e3801)
+
+Survivors fixed: picture and object names (`cNvPr`, `docPr`) replaced, alt
+text kept and listed; field instructions with a local or network target
+neutralised (FILENAME `\p` removed); content control tags, form field names,
+help and status text and macro names removed (content control titles kept
+and listed); `paraId`, `textId` and `durableId` removed everywhere; code
+names removed except in macro-enabled files; defined name comment,
+description, help, status bar and custom menu removed; slide and layout
+names removed; hidden defined names listed.
+
+Still open (needs the ECMA-376 schemas, see below): unknown elements and
+unknown unqualified attributes in known namespaces (the `madeUp` element and
+`foo` attribute, the unknown XLSX attribute on `sheetData` and element in the
+worksheet, the unknown element in `p:sld`). These still survive, and the
+review's generic plant-every-element test is not written yet.
+
+The content-control title (`w:alias`) is kept and listed, as the review asked.
+That keeps a label the author typed in the output.
+
+Blocked: fetching the ECMA-376 transitional XSDs from PyPI was denied by the
+auto-mode permission check, so no allow-list tables are generated yet.
 
 ## Known limits
 
