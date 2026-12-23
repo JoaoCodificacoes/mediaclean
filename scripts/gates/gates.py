@@ -191,6 +191,37 @@ def canary(out, needles):
     passed("none of %d canary string(s) present, raw or inflated" % len(needles))
 
 
+# -------------------------------------------------------------------- encoders
+
+# Names that encoders and editors write into files. A strings-style scan (printable
+# runs of four bytes or more, raw and inside zlib or gzip streams) looks for them.
+ENCODER_NAMES = [b"Lavc", b"Lavf", b"libx264", b"libx265", b"x264 - core", b"x265 (",
+                 b"LAME3", b"libmp3lame", b"GIMP", b"Photoshop", b"Inkscape", b"Sketch",
+                 b"Illustrator", b"Lightroom", b"ImageMagick", b"Pillow", b"libpng"]
+PRINTABLE_RUN = re.compile(rb"[ -~]{4,}")
+
+
+def encoders(out, mode):
+    """mode strict: no encoder name may appear. mode allow: an encoder name may
+    appear only when the cleaner listed encoder text as Kept (the caller passes
+    allow in that case)."""
+    if mode not in ("strict", "allow"):
+        unable("encoders mode must be strict or allow")
+    with open(out, "rb") as f:
+        data = f.read()
+    found = []
+    for view in _inflated_views(data):
+        for run_ in PRINTABLE_RUN.findall(view):
+            for name in ENCODER_NAMES:
+                if name in run_ and name.decode() not in found:
+                    found.append(name.decode())
+    if not found:
+        passed("no encoder name in any printable run, raw or inflated")
+    if mode == "allow":
+        passed("encoder name(s) present and listed as Kept: " + ", ".join(found))
+    fail("encoder name(s) survived: " + ", ".join(found))
+
+
 # ------------------------------------------------------------------------ tags
 
 # Name fragments of tags that hold personal or identifying data. A tag whose name
@@ -216,6 +247,8 @@ ALLOW_TAG = {
     "DeviceAttributes",     # zeroed by the cleaner; exiftool prints the zero bit field as its default text
 
     "CurrentTime", "MediaTimeScale", "TrackDuration", "MediaDuration",
+    # sgpd: sample group descriptions (roll distances, codes). Binary, no text.
+    "SampleGroupDescription",
 }
 
 # Groups that describe the file's structure and are always allowed.
@@ -415,6 +448,8 @@ def main(argv):
         same(args[0], args[1], args[2])
     elif cmd == "canary" and len(args) >= 2:
         canary(args[0], args[1:])
+    elif cmd == "encoders" and len(args) == 2:
+        encoders(args[0], args[1])
     elif cmd == "tags" and len(args) == 2:
         tags(args[0], args[1])
     elif cmd == "mat2" and len(args) == 1:

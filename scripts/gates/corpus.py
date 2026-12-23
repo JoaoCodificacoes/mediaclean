@@ -56,18 +56,31 @@ def is_mpo(path):
 
 
 def clean(cli, src, workdir):
-    """Runs the CLI with -json. Returns (exit code, detected format, output path)."""
-    r = subprocess.run([cli, "-json", src], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                       timeout=900, cwd=workdir)
-    fmt = None
+    """Runs the CLI with -json and -include-values, so removed text is in the report.
+    Returns (exit code, detected format, output path, stderr, report dict or None)."""
+    r = subprocess.run([cli, "-json", "-include-values", src], stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, timeout=900, cwd=workdir)
+    fmt, report = None, None
     if r.returncode == 0:
         try:
-            fmt = json.loads(r.stdout.decode())["report"]["Format"]
+            report = json.loads(r.stdout.decode())["report"]
+            fmt = report["Format"]
         except (ValueError, KeyError):
-            return 1, None, None, r.stderr.decode().strip()
+            return 1, None, None, r.stderr.decode().strip(), None
     base, ext = os.path.splitext(src)
     out = base + ".cleaned" + ext
-    return r.returncode, fmt, out, r.stderr.decode().strip()
+    return r.returncode, fmt, out, r.stderr.decode().strip(), report
+
+
+def removed_values(report):
+    """The removed text values the report exposes (at least four characters). A
+    removed value must not survive in the output: that is the canary check."""
+    vals = []
+    for f in (report or {}).get("Removed") or []:
+        v = f.get("Value") or ""
+        if len(v) >= 4 and v not in vals:
+            vals.append(v)
+    return vals
 
 
 def main(argv):
@@ -91,7 +104,7 @@ def main(argv):
             d = tempfile.mkdtemp(dir=work)
             local = os.path.join(d, "in." + ext)
             shutil.copy(src, local)
-            code, fmt, out, err = clean(cli, local, d)
+            code, fmt, out, err, report = clean(cli, local, d)
             name = os.path.relpath(src, corpus)
             if code == 2:
                 counts["REFUSED"] += 1
@@ -114,6 +127,13 @@ def main(argv):
                 checks.append(("recover", ["recover", out, fmt]))
             checks.append(("decodes", ["decodes", out, fmt, local]))
             checks.append(("tags", ["tags", out, fmt]))
+            # Canary: every removed value must be gone, raw or inside a stream.
+            values = removed_values(report)
+            if values:
+                checks.append(("canary", ["canary", out] + values))
+            # Encoder names: strict unless the cleaner listed encoder text as Kept.
+            kept_encoder = any(f.get("Kind") == "encoder_text" for f in (report.get("Kept") or []))
+            checks.append(("encoders", ["encoders", out, "allow" if kept_encoder else "strict"]))
             if kind == "text":
                 # No gate renders SVG yet: the "same" check for text is not run.
                 pass

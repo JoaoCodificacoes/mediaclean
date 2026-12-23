@@ -4,7 +4,7 @@ Owner-facing status for the clean package work (v0.2.0 to v0.6.0). Updated after
 
 ## Now
 
-- v0.2.0 fixes (Part A of the adversarial review): A1 to A4 done (chapters, SVG, QuickTime v1/v2, fragments). A5 done for compressor name and H.264/H.265 SEI; AAC fill and MP3 LAME tag listed as Kept, not removed (see decisions.tsv). Next: A6 gates (planted canary generator, encoder-text scan).
+- v0.2.0 fixes (Part A of the adversarial review): A1 to A5 done (A5 includes fragment samples and AAC listing). A6 done: planted canary generator, canary and encoder checks on every corpus file, verify.sh planted and CI step. Next: A7 report completeness, A8 formats without real files, A9 manifest and docs cleanup.
 
 - v0.2.0 is verified: 127 pass, 20 refused, 4 not checked, 0 fail across 151 corpus files;
   16 of 16 mutations caught. Measured numbers and limits: `docs/results/v0.2.0.md`.

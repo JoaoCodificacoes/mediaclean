@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Generated files with a canary planted in every place each format can hold text.
+
+Every file is GENERATED here (ffmpeg, exiftool, Pillow or a template), never a
+real file. The canary CANARY7731 is written into each metadata field the tool can
+write. Each cleaned output must then hold no canary, raw or inside any zlib or gzip
+stream, and no encoder name unless its report lists encoder text as Kept.
+
+Usage: python3 -I scripts/gates/planted.py CLI_BINARY
+Exit 0 when every generated file passes (or its tools are missing: NOT CHECKED),
+1 on any failure, 2 on a usage error.
+"""
+import gzip
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+GATES = os.path.join(HERE, "gates.py")
+CANARY = "CANARY7731"
+TEXT = CANARY + " planted"
+
+# Fields planted into media files. ffmpeg maps each key to its container's tag.
+FFMPEG_FIELDS = ["title", "artist", "album_artist", "album", "comment", "description",
+                 "copyright", "author", "composer", "genre", "encoder", "lyrics",
+                 "grouping", "language", "location"]
+
+
+def have(tool):
+    return shutil.which(tool) is not None
+
+
+def run(cmd, cwd):
+    return subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+
+
+def ffmpeg_media(d, name, args, meta_fields=True, chapters=False):
+    """Writes name with ffmpeg; every FFMPEG_FIELDS key is set to TEXT."""
+    out = os.path.join(d, name)
+    cmd = ["ffmpeg", "-v", "error", "-y"]
+    maps = []
+    if chapters:
+        ch = os.path.join(d, name + ".ffmeta")
+        with open(ch, "w") as f:
+            f.write(";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=500\ntitle=%s chapter\n" % TEXT)
+        # The chapter file is input 0. Its chapters and metadata go to the output
+        # (output options come after every input).
+        cmd += ["-i", ch]
+        maps = ["-map_metadata", "0", "-map_chapters", "0"]
+    cmd += args + maps
+    if meta_fields:
+        for k in FFMPEG_FIELDS:
+            cmd += ["-metadata", "%s=%s" % (k, TEXT)]
+    cmd.append(out)
+    r = run(cmd, d)
+    return out if r.returncode == 0 and os.path.exists(out) else None
+
+
+def gen_mp4(d):
+    src = ["-f", "lavfi", "-i", "testsrc=d=1:s=64x64:r=10", "-f", "lavfi", "-i", "sine=d=1"]
+    return {
+        "mp4": ffmpeg_media(d, "planted.mp4", src + ["-c:v", "libx264", "-c:a", "aac", "-shortest"],
+                            chapters=True),
+        "mov": ffmpeg_media(d, "planted.mov", src + ["-c:v", "libx264", "-c:a", "aac", "-shortest",
+                            "-f", "mov"], chapters=True),
+        "m4a": ffmpeg_media(d, "planted.m4a", ["-f", "lavfi", "-i", "sine=d=1", "-c:a", "aac", "-vn"]),
+        # Fragmented (DASH-style moof and mdat pairs): the planted metadata is in the
+        # moov, and the SEI text is in the fragment samples.
+        "frag-mp4": ffmpeg_media(d, "planted-frag.mp4", src + ["-c:v", "libx264", "-c:a", "aac",
+                                 "-shortest", "-movflags", "frag_keyframe+empty_moov+default_base_moof"]),
+    }
+
+
+def gen_audio(d):
+    src = ["-f", "lavfi", "-i", "sine=d=1"]
+    return {
+        "mp3": ffmpeg_media(d, "planted.mp3", src + ["-c:a", "libmp3lame"]),
+        "flac": ffmpeg_media(d, "planted.flac", src + ["-c:a", "flac"]),
+        "wav": ffmpeg_media(d, "planted.wav", src + ["-c:a", "pcm_s16le"]),
+    }
+
+
+def exiftool_write(path, tags):
+    """Writes tags into path with exiftool. Returns the path when it succeeded."""
+    cmd = ["exiftool", "-overwrite_original", "-q"] + ["-%s=%s" % (k, TEXT) for k in tags] + [path]
+    r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+    return path if r.returncode == 0 else None
+
+
+EXIF_TAGS = ["Artist", "Copyright", "ImageDescription", "UserComment", "XPAuthor", "XPComment",
+             "XPTitle", "XPSubject", "XPKeywords", "Make", "Model", "Software", "OwnerName",
+             "SerialNumber", "Creator", "Comment", "HostComputer",
+             "XMP-dc:Creator", "XMP-dc:Title", "XMP-dc:Description", "XMP-dc:Rights",
+             "XMP-photoshop:Headline", "XMP-xmp:CreatorTool", "IPTC:By-line", "IPTC:Caption-Abstract",
+             "IPTC:Keywords", "GPSLatitude", "GPSLatitudeRef", "GPSLongitude", "GPSLongitudeRef",
+             "DateTimeOriginal"]
+
+
+def gen_images(d):
+    from PIL import Image
+    from PIL.PngImagePlugin import PngInfo
+    out = {}
+    base = Image.new("RGB", (32, 32), (90, 120, 150))
+
+    jpg = os.path.join(d, "planted.jpg")
+    base.save(jpg, "JPEG", comment=TEXT.encode())
+    out["jpeg"] = exiftool_write(jpg, EXIF_TAGS)
+
+    png = os.path.join(d, "planted.png")
+    info = PngInfo()
+    for key in ["Title", "Author", "Description", "Comment", "Copyright", "Software", "Source"]:
+        info.add_text(key, TEXT)
+    info.add_text("Zipped", TEXT, zip=True)
+    base.save(png, "PNG", pnginfo=info)
+    out["png"] = exiftool_write(png, ["XMP-dc:Creator", "XMP-dc:Title", "XMP-dc:Description",
+                                      "XMP-xmp:CreatorTool"])
+
+    gif = os.path.join(d, "planted.gif")
+    base.convert("P").save(gif, "GIF", comment=TEXT.encode())
+    out["gif"] = exiftool_write(gif, ["XMP-dc:Creator", "XMP-dc:Title"])
+
+    webp = os.path.join(d, "planted.webp")
+    base.save(webp, "WEBP")
+    out["webp"] = exiftool_write(webp, ["Artist", "Copyright", "ImageDescription", "XMP-dc:Creator",
+                                        "XMP-dc:Title", "GPSLatitude", "GPSLatitudeRef"])
+    return out
+
+
+def gen_svg(d):
+    """An SVG template with the canary in every place the cleaner must clean: title,
+    description, metadata, comments, data-* and editor attributes, external hrefs,
+    CSS imports, processing instructions, and a raster data: URI with text. The
+    same file is written gzipped as SVGZ."""
+    from PIL import Image
+    from PIL.PngImagePlugin import PngInfo
+    png = os.path.join(d, "embedded.png")
+    info = PngInfo()
+    info.add_text("Comment", TEXT)
+    Image.new("RGB", (4, 4), (1, 2, 3)).save(png, "PNG", pnginfo=info)
+    import base64
+    with open(png, "rb") as f:
+        uri = "data:image/png;base64," + base64.b64encode(f.read()).decode()
+    svg = """<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet href="%(t)s.css" type="text/css"?>
+<!-- %(t)s -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="8" height="8" data-author="%(c)s">
+<title>%(t)s</title><desc>%(t)s</desc><metadata>%(t)s</metadata>
+<g inkscape:label="%(t)s" onclick="x()"><image xlink:href="file:///home/%(c)s/a.png" width="2" height="2"/>
+<image href="%(c)s/relative.png" width="2" height="2"/>
+<image xlink:href="%(uri)s" width="4" height="4"/>
+<rect width="2" height="2" fill="url(file:///%(c)s/p.svg#g)" style="fill:url(http://%(c)s.invalid/x)"/>
+<a xlink:href="https://%(c)s.invalid/"><rect width="1" height="1"/></a></g>
+<style>@import url(https://%(c)s.invalid/s.css); .a{fill:red}</style>
+</svg>
+""" % {"t": TEXT, "c": CANARY, "uri": uri}
+    out = {}
+    path = os.path.join(d, "planted.svg")
+    with open(path, "w") as f:
+        f.write(svg)
+    out["svg"] = path
+    gz = os.path.join(d, "planted.svgz")
+    with gzip.open(gz, "wb") as f:
+        f.write(svg.encode())
+    out["svgz"] = gz
+    return out
+
+
+# Each generator returns {format label: path or None}. None means the tool is missing
+# or could not write the field: the file is NOT CHECKED, never a pass.
+GENERATORS = [
+    (gen_mp4, ["ffmpeg"]),
+    (gen_audio, ["ffmpeg"]),
+    (gen_images, ["exiftool"]),
+    (gen_svg, []),
+]
+
+
+def gate(*args):
+    r = subprocess.run([sys.executable, "-I", GATES, *args], stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, timeout=300)
+    return r.returncode, r.stdout.decode("utf-8", "replace").strip().splitlines()[-1:]
+
+
+def clean(cli, src, d):
+    r = subprocess.run([cli, "-json", src], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       timeout=300, cwd=d)
+    if r.returncode != 0:
+        return r.returncode, None, r.stderr.decode().strip()
+    rep = json.loads(r.stdout.decode())["report"]
+    return 0, rep, ""
+
+
+def main(argv):
+    if len(argv) != 2:
+        print(__doc__)
+        return 2
+    cli = argv[1]
+    counts = {"PASS": 0, "REFUSED": 0, "NOT CHECKED": 0, "FAIL": 0}
+    d = tempfile.mkdtemp(prefix="mc-planted-")
+    try:
+        files = {}
+        for fn, tools in GENERATORS:
+            missing = [t for t in tools if not have(t)]
+            if missing:
+                print("NOT CHECKED %s: missing tool %s" % (fn.__name__, ", ".join(missing)))
+                counts["NOT CHECKED"] += 1
+                continue
+            files.update(fn(d))
+        for label, path in sorted(files.items()):
+            if not path:
+                print("NOT CHECKED %s (generated): the tool did not write the planted file" % label)
+                counts["NOT CHECKED"] += 1
+                continue
+            work = tempfile.mkdtemp(dir=d)
+            src = os.path.join(work, "in" + os.path.splitext(path)[1])
+            shutil.copy(path, src)
+            code, rep, err = clean(cli, src, work)
+            if code == 2:
+                counts["REFUSED"] += 1
+                print("REFUSED     %s (generated): %s" % (label, err))
+                continue
+            if code != 0:
+                counts["FAIL"] += 1
+                print("FAIL        %s (generated): cleaner exit %d %s" % (label, code, err))
+                continue
+            out = os.path.splitext(src)[0] + ".cleaned" + os.path.splitext(src)[1]
+            kept_encoder = any(f["Kind"] == "encoder_text" for f in (rep.get("Kept") or []))
+            notes = []
+            rc, last = gate("canary", out, CANARY)
+            verdict = "PASS"
+            if rc != 0:
+                verdict = "FAIL"
+                notes.append("canary: " + (last[0] if last else "failed"))
+            rc, last = gate("encoders", out, "allow" if kept_encoder else "strict")
+            if rc == 1:
+                verdict = "FAIL"
+                notes.append("encoders: " + (last[0] if last else "failed"))
+            counts[verdict] += 1
+            print("%-11s %s (generated)%s" % (verdict, label, ("; " + "; ".join(notes)) if notes else ""))
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    print("planted: %(PASS)d pass, %(REFUSED)d refused, %(NOT CHECKED)d not checked, %(FAIL)d fail" % counts)
+    return 1 if counts["FAIL"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

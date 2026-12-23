@@ -3,6 +3,7 @@
 #
 #   scripts/verify.sh quick             go vet, gofmt, race tests, gate self-test (no network)
 #   scripts/verify.sh gates             gate self-test only: bad outputs must fail
+#   scripts/verify.sh planted           generated files with a canary in every field (needs ffmpeg, exiftool, Pillow)
 #   scripts/verify.sh corpus [format]   clean every file in $MEDIACLEAN_CORPUS and run the gates
 #
 # MEDIACLEAN_CORPUS is a local directory of real files (never committed). Each
@@ -25,6 +26,13 @@ run_gates() {
   python3 -I scripts/gates/selftest.py
 }
 
+run_planted() {
+  TMP_BIN="$(mktemp -d)"
+  trap 'rm -rf "$TMP_BIN"' EXIT
+  go build -o "$TMP_BIN/mediaclean" ./cmd/mediaclean
+  python3 -I scripts/gates/planted.py "$TMP_BIN/mediaclean"
+}
+
 run_corpus() {
   local filter="${1:-}"
   : "${MEDIACLEAN_CORPUS:?set MEDIACLEAN_CORPUS to a local corpus directory}"
@@ -37,6 +45,7 @@ run_corpus() {
 case "$cmd" in
   quick) run_quick ;;
   gates) run_gates ;;
+  planted) run_planted ;;
   corpus) run_corpus "${2:-}" ;;
-  *) echo "usage: scripts/verify.sh quick|gates|corpus [format]"; exit 1 ;;
+  *) echo "usage: scripts/verify.sh quick|gates|planted|corpus [format]"; exit 1 ;;
 esac

@@ -66,6 +66,15 @@ def main():
         results.append(expect("canary: text absent", 0,
                               gate("canary", clean, "CANARY-AUTHOR-7731")))
 
+        # Encoders: an encoder name in the output fails in strict mode; with encoder
+        # text listed as Kept (allow mode) it passes; a clean output passes.
+        enc = os.path.join(d, "enc.bin")
+        with open(enc, "wb") as f:
+            f.write(b"\x00\x01 Lavc60.31.102 libx264 \x00")
+        results.append(expect("encoders: name present, strict", 1, gate("encoders", enc, "strict")))
+        results.append(expect("encoders: name present, listed as Kept", 0, gate("encoders", enc, "allow")))
+        results.append(expect("encoders: clean output", 0, gate("encoders", clean, "strict")))
+
         # Recovery: bytes after the PNG IEND must fail; a clean PNG must pass.
         tail = os.path.join(d, "tail.png")
         with open(orig, "rb") as f, open(tail, "wb") as g:
