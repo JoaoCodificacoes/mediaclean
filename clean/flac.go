@@ -64,30 +64,14 @@ func cleanFLAC(j *job, data []byte) ([]byte, error) {
 		}
 		body := data[pos+4 : pos+4+n]
 		pos += 4 + n
-		switch typ {
-		case flacStreamInfo:
+		if typ == flacStreamInfo {
 			if streamInfo != nil {
 				return nil, fmt.Errorf("%w: FLAC has two STREAMINFO blocks", ErrMalformed)
 			}
 			streamInfo = body
+		}
+		if flacKeepBlock(j, typ, body) {
 			keepBlock(typ, body)
-			j.keep(KindStructure, "FLAC STREAMINFO", 1)
-		case flacSeekTable:
-			keepBlock(typ, body)
-			j.keep(KindStructure, "FLAC seek table", 1)
-		case flacCueSheet:
-			keepBlock(typ, body)
-			j.keep(KindStructure, "FLAC cue sheet (may hold ISRC codes; kept as part of the structure)", 1)
-		case flacPadding:
-			j.remove(KindPadding, "FLAC padding block", 1)
-		case flacApp:
-			j.remove(KindProvenance, "FLAC application block", 1)
-		case flacVorbis:
-			flacVorbisTally(j, body)
-		case flacPicture:
-			j.remove(KindCoverArt, "FLAC picture block", 1)
-		default:
-			j.remove(KindUnknownBlock, "FLAC metadata block type", 1)
 		}
 	}
 	if streamInfo == nil {
@@ -117,6 +101,33 @@ func cleanFLAC(j *job, data []byte) ([]byte, error) {
 	out = append(out, blocks...)
 	out = append(out, data[first:end]...)
 	return out, nil
+}
+
+// flacKeepBlock applies the metadata policy to one block and reports it. It
+// returns true when the block is kept. Ogg FLAC uses the same policy.
+func flacKeepBlock(j *job, typ int, body []byte) bool {
+	switch typ {
+	case flacStreamInfo:
+		j.keep(KindStructure, "FLAC STREAMINFO", 1)
+		return true
+	case flacSeekTable:
+		j.keep(KindStructure, "FLAC seek table", 1)
+		return true
+	case flacCueSheet:
+		j.keep(KindStructure, "FLAC cue sheet (may hold ISRC codes; kept as part of the structure)", 1)
+		return true
+	case flacPadding:
+		j.remove(KindPadding, "FLAC padding block", 1)
+	case flacApp:
+		j.remove(KindProvenance, "FLAC application block", 1)
+	case flacVorbis:
+		flacVorbisTally(j, body)
+	case flacPicture:
+		j.remove(KindCoverArt, "FLAC picture block", 1)
+	default:
+		j.remove(KindUnknownBlock, "FLAC metadata block type", 1)
+	}
+	return false
 }
 
 // flacBlock appends one metadata block with its header. The last-block flag is
