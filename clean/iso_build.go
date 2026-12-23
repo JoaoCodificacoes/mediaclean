@@ -1,0 +1,263 @@
+package clean
+
+import (
+	"fmt"
+)
+
+// The box builders copy the allow-listed boxes of a moov byte for byte and
+// rebuild only what must change: creation and modification times are cleared,
+// chunk offset tables are rewritten, and everything not on the allow-list is
+// removed and reported.
+
+// buildMoov writes the moov box. Tracks not in tracks (the removed ones) are
+// dropped. offs holds the new absolute chunk offsets of each kept track, in the
+// same order as tracks; nil keeps the offset tables as they are (fragmented
+// files, whose sample tables are empty).
+func buildMoov(j *job, data []byte, moov isoBox, tracks []*isoTrack, offs [][]uint64) ([]byte, error) {
+	kids, err := parseBoxes(j, data, moov.start+moov.hdr, moov.end, 1)
+	if err != nil {
+		return nil, err
+	}
+	index := make(map[int]int, len(tracks))
+	for i, t := range tracks {
+		index[t.box.start] = i
+	}
+	var payload []byte
+	for _, k := range kids {
+		if err := j.tick(); err != nil {
+			return nil, err
+		}
+		switch k.typ {
+		case "mvhd":
+			payload = appendBox(payload, "mvhd", zeroTimes(j, k.payload(data), "mvhd"))
+		case "trak":
+			i, ok := index[k.start]
+			if !ok {
+				continue // a removed track; its finding is already in the report
+			}
+			var o []uint64
+			if offs != nil {
+				o = offs[i]
+			}
+			tb, err := buildTrak(j, data, k, tracks[i], o)
+			if err != nil {
+				return nil, err
+			}
+			payload = appendBox(payload, "trak", tb)
+		case "mvex", "iods":
+			payload = append(payload, data[k.start:k.end]...)
+		case "udta":
+			removeChildren(j, data, k, "moov user data")
+		case "meta":
+			j.remove(KindProvenance, "moov metadata box", 1)
+		default:
+			j.remove(KindUnknownBlock, "moov child "+k.typ, 1)
+		}
+	}
+	return appendBox(nil, "moov", payload), nil
+}
+
+// buildTrak writes one kept trak box.
+func buildTrak(j *job, data []byte, trak isoBox, t *isoTrack, offs []uint64) ([]byte, error) {
+	kids, err := parseBoxes(j, data, trak.start+trak.hdr, trak.end, 2)
+	if err != nil {
+		return nil, err
+	}
+	var payload []byte
+	for _, k := range kids {
+		if err := j.tick(); err != nil {
+			return nil, err
+		}
+		switch k.typ {
+		case "tkhd":
+			payload = appendBox(payload, "tkhd", zeroTimes(j, k.payload(data), "tkhd"))
+		case "edts", "tref":
+			payload = append(payload, data[k.start:k.end]...)
+		case "mdia":
+			mb, err := buildMdia(j, data, k, offs)
+			if err != nil {
+				return nil, err
+			}
+			payload = appendBox(payload, "mdia", mb)
+		case "udta":
+			removeChildren(j, data, k, "track user data")
+		case "meta":
+			j.remove(KindProvenance, "track metadata box", 1)
+		default:
+			j.remove(KindUnknownBlock, "track child "+k.typ, 1)
+		}
+	}
+	return payload, nil
+}
+
+// buildMdia writes the media box of a kept track.
+func buildMdia(j *job, data []byte, mdia isoBox, offs []uint64) ([]byte, error) {
+	kids, err := parseBoxes(j, data, mdia.start+mdia.hdr, mdia.end, 3)
+	if err != nil {
+		return nil, err
+	}
+	var payload []byte
+	for _, k := range kids {
+		if err := j.tick(); err != nil {
+			return nil, err
+		}
+		switch k.typ {
+		case "mdhd":
+			payload = appendBox(payload, "mdhd", zeroTimes(j, k.payload(data), "mdhd"))
+		case "hdlr", "elng":
+			payload = append(payload, data[k.start:k.end]...)
+		case "minf":
+			mb, err := buildMinf(j, data, k, offs)
+			if err != nil {
+				return nil, err
+			}
+			payload = appendBox(payload, "minf", mb)
+		default:
+			j.remove(KindUnknownBlock, "media child "+k.typ, 1)
+		}
+	}
+	return payload, nil
+}
+
+// buildMinf writes the media information box. Header boxes and data references
+// are kept; the sample table is rebuilt.
+func buildMinf(j *job, data []byte, minf isoBox, offs []uint64) ([]byte, error) {
+	kids, err := parseBoxes(j, data, minf.start+minf.hdr, minf.end, 4)
+	if err != nil {
+		return nil, err
+	}
+	var payload []byte
+	for _, k := range kids {
+		if err := j.tick(); err != nil {
+			return nil, err
+		}
+		switch k.typ {
+		case "stbl":
+			sb, err := buildStbl(j, data, k, offs)
+			if err != nil {
+				return nil, err
+			}
+			payload = appendBox(payload, "stbl", sb)
+		case "vmhd", "smhd", "hmhd", "nmhd", "gmhd", "dinf", "hdlr":
+			payload = append(payload, data[k.start:k.end]...)
+		default:
+			j.remove(KindUnknownBlock, "media information child "+k.typ, 1)
+		}
+	}
+	return payload, nil
+}
+
+// stblKeep lists the sample-table boxes copied unchanged. Their content holds
+// sample timing, sizes and sync points, not hidden data. Unknown boxes are
+// removed.
+var stblKeep = map[string]bool{
+	"stsd": true, "stts": true, "ctts": true, "stss": true, "stsc": true,
+	"stsz": true, "stz2": true, "sdtp": true, "sbgp": true, "sgpd": true,
+	"subs": true, "stsh": true, "padb": true, "cslg": true, "saiz": true,
+	"saio": true, "stdp": true,
+}
+
+// buildStbl writes the sample table. The chunk offset table (stco or co64) is
+// replaced with the new offsets, keeping its box type and entry width.
+func buildStbl(j *job, data []byte, stbl isoBox, offs []uint64) ([]byte, error) {
+	kids, err := parseBoxes(j, data, stbl.start+stbl.hdr, stbl.end, 5)
+	if err != nil {
+		return nil, err
+	}
+	var payload []byte
+	for _, k := range kids {
+		if err := j.tick(); err != nil {
+			return nil, err
+		}
+		switch {
+		case k.typ == "stco" || k.typ == "co64":
+			if offs == nil {
+				payload = append(payload, data[k.start:k.end]...)
+				continue
+			}
+			table, err := rebuildOffsetTable(j, k, data, offs)
+			if err != nil {
+				return nil, err
+			}
+			payload = appendBox(payload, k.typ, table)
+		case stblKeep[k.typ]:
+			payload = append(payload, data[k.start:k.end]...)
+		default:
+			j.remove(KindUnknownBlock, "sample table child "+k.typ, 1)
+		}
+	}
+	return payload, nil
+}
+
+// rebuildOffsetTable writes a stco or co64 payload with new offsets. The entry
+// count must match the old table, so the box keeps its size and the moov keeps
+// its length between the two layout passes.
+func rebuildOffsetTable(j *job, k isoBox, data []byte, offs []uint64) ([]byte, error) {
+	old := k.payload(data)
+	width := 4
+	if k.typ == "co64" {
+		width = 8
+	}
+	if len(old) < 8 {
+		return nil, fmt.Errorf("%w: short %s", ErrMalformed, k.typ)
+	}
+	n := int(be32(old, 4))
+	if n != len(offs) {
+		return nil, fmt.Errorf("internal error: %s has %d entries, plan has %d", k.typ, n, len(offs))
+	}
+	out := make([]byte, 0, 8+n*width)
+	out = append(out, old[:8]...)
+	for _, v := range offs {
+		if width == 4 {
+			if v > 0xFFFFFFFF {
+				return nil, fmt.Errorf("%w: chunk offset does not fit stco", ErrLimit)
+			}
+			out = appendBE32(out, uint32(v))
+		} else {
+			out = appendBE64(out, v)
+		}
+	}
+	return out, nil
+}
+
+// zeroTimes clears the creation and modification times of an mvhd, tkhd or
+// mdhd payload. Version 0 stores them in 32 bits, version 1 in 64 bits. The
+// box keeps its size. It reports the change only when a time was set.
+func zeroTimes(j *job, p []byte, name string) []byte {
+	out := append([]byte(nil), p...)
+	if len(out) < 4 {
+		return out
+	}
+	width := 4
+	if out[0] == 1 {
+		width = 8
+	}
+	if 4+2*width > len(out) {
+		return out
+	}
+	set := false
+	for i := 4; i < 4+2*width; i++ {
+		if out[i] != 0 {
+			set = true
+		}
+		out[i] = 0
+	}
+	if set {
+		j.remove(KindDates, name+" creation and modification times", 1)
+	}
+	return out
+}
+
+// removeChildren lists each child of a container box that is removed with it,
+// by its kind. The kind follows the item type: GPS, device and author items are
+// named in the report.
+func removeChildren(j *job, data []byte, box isoBox, what string) {
+	kids, err := parseBoxes(j, data, box.start+box.hdr, box.end, 2)
+	if err != nil {
+		j.remove(KindUnknownBlock, what+" (unreadable, dropped)", 1)
+		return
+	}
+	for _, k := range kids {
+		j.remove(mediaKindForUDTA(k.typ), what+" item", 1)
+	}
+}

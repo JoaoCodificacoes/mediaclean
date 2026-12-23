@@ -1,0 +1,80 @@
+package clean
+
+import (
+	"context"
+	"fmt"
+)
+
+// job carries one Clean call: its options, its context and the findings made
+// so far. A job is used by one goroutine only and is discarded after the call.
+type job struct {
+	ctx     context.Context
+	opts    Options
+	format  Format
+	removed []Finding
+	kept    []Finding
+	ticks   int
+}
+
+func newJob(ctx context.Context, opts Options, format Format) *job {
+	return &job{ctx: ctx, opts: opts, format: format}
+}
+
+// tick is called once per box, chunk, segment or entry. It stops the work when
+// the caller's context is done, and every few thousand steps it also checks the
+// entry limit, so a file with millions of tiny entries cannot run unbounded.
+func (j *job) tick() error {
+	j.ticks++
+	if j.ticks > j.opts.MaxEntries {
+		return fmt.Errorf("%w: more than %d entries", ErrLimit, j.opts.MaxEntries)
+	}
+	if j.ticks&1023 == 0 {
+		return j.ctx.Err()
+	}
+	return nil
+}
+
+// remove records count items of kind dropped from location. Findings with the
+// same kind and location are merged, so the report stays short.
+func (j *job) remove(kind Kind, location string, count int) {
+	j.removed = addFinding(j.removed, Finding{Kind: kind, Location: location, Count: count})
+}
+
+// removeValue records a removed text value. The text is kept in the report only
+// when Options.IncludeValues is set.
+func (j *job) removeValue(kind Kind, location string, value string) {
+	f := Finding{Kind: kind, Location: location, Count: 1}
+	if j.opts.IncludeValues {
+		f.Value = value
+	}
+	j.removed = addFinding(j.removed, f)
+}
+
+// keep records count items kept on purpose, with the reason in location.
+func (j *job) keep(kind Kind, location string, count int) {
+	j.kept = addFinding(j.kept, Finding{Kind: kind, Location: location, Count: count})
+}
+
+// report returns a copy of the findings, so the caller cannot alter the job.
+func (j *job) report() Report {
+	r := Report{Format: j.format}
+	r.Removed = append([]Finding(nil), j.removed...)
+	r.Kept = append([]Finding(nil), j.kept...)
+	return r
+}
+
+// addFinding merges f into list when a finding with the same kind and location
+// already exists. Otherwise it appends. A linear search is fine: a file has
+// only a few dozen distinct findings.
+func addFinding(list []Finding, f Finding) []Finding {
+	for i := range list {
+		if list[i].Kind == f.Kind && list[i].Location == f.Location {
+			list[i].Count += f.Count
+			if list[i].Value == "" {
+				list[i].Value = f.Value
+			}
+			return list
+		}
+	}
+	return append(list, f)
+}

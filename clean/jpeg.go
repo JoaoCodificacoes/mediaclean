@@ -1,0 +1,250 @@
+package clean
+
+import (
+	"bytes"
+	"fmt"
+)
+
+// cleanJPEG rewrites a JPEG segment by segment. Header tables and the entropy
+// coded scan are copied byte for byte, so the decoded pixels do not change.
+// Metadata segments (Exif, XMP, IPTC, comments, vendor blocks) are dropped. The
+// orientation is kept as a rebuilt Exif segment with only that tag. Bytes after
+// the end-of-image marker, such as the secondary pictures of an MPO file or the
+// video of a motion photo, are dropped and reported.
+func cleanJPEG(j *job, data []byte) ([]byte, error) {
+	if len(data) < 4 || data[0] != 0xFF || data[1] != 0xD8 {
+		return nil, fmt.Errorf("%w: missing JPEG start marker", ErrMalformed)
+	}
+	st := jpegState{}
+	out := make([]byte, 0, len(data))
+	out = append(out, 0xFF, 0xD8)
+	pos := 2
+	for {
+		if err := j.tick(); err != nil {
+			return nil, err
+		}
+		marker, next, err := readMarker(data, pos)
+		if err != nil {
+			return nil, err
+		}
+		pos = next
+		if marker == 0xD9 {
+			out = append(out, 0xFF, 0xD9)
+			if pos < len(data) {
+				j.remove(KindTrailing, "after the end of the JPEG image", len(data)-pos)
+			}
+			break
+		}
+		if isStandaloneMarker(marker) {
+			return nil, fmt.Errorf("%w: unexpected JPEG marker", ErrMalformed)
+		}
+		if pos+2 > len(data) {
+			return nil, fmt.Errorf("%w: truncated JPEG segment", ErrMalformed)
+		}
+		segLen := int(be16mustOK(data, pos))
+		if segLen < 2 || pos+segLen > len(data) {
+			return nil, fmt.Errorf("%w: JPEG segment length is wrong", ErrMalformed)
+		}
+		body := data[pos+2 : pos+segLen]
+		segEnd := pos + segLen
+		if marker == 0xDA {
+			out = appendSegment(out, marker, body)
+			scanEnd := jpegScanEnd(data, segEnd)
+			out = append(out, data[segEnd:scanEnd]...)
+			st.sawScan = true
+			pos = scanEnd
+			continue
+		}
+		var err2 error
+		out, err2 = st.handleSegment(j, out, marker, body)
+		if err2 != nil {
+			return nil, err2
+		}
+		pos = segEnd
+	}
+	if !st.sawFrame || !st.sawScan {
+		return nil, fmt.Errorf("%w: JPEG has no frame or no scan", ErrMalformed)
+	}
+	return out, nil
+}
+
+// jpegState records what the walk has seen and where the rebuilt orientation
+// goes. The orientation block is written once, at the first Exif segment.
+type jpegState struct {
+	sawFrame bool
+	sawScan  bool
+	exifDone bool
+}
+
+// handleSegment decides what happens to one non-scan segment and appends the
+// bytes it keeps to out.
+func (st *jpegState) handleSegment(j *job, out []byte, marker byte, body []byte) ([]byte, error) {
+	switch {
+	case marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC:
+		if len(body) < 5 {
+			return nil, fmt.Errorf("%w: short JPEG frame header", ErrMalformed)
+		}
+		h := int64(be16mustOK(body, 1))
+		w := int64(be16mustOK(body, 3))
+		if w*h > j.opts.MaxPixels {
+			return nil, fmt.Errorf("%w: JPEG has more than %d pixels", ErrLimit, j.opts.MaxPixels)
+		}
+		st.sawFrame = true
+		return appendSegment(out, marker, body), nil
+	case marker == 0xC4, marker == 0xDB, marker == 0xDD, marker == 0xDC, marker == 0xC8, marker == 0xCC:
+		return appendSegment(out, marker, body), nil
+	case marker == 0xE0:
+		return st.appSegmentJFIF(j, out, marker, body), nil
+	case marker == 0xE1:
+		return st.appSegmentExif(j, out, marker, body)
+	case marker == 0xE2:
+		return st.appSegmentICC(j, out, marker, body), nil
+	case marker == 0xEE:
+		if bytes.HasPrefix(body, []byte("Adobe")) {
+			j.keep(KindStructure, "APP14 Adobe colour transform flag (needed to decode)", 1)
+			return appendSegment(out, marker, body), nil
+		}
+		j.remove(KindUnknownBlock, "APP14 (not Adobe)", 1)
+		return out, nil
+	case marker == 0xFE:
+		j.removeValue(KindComment, "COM", string(body))
+		return out, nil
+	case marker == 0xED:
+		j.remove(KindIPTC, "APP13 Photoshop resources (IPTC and others)", 1)
+		return out, nil
+	case marker >= 0xE3 && marker <= 0xEF:
+		j.remove(KindUnknownBlock, fmt.Sprintf("APP%d", marker-0xE0), 1)
+		return out, nil
+	}
+	// Any other marker (DNL, restart markers are handled by the scan) is kept.
+	return appendSegment(out, marker, body), nil
+}
+
+// appSegmentJFIF keeps the JFIF header and drops the JFIF extension, which can
+// carry a thumbnail, and any other APP0 variant.
+func (st *jpegState) appSegmentJFIF(j *job, out []byte, marker byte, body []byte) []byte {
+	switch {
+	case bytes.HasPrefix(body, []byte("JFIF\x00")):
+		j.keep(KindStructure, "APP0 JFIF header (density and version)", 1)
+		return appendSegment(out, marker, body)
+	case bytes.HasPrefix(body, []byte("JFXX\x00")):
+		j.remove(KindThumbnail, "APP0 JFXX extension", 1)
+		return out
+	}
+	j.remove(KindUnknownBlock, "APP0 (not JFIF)", 1)
+	return out
+}
+
+// appSegmentExif handles APP1. An Exif block is listed item by item and replaced
+// by a rebuilt orientation block when the orientation changes the picture. XMP
+// blocks are removed.
+func (st *jpegState) appSegmentExif(j *job, out []byte, marker byte, body []byte) ([]byte, error) {
+	switch {
+	case bytes.HasPrefix(body, []byte("Exif\x00\x00")):
+		orient, err := tallyExif(j, body[6:], "APP1 Exif")
+		if err != nil {
+			return nil, err
+		}
+		if st.exifDone {
+			return out, nil
+		}
+		st.exifDone = true
+		if keepOrientation(orient) {
+			j.keep(KindOrientation, fmt.Sprintf("APP1 orientation %d, rebuilt as the only tag", orient), 1)
+			return appendSegment(out, marker, append([]byte("Exif\x00\x00"), exifOrientationOnly(orient)...)), nil
+		}
+		if orient != 0 {
+			j.remove(KindOrientation, "APP1 orientation 1 (normal), not needed", 1)
+		}
+		return out, nil
+	case bytes.HasPrefix(body, []byte("http://ns.adobe.com/xap/1.0/\x00")):
+		j.remove(KindXMP, "APP1 XMP packet", 1)
+		return out, nil
+	case bytes.HasPrefix(body, []byte("http://ns.adobe.com/xmp/extension/\x00")):
+		j.remove(KindXMP, "APP1 extended XMP", 1)
+		return out, nil
+	}
+	j.remove(KindUnknownBlock, "APP1 (not Exif or XMP)", 1)
+	return out, nil
+}
+
+// appSegmentICC keeps the colour profile unless the caller drops it. It removes
+// the multi-picture index (MPF) and FlashPix blocks.
+func (st *jpegState) appSegmentICC(j *job, out []byte, marker byte, body []byte) []byte {
+	switch {
+	case bytes.HasPrefix(body, []byte("ICC_PROFILE\x00")):
+		if j.opts.DropColorProfile {
+			j.remove(KindColorProfile, "APP2 ICC profile (dropped by option)", 1)
+			return out
+		}
+		j.keep(KindColorProfile, "APP2 ICC profile", 1)
+		return appendSegment(out, marker, body)
+	case bytes.HasPrefix(body, []byte("MPF\x00")):
+		j.remove(KindStructure, "APP2 MPF index (multi-picture)", 1)
+		return out
+	}
+	j.remove(KindUnknownBlock, "APP2 (not ICC or MPF)", 1)
+	return out
+}
+
+// jpegScanEnd returns the offset where the entropy-coded scan that starts at
+// start ends: the next marker that is not a stuffed zero byte, a restart marker
+// or a fill byte.
+func jpegScanEnd(data []byte, start int) int {
+	i := start
+	for i < len(data) {
+		if data[i] != 0xFF {
+			i++
+			continue
+		}
+		if i+1 >= len(data) {
+			return len(data)
+		}
+		n := data[i+1]
+		switch {
+		case n == 0x00, n >= 0xD0 && n <= 0xD7:
+			i += 2
+		case n == 0xFF:
+			i++
+		default:
+			return i
+		}
+	}
+	return len(data)
+}
+
+// readMarker reads the marker at pos, skipping fill bytes (0xFF). It returns the
+// marker code and the offset just after it.
+func readMarker(data []byte, pos int) (byte, int, error) {
+	if pos >= len(data) || data[pos] != 0xFF {
+		return 0, 0, fmt.Errorf("%w: expected a JPEG marker", ErrMalformed)
+	}
+	i := pos + 1
+	for i < len(data) && data[i] == 0xFF {
+		i++
+	}
+	if i >= len(data) {
+		return 0, 0, fmt.Errorf("%w: JPEG ends inside a marker", ErrMalformed)
+	}
+	return data[i], i + 1, nil
+}
+
+// isStandaloneMarker reports markers that have no length field and are not
+// valid between segments.
+func isStandaloneMarker(m byte) bool {
+	return m == 0x00 || m == 0x01 || (m >= 0xD0 && m <= 0xD7)
+}
+
+// appendSegment writes marker and body as one segment with its length field.
+func appendSegment(out []byte, marker byte, body []byte) []byte {
+	n := len(body) + 2
+	out = append(out, 0xFF, marker, byte(n>>8), byte(n))
+	return append(out, body...)
+}
+
+// be16mustOK reads a big-endian uint16 that the caller has already checked is
+// in range. A missing value reads as zero, which the callers then reject.
+func be16mustOK(b []byte, off int) uint16 {
+	v, _ := be16(b, off)
+	return v
+}

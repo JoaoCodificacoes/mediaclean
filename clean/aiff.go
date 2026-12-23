@@ -1,0 +1,105 @@
+package clean
+
+import (
+	"encoding/binary"
+	"fmt"
+)
+
+// aiffChunk is one chunk of an IFF FORM: a four-letter id and its data. IFF
+// chunks are big-endian and padded to an even length.
+type aiffChunk struct {
+	id   string
+	body []byte
+}
+
+// readAIFFChunks splits the payload of a FORM into chunks, checking every size
+// against the payload.
+func readAIFFChunks(j *job, payload []byte) ([]aiffChunk, error) {
+	var chunks []aiffChunk
+	pos := 0
+	for pos < len(payload) {
+		if err := j.tick(); err != nil {
+			return nil, err
+		}
+		if len(payload)-pos < 8 {
+			return nil, fmt.Errorf("%w: short AIFF chunk header", ErrMalformed)
+		}
+		n := int(be32(payload, pos+4))
+		if n < 0 || n > len(payload)-pos-8 {
+			return nil, fmt.Errorf("%w: AIFF chunk size is wrong", ErrMalformed)
+		}
+		chunks = append(chunks, aiffChunk{id: string(payload[pos : pos+4]), body: payload[pos+8 : pos+8+n]})
+		pos += 8 + n + n%2
+	}
+	return chunks, nil
+}
+
+// appendAIFFChunk writes one chunk, padded to an even length.
+func appendAIFFChunk(out []byte, id string, body []byte) []byte {
+	out = append(out, id...)
+	out = binary.BigEndian.AppendUint32(out, uint32(len(body)))
+	out = append(out, body...)
+	if len(body)%2 == 1 {
+		out = append(out, 0)
+	}
+	return out
+}
+
+// cleanAIFF rebuilds an AIFF or AIFF-C file. The common and sound chunks and the
+// markers and instruments are copied unchanged. Names, authors, annotations,
+// comments with dates, ID3 tags and application chunks are dropped. Bytes after
+// the FORM are dropped.
+func cleanAIFF(j *job, data []byte) ([]byte, error) {
+	if len(data) < 12 || string(data[0:4]) != "FORM" {
+		return nil, fmt.Errorf("%w: missing FORM header", ErrMalformed)
+	}
+	formSize := int(be32(data, 4)) + 8
+	if formSize < 12 || formSize > len(data) {
+		return nil, fmt.Errorf("%w: FORM size does not match the file", ErrMalformed)
+	}
+	if formSize < len(data) {
+		j.remove(KindTrailing, "after the FORM", len(data)-formSize)
+	}
+	form := string(data[8:12])
+	chunks, err := readAIFFChunks(j, data[12:formSize])
+	if err != nil {
+		return nil, err
+	}
+	var body []byte
+	sawCommon, sawSound := false, false
+	for _, c := range chunks {
+		switch c.id {
+		case "COMM":
+			sawCommon = true
+			body = appendAIFFChunk(body, c.id, c.body)
+		case "SSND":
+			sawSound = true
+			body = appendAIFFChunk(body, c.id, c.body)
+		case "MARK", "INST", "FVER", "CHAN", "SKIP":
+			body = appendAIFFChunk(body, c.id, c.body)
+		case "NAME":
+			j.remove(KindComment, "AIFF NAME text", 1)
+		case "AUTH", "(c) ":
+			j.remove(KindAuthor, "AIFF "+c.id+" text", 1)
+		case "ANNO":
+			j.remove(KindComment, "AIFF ANNO annotation", 1)
+		case "COMT":
+			j.remove(KindDates, "AIFF COMT comments with dates", 1)
+		case "ID3 ":
+			j.remove(KindTags, "AIFF ID3 chunk", 1)
+		case "APPL":
+			j.remove(KindProvenance, "AIFF APPL application chunk", 1)
+		default:
+			j.remove(KindUnknownBlock, "AIFF chunk "+c.id, 1)
+		}
+	}
+	if !sawCommon || !sawSound {
+		return nil, fmt.Errorf("%w: AIFF has no COMM or SSND chunk", ErrMalformed)
+	}
+	out := make([]byte, 0, len(body)+12)
+	out = append(out, "FORM"...)
+	out = binary.BigEndian.AppendUint32(out, uint32(4+len(body)))
+	out = append(out, form...)
+	j.keep(KindStructure, "AIFF COMM and SSND chunks", 1)
+	return append(out, body...), nil
+}

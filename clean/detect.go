@@ -1,0 +1,183 @@
+package clean
+
+import (
+	"bytes"
+	"compress/gzip"
+	"fmt"
+	"io"
+)
+
+// detect names the format of data from its bytes. The file name and any
+// declared type are never consulted. Signatures are checked in order from the
+// most specific to the least; an ID3 tag is skipped before audio is recognised.
+func detect(data []byte, o Options) (Format, error) {
+	switch {
+	case bytes.HasPrefix(data, []byte{0xFF, 0xD8, 0xFF}):
+		return FormatJPEG, nil
+	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
+		return FormatPNG, nil
+	case bytes.HasPrefix(data, []byte("GIF87a")), bytes.HasPrefix(data, []byte("GIF89a")):
+		return FormatGIF, nil
+	case len(data) >= 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WEBP":
+		return FormatWebP, nil
+	case len(data) >= 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WAVE":
+		return FormatWAV, nil
+	case len(data) >= 12 && string(data[0:4]) == "FORM" && (string(data[8:12]) == "AIFF" || string(data[8:12]) == "AIFC"):
+		return FormatAIFF, nil
+	case bytes.HasPrefix(data, []byte("fLaC")):
+		return FormatFLAC, nil
+	case isBMP(data):
+		return FormatBMP, nil
+	case isPNM(data):
+		return FormatPNM, nil
+	case len(data) >= 2 && data[0] == 0x1F && data[1] == 0x8B:
+		return detectGzipSVG(data, o)
+	case isISOBMFF(data):
+		return detectISOBMFF(data), nil
+	case bytes.HasPrefix(data, []byte("ID3")):
+		return detectAfterID3(data)
+	case isSVGText(data):
+		return FormatSVG, nil
+	}
+	if f, ok := detectAudioFrame(data); ok {
+		return f, nil
+	}
+	return "", fmt.Errorf("%w: no known signature", ErrUnsupported)
+}
+
+// isBMP checks the BITMAPFILEHEADER and the size of the DIB header that follows
+// it. Only the size values from the BMP specification are accepted, so random
+// data starting with "BM" is not taken for a bitmap.
+func isBMP(data []byte) bool {
+	if len(data) < 18 || data[0] != 'B' || data[1] != 'M' {
+		return false
+	}
+	switch le32(data, 14) {
+	case 12, 16, 40, 52, 56, 64, 108, 124:
+		return true
+	}
+	return false
+}
+
+// isPNM accepts the Netpbm magic numbers P1 to P7 followed by white space.
+func isPNM(data []byte) bool {
+	if len(data) < 3 || data[0] != 'P' || data[1] < '1' || data[1] > '7' {
+		return false
+	}
+	switch data[2] {
+	case ' ', '\t', '\r', '\n':
+		return true
+	}
+	return false
+}
+
+// isISOBMFF checks for an ISO base media file: an ftyp box, or a QuickTime file
+// that starts with moov, mdat, wide, free or skip. A box size of 0 or 1 is
+// allowed for those first boxes.
+func isISOBMFF(data []byte) bool {
+	if len(data) < 8 {
+		return false
+	}
+	switch string(data[4:8]) {
+	case "ftyp", "moov", "mdat", "wide", "free", "skip":
+		return true
+	}
+	return false
+}
+
+// detectISOBMFF picks the format name from the major brand. The choice only
+// affects the label in the report: all ISO base files go through one cleaner.
+func detectISOBMFF(data []byte) Format {
+	if string(data[4:8]) != "ftyp" || len(data) < 12 {
+		return FormatMOV
+	}
+	switch string(data[8:12]) {
+	case "M4A ":
+		return FormatM4A
+	case "M4B ":
+		return FormatM4B
+	case "M4V ":
+		return FormatM4V
+	case "3gp4", "3gp5", "3gp6", "3gp7", "3ge6", "3gg6", "3gr6", "3gs6", "3g2a", "3g2b", "3g2c", "3gp1", "3gp2", "3gp3":
+		return Format3GP
+	case "f4v ":
+		return FormatF4V
+	case "qt  ":
+		return FormatMOV
+	}
+	return FormatMP4
+}
+
+// detectGzipSVG decompresses a gzip stream up to the decompressed limit and
+// checks that the result is SVG. The limit stops a gzip bomb before it fills
+// memory.
+func detectGzipSVG(data []byte, o Options) (Format, error) {
+	zr, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return "", fmt.Errorf("%w: bad gzip header", ErrMalformed)
+	}
+	inner, err := io.ReadAll(io.LimitReader(zr, o.MaxDecompressedBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("%w: bad gzip stream", ErrMalformed)
+	}
+	if int64(len(inner)) > o.MaxDecompressedBytes {
+		return "", fmt.Errorf("%w: decompressed size exceeds %d bytes", ErrLimit, o.MaxDecompressedBytes)
+	}
+	if isSVGText(inner) {
+		return FormatSVGZ, nil
+	}
+	return "", fmt.Errorf("%w: gzip content is not SVG", ErrUnsupported)
+}
+
+// detectAfterID3 looks past an ID3v2 tag for the audio format that follows it.
+func detectAfterID3(data []byte) (Format, error) {
+	n, ok := id3v2Size(data)
+	if !ok || n > len(data) {
+		return "", fmt.Errorf("%w: bad ID3 tag size", ErrMalformed)
+	}
+	rest := data[n:]
+	if bytes.HasPrefix(rest, []byte("fLaC")) {
+		return FormatFLAC, nil
+	}
+	if f, ok := detectAudioFrame(rest); ok {
+		return f, nil
+	}
+	return "", fmt.Errorf("%w: no audio after ID3 tag", ErrUnsupported)
+}
+
+// detectAudioFrame recognises an MPEG audio frame (MP3, layer III) or an ADTS
+// AAC frame from the frame sync bits at the start of data.
+func detectAudioFrame(data []byte) (Format, bool) {
+	if len(data) < 2 || data[0] != 0xFF || data[1]&0xE0 != 0xE0 {
+		return "", false
+	}
+	layer := (data[1] >> 1) & 3
+	if layer == 0 && data[1]&0xF0 == 0xF0 {
+		return FormatAAC, true // ADTS: sync 0xFFF with layer bits 00
+	}
+	if layer == 1 {
+		return FormatMP3, true
+	}
+	return "", false
+}
+
+// isSVGText reports whether data looks like an SVG document: after an optional
+// BOM and white space it starts with an XML declaration, a comment, a DOCTYPE
+// or an <svg> element, and an <svg element appears near the start.
+func isSVGText(data []byte) bool {
+	s := skipBOMSpace(data)
+	if len(s) == 0 || s[0] != '<' {
+		return false
+	}
+	head := s
+	if len(head) > 4096 {
+		head = head[:4096]
+	}
+	return bytes.Contains(head, []byte("<svg"))
+}
+
+// skipBOMSpace drops a UTF-8 byte order mark and leading white space.
+func skipBOMSpace(data []byte) []byte {
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
+	return bytes.TrimLeft(data, " \t\r\n")
+}
