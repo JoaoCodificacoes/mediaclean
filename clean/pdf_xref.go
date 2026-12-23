@@ -3,6 +3,7 @@ package clean
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"strconv"
 )
 
@@ -137,11 +138,11 @@ func (f *pdfFile) readChain() bool {
 	lx := &pdfLexer{b: f.b, p: i + len("startxref")}
 	v, err := lx.value(0, 1, func() error { return nil })
 	n, ok := v.(pdfInt)
-	if err != nil || !ok || n < 0 || int(n) >= len(f.b) {
+	off := pdfClamp(int64(n))
+	if err != nil || !ok || off < 0 || off >= len(f.b) {
 		return false
 	}
 	seen := map[int]bool{}
-	off := int(n)
 	for {
 		if seen[off] {
 			return true
@@ -179,10 +180,10 @@ func (f *pdfFile) readChain() bool {
 		if !ok {
 			return f.root != 0
 		}
-		if prev < 0 || int(prev) >= len(f.b) {
+		off = pdfClamp(prev)
+		if off < 0 || off >= len(f.b) {
 			return f.root != 0
 		}
-		off = int(prev)
 	}
 }
 
@@ -232,7 +233,7 @@ func (f *pdfFile) readTable(lx *pdfLexer) (*pdfDict, error) {
 		}
 		s, ok1 := start.(pdfInt)
 		c, ok2 := count.(pdfInt)
-		if !ok1 || !ok2 || s < 0 || c < 0 || c > 1<<24 {
+		if !ok1 || !ok2 || s < 0 || s > maxPDFObject || c < 0 || c > 1<<24 {
 			return nil, errPDFSyntax
 		}
 		for k := int64(0); k < int64(c); k++ {
@@ -254,9 +255,9 @@ func (f *pdfFile) readTable(lx *pdfLexer) (*pdfDict, error) {
 			if !ok1 || !ok2 || (string(tv) != "n" && string(tv) != "f") {
 				return nil, errPDFSyntax
 			}
-			num := int(int64(s) + k)
+			num := pdfClamp(int64(s) + k)
 			if string(tv) == "n" && o > 0 {
-				table[num] = pdfEntry{kind: 1, off: int(o)}
+				table[num] = pdfEntry{kind: 1, off: pdfClamp(int64(o))}
 			} else {
 				table[num] = pdfEntry{kind: 0}
 			}
@@ -272,8 +273,8 @@ func (f *pdfFile) readTable(lx *pdfLexer) (*pdfDict, error) {
 		return nil, errPDFSyntax
 	}
 	// Hybrid file: the compressed part of this revision is in an XRefStm stream.
-	if xo, ok := d.int("XRefStm"); ok && xo > 0 && int(xo) < len(f.b) {
-		if _, obj, err := f.parseIndirect(int(xo), -1); err == nil {
+	if xo, ok := d.int("XRefStm"); ok && xo > 0 && pdfClamp(xo) < len(f.b) {
+		if _, obj, err := f.parseIndirect(pdfClamp(xo), -1); err == nil {
 			if st, ok := obj.(*pdfStream); ok {
 				f.readXRefStream(st)
 			}
@@ -335,7 +336,7 @@ func (f *pdfFile) readXRefStream(st *pdfStream) {
 	pos := 0
 	for k := 0; k+1 < len(index); k += 2 {
 		start, count := index[k], index[k+1]
-		if start < 0 || count < 0 || count > 1<<24 {
+		if start < 0 || start > maxPDFObject || count < 0 || count > 1<<24 {
 			return
 		}
 		for i := int64(0); i < count; i++ {
@@ -352,7 +353,7 @@ func (f *pdfFile) readXRefStream(st *pdfStream) {
 			f2 := readBE(data[pos+w[0] : pos+w[0]+w[1]])
 			g := readBE(data[pos+w[0]+w[1] : pos+rowLen])
 			pos += rowLen
-			num := int(start + i)
+			num := pdfClamp(start + i)
 			if _, done := f.entries[num]; done {
 				continue
 			}
@@ -368,13 +369,34 @@ func (f *pdfFile) readXRefStream(st *pdfStream) {
 	}
 }
 
-// readBE reads a big-endian integer of up to 8 bytes.
-func readBE(b []byte) int {
-	v := 0
-	for _, c := range b {
-		v = v<<8 | int(c)
+// maxPDFObject is above the highest object number the format allows (8388607).
+const maxPDFObject = 1 << 30
+
+// pdfClamp converts a number from the file to an int that is safe to compare and
+// add: a negative number becomes -1, and one past any offset in a file becomes the
+// largest 32-bit integer. Without it, adding a hostile length to an offset wraps
+// around and passes the bounds check.
+func pdfClamp(n int64) int {
+	if n < 0 {
+		return -1
 	}
-	return v
+	if n > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int(n)
+}
+
+// readBE reads a big-endian integer of up to 8 bytes, with the upper bound of
+// pdfClamp.
+func readBE(b []byte) int {
+	var v uint64
+	for _, c := range b {
+		v = v<<8 | uint64(c)
+	}
+	if v > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int(v)
 }
 
 // scanAll finds every "N G obj" header in the file. The last header for a
@@ -432,7 +454,7 @@ func (f *pdfFile) parseIndirect(off, want int) (int, pdfObj, error) {
 	if !ok || n <= 0 {
 		return 0, nil, errPDFSyntax
 	}
-	if want >= 0 && int(n) != want {
+	if want >= 0 && pdfClamp(int64(n)) != want {
 		return 0, nil, errPDFSyntax
 	}
 	if _, err := lx.value(0, 1, pdfNoTick); err != nil {
@@ -448,11 +470,11 @@ func (f *pdfFile) parseIndirect(off, want int) (int, pdfObj, error) {
 	}
 	d, isDict := v.(*pdfDict)
 	if !isDict {
-		return int(n), v, nil
+		return pdfClamp(int64(n)), v, nil
 	}
 	// A stream: the keyword follows the dictionary.
 	if string(lx.peekKeyword()) != "stream" {
-		return int(n), d, nil
+		return pdfClamp(int64(n)), d, nil
 	}
 	lx.skip()
 	lx.p += len("stream")
@@ -466,7 +488,7 @@ func (f *pdfFile) parseIndirect(off, want int) (int, pdfObj, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	return int(n), &pdfStream{dict: d, raw: raw}, nil
+	return pdfClamp(int64(n)), &pdfStream{dict: d, raw: raw}, nil
 }
 
 // streamBytes returns the data of a stream starting at start. Length is
@@ -480,14 +502,14 @@ func (f *pdfFile) streamBytes(d *pdfDict, start int) ([]byte, error) {
 	if lv, ok := d.get("Length"); ok {
 		switch l := lv.(type) {
 		case pdfInt:
-			length = int(l)
+			length = pdfClamp(int64(l))
 		case pdfRef:
 			if t, ok := f.resolve(l.num).(pdfInt); ok {
-				length = int(t)
+				length = pdfClamp(int64(t))
 			}
 		}
 	}
-	if length >= 0 && start+length <= len(f.b) {
+	if length >= 0 && length <= len(f.b)-start {
 		rest := f.b[start+length:]
 		k := 0
 		for k < len(rest) && pdfWhite(rest[k]) && k < 4 {
@@ -603,8 +625,8 @@ func (f *pdfFile) loadObjStm(stm int) map[int]pdfObj {
 		if err1 != nil || err2 != nil || !ok1 || !ok2 {
 			break
 		}
-		nums = append(nums, int(ai))
-		offs = append(offs, int(bi))
+		nums = append(nums, pdfClamp(int64(ai)))
+		offs = append(offs, pdfClamp(int64(bi)))
 	}
 	objs := map[int]pdfObj{}
 	for i := range nums {

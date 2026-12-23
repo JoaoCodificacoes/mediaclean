@@ -78,3 +78,58 @@ func TestCleanReportsAPassedDeadline(t *testing.T) {
 		t.Fatalf("got %v, want context.Canceled", err)
 	}
 }
+
+// An SVG that was not recognised went to the XML cleaner, which kept its scripts as
+// the user's data.
+func TestSVGRecognisedHoweverItIsWritten(t *testing.T) {
+	const ns = `"http://www.w3.org/2000/svg"`
+	body := `<script>CANARY7731</script><rect width="5" height="5"></rect>`
+	for name, in := range map[string]string{
+		"prefix":       `<s:svg xmlns:s=` + ns + ` onload="CANARY7731"><s:script>CANARY7731</s:script><s:rect width="5" height="5"/><g><!-- not SVG -->CANARY7731</g></s:svg>`,
+		"long comment": `<!--` + strings.Repeat(" ", 5000) + `--><svg xmlns=` + ns + ` onload="CANARY7731">` + body + `</svg>`,
+		"declaration":  `<?xml version="1.0" encoding="UTF-8"?>` + strings.Repeat("\n", 5000) + `<svg xmlns=` + ns + `>` + body + `</svg>`,
+	} {
+		res := mustClean(t, []byte(in), Options{})
+		if res.Format != FormatSVG || bytes.Contains(res.Data, []byte("CANARY7731")) {
+			t.Errorf("%s: %s %s", name, res.Format, res.Data)
+		}
+		if !bytes.Contains(res.Data, []byte(`<svg xmlns=`+ns)) || !bytes.Contains(res.Data, []byte("<rect")) {
+			t.Errorf("%s: no longer a drawing: %s", name, res.Data)
+		}
+	}
+	if _, err := Clean(context.Background(), []byte(`<SVG onload="x()"><SCRIPT>a</SCRIPT></SVG>`), Options{}); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("upper case root: %v, want a refusal", err)
+	}
+}
+
+func TestXMLScriptsListedAndRemovable(t *testing.T) {
+	in := []byte(`<html xmlns="http://www.w3.org/1999/xhtml"><body onload="CANARY7731"><SCRIPT>CANARY7731</SCRIPT>` +
+		`<a href=" java&#10;script:CANARY7731">x</a><p one="1">text</p></body></html>`)
+	res := mustClean(t, in, Options{})
+	if n := countKind(res.Report.Kept, KindScript); n != 3 {
+		t.Errorf("%d scripts listed as kept, want 3: %+v", n, res.Report.Kept)
+	}
+	res = mustClean(t, in, Options{RemoveHiddenContent: true})
+	if bytes.Contains(res.Data, []byte("CANARY7731")) || !bytes.Contains(res.Data, []byte(`<p one="1">text</p>`)) {
+		t.Errorf("after removal: %s", res.Data)
+	}
+}
+
+// A chain of sub-IFDs kept a longer name at every level: 720 KB took 6 GB.
+func TestExifNestingBounded(t *testing.T) {
+	chain := func(levels int) []byte {
+		b := []byte{'I', 'I', 42, 0, 8, 0, 0, 0}
+		for i := 0; i < levels; i++ {
+			next := uint32(8 + (i+1)*18)
+			b = append(b, 1, 0, 0x69, 0x87, 4, 0, 1, 0, 0, 0, byte(next), byte(next>>8), byte(next>>16), byte(next>>24), 0, 0, 0, 0)
+		}
+		return append(b, 0, 0, 0, 0, 0, 0)
+	}
+	j := newJob(context.Background(), Options{}.withDefaults(), FormatPNG)
+	if _, err := tallyExif(j, chain(maxExifDepth), "Exif"); err != nil {
+		t.Errorf("within the bound: %v", err)
+	}
+	if _, err := tallyExif(j, chain(20000), "Exif"); !errors.Is(err, ErrLimit) {
+		t.Errorf("got %v, want ErrLimit", err)
+	}
+}
