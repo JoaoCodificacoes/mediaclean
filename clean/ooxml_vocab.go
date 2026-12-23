@@ -53,10 +53,19 @@ func vocabularyStep(root *xmlNode, _ *ooxTally) error {
 	return nil
 }
 
+// ooxFingerprintAttr names attributes that carry a random or per-machine
+// identifier nothing in the document needs (xr:uid, creationId, docId). They
+// are dropped, not renumbered. paraId and durableId are renumbered instead,
+// because comments refer to them.
+var ooxFingerprintAttr = map[string]bool{"uid": true, "creationId": true, "docId": true}
+
 // ooxAttrAllowed reports whether an attribute stays, and the reason when it
 // does not. A name must be in the lists; then the value must pass the grammar,
 // or the reviewed table must keep the pair.
 func ooxAttrAllowed(e *xmlNode, a xmlAttr, declared map[string]bool) (bool, string) {
+	if ooxFingerprintAttr[a.local] {
+		return false, "identifier that fingerprints the file"
+	}
 	if !ooxAttributeListed(a.local) {
 		return false, "attribute name not in the OOXML name lists"
 	}

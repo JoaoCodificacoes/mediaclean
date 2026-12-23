@@ -84,3 +84,15 @@ func TestOOXMLDocPropBindingRefused(t *testing.T) {
 		t.Fatalf("err = %v, want ErrUnsupported", err)
 	}
 }
+
+// An xr:uid attribute (a random revision identifier) is dropped.
+func TestOOXMLRevisionUIDAttributeDropped(t *testing.T) {
+	const xr = `xmlns:xr="http://schemas.microsoft.com/office/spreadsheetml/2014/revision"`
+	p, ov := sheetWith(`<sheetData/>`)
+	p.put("xl/worksheets/sheet1.xml", xmlDecl+`<worksheet `+ooxSNS+` `+ooxRelNS+` `+xr+` xr:uid="{6F1B0C2E-1A2B-4C3D-9E8F-0A1B2C3D4E5F}"><sheetData/></worksheet>`)
+	res := mustClean(t, p.finish(ov), Options{})
+	m := readPkg(t, res.Data)
+	if strings.Contains(string(m["xl/worksheets/sheet1.xml"]), "6F1B0C2E") {
+		t.Error("xr:uid value kept")
+	}
+}
