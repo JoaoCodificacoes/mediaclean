@@ -13,7 +13,7 @@ type chunkRef struct {
 }
 
 // isoTrack is what the cleaner needs to know about one track: its id, what it
-// is, its chunks, and whether it is kept.
+// is, its chunks, its track references, and whether it is kept.
 type isoTrack struct {
 	box     isoBox
 	id      uint32
@@ -21,13 +21,22 @@ type isoTrack struct {
 	entry   string
 	chunks  []chunkRef
 	wide64  bool // the track uses co64 (64-bit chunk offsets)
+	refs    []trackRef
 	remove  bool
 	why     Kind
 	reason  string
 }
 
+// trackRef is one tref child: its type (chap, subt, hint, ...) and the track ids
+// it names.
+type trackRef struct {
+	typ string
+	ids []uint32
+}
+
 // metadataEntries are sample entries that carry timed metadata rather than
-// audio or video. A track with one of these is removed with its samples.
+// audio or video (GPS, telemetry, device timecode). A track with one of these is
+// removed with its samples, whatever its handler says.
 var metadataEntries = map[string]Kind{
 	"gpmd": KindGPS,
 	"camm": KindGPS,
@@ -36,10 +45,18 @@ var metadataEntries = map[string]Kind{
 	"metx": KindProvenance,
 	"meta": KindProvenance,
 	"fdsc": KindProvenance,
+	"tmcd": KindProvenance,
 }
 
-// metadataHandlers are handler types of metadata tracks.
-var metadataHandlers = map[string]bool{"meta": true, "data": true}
+// subtitleEntries are the text sample entries that are real subtitles. A text
+// handler with any other sample entry (QuickTime chapter text, "text") is not
+// kept.
+var subtitleEntries = map[string]bool{
+	"tx3g": true, "wvtt": true, "stpp": true, "sbtt": true,
+}
+
+// subtitleHandlers are handler types that carry subtitles or closed captions.
+var subtitleHandlers = map[string]bool{"sbtl": true, "subt": true, "clcp": true}
 
 // parseTrack reads one trak box. It fills the track id, handler, sample entry
 // type, and the chunk table, and refuses encrypted tracks and external data
@@ -106,8 +123,38 @@ func parseTrack(j *job, data []byte, trak isoBox) (*isoTrack, error) {
 	if err := t.readChunks(j, data, tbl); err != nil {
 		return nil, err
 	}
-	t.decideRemoval()
+	if err := t.readTrefs(j, data, kids); err != nil {
+		return nil, err
+	}
 	return t, nil
+}
+
+// readTrefs reads the track reference box (tref), if any. Each child names a
+// reference type and a list of track ids, four bytes each.
+func (t *isoTrack) readTrefs(j *job, data []byte, kids []isoBox) error {
+	tref, ok := findBox(kids, "tref")
+	if !ok {
+		return nil
+	}
+	refs, err := parseBoxes(j, data, tref.start+tref.hdr, tref.end, 2)
+	if err != nil {
+		return err
+	}
+	for _, r := range refs {
+		if err := j.tick(); err != nil {
+			return err
+		}
+		p := r.payload(data)
+		if len(p)%4 != 0 {
+			return fmt.Errorf("%w: track reference %q is not a list of track ids", ErrMalformed, r.typ)
+		}
+		ids := make([]uint32, len(p)/4)
+		for i := range ids {
+			ids[i] = be32(p, 4*i)
+		}
+		t.refs = append(t.refs, trackRef{typ: r.typ, ids: ids})
+	}
+	return nil
 }
 
 // readSampleEntry reads the first sample description type and refuses
@@ -413,14 +460,56 @@ func checkDataRefs(j *job, data []byte, minf []isoBox) error {
 	return nil
 }
 
-// decideRemoval marks metadata tracks for removal. They carry timed data (GPS,
-// sensors, timecodes of the device) and have no picture or sound.
-func (t *isoTrack) decideRemoval() {
-	if k, ok := metadataEntries[t.entry]; ok {
-		t.remove, t.why, t.reason = true, k, "metadata track "+t.entry
+// decideRemoval marks the tracks that are not kept. The rule is an allow-list by
+// handler and sample entry together:
+//   - a chapter track (named by a tref chap reference from another track) is
+//     removed: its text is a title, and no player needs the track;
+//   - a sample entry of timed metadata (GPS, telemetry, timecode) is removed,
+//     whatever the handler says;
+//   - video ("vide") and sound ("soun") tracks are kept;
+//   - subtitle and caption handlers are kept, and a text track only when its
+//     sample entry is a subtitle format;
+//   - every other handler (meta, data, hint, text with chapter entries, ...) is
+//     removed, so an unknown kind of track is never copied unexamined.
+//
+// Removal is decided by the caller, which knows every track's references.
+func (t *isoTrack) decideRemoval(chapter bool) {
+	if chapter {
+		t.remove, t.why, t.reason = true, KindComment, "chapter track (named by a tref chap reference)"
 		return
 	}
-	if metadataHandlers[t.handler] {
-		t.remove, t.why, t.reason = true, KindProvenance, "metadata track (handler "+t.handler+")"
+	if k, ok := metadataEntries[t.entry]; ok {
+		t.remove, t.why, t.reason = true, k, "timed metadata track "+t.entry
+		return
 	}
+	switch {
+	case t.handler == "vide" || t.handler == "soun":
+		return
+	case subtitleHandlers[t.handler]:
+		return
+	case t.handler == "text" && subtitleEntries[t.entry]:
+		return
+	case t.handler == "text":
+		t.remove, t.why, t.reason = true, KindComment, "text track that is not a subtitle ("+t.entry+")"
+	case t.handler == "meta" || t.handler == "data":
+		t.remove, t.why, t.reason = true, KindProvenance, "metadata track (handler "+t.handler+")"
+	default:
+		t.remove, t.why, t.reason = true, KindUnknownBlock, "track with handler "+t.handler+" (not video, audio or subtitles)"
+	}
+}
+
+// chapterTrackIDs returns the ids named by a tref chap reference in any track.
+func chapterTrackIDs(tracks []*isoTrack) map[uint32]bool {
+	out := make(map[uint32]bool)
+	for _, t := range tracks {
+		for _, r := range t.refs {
+			if r.typ != "chap" {
+				continue
+			}
+			for _, id := range r.ids {
+				out[id] = true
+			}
+		}
+	}
+	return out
 }

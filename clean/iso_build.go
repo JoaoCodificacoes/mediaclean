@@ -19,8 +19,10 @@ func buildMoov(j *job, data []byte, moov isoBox, tracks []*isoTrack, offs [][]ui
 		return nil, err
 	}
 	index := make(map[int]int, len(tracks))
+	keptIDs := make(map[uint32]bool, len(tracks))
 	for i, t := range tracks {
 		index[t.box.start] = i
+		keptIDs[t.id] = true
 	}
 	var payload []byte
 	for _, k := range kids {
@@ -39,7 +41,7 @@ func buildMoov(j *job, data []byte, moov isoBox, tracks []*isoTrack, offs [][]ui
 			if offs != nil {
 				o = offs[i]
 			}
-			tb, err := buildTrak(j, data, k, tracks[i], o)
+			tb, err := buildTrak(j, data, k, tracks[i], o, keptIDs)
 			if err != nil {
 				return nil, err
 			}
@@ -58,7 +60,7 @@ func buildMoov(j *job, data []byte, moov isoBox, tracks []*isoTrack, offs [][]ui
 }
 
 // buildTrak writes one kept trak box.
-func buildTrak(j *job, data []byte, trak isoBox, t *isoTrack, offs []uint64) ([]byte, error) {
+func buildTrak(j *job, data []byte, trak isoBox, t *isoTrack, offs []uint64, keptIDs map[uint32]bool) ([]byte, error) {
 	kids, err := parseBoxes(j, data, trak.start+trak.hdr, trak.end, 2)
 	if err != nil {
 		return nil, err
@@ -71,8 +73,14 @@ func buildTrak(j *job, data []byte, trak isoBox, t *isoTrack, offs []uint64) ([]
 		switch k.typ {
 		case "tkhd":
 			payload = appendBox(payload, "tkhd", zeroTimes(j, k.payload(data), "tkhd"))
-		case "edts", "tref":
+		case "edts":
 			payload = append(payload, data[k.start:k.end]...)
+		case "tref":
+			tr, err := buildTref(j, data, k, keptIDs)
+			if err != nil {
+				return nil, err
+			}
+			payload = append(payload, tr...)
 		case "mdia":
 			mb, err := buildMdia(j, data, k, offs)
 			if err != nil {
@@ -340,4 +348,45 @@ func removeChildren(j *job, data []byte, box isoBox, what string) {
 	for _, k := range kids {
 		j.remove(mediaKindForUDTA(k.typ), what+" item", 1)
 	}
+}
+
+// buildTref copies a track reference box without the references to removed
+// tracks. A reference that names no kept track is dropped and reported, so no
+// reference points at a track that is not in the output. A box with no
+// references left is dropped.
+func buildTref(j *job, data []byte, tref isoBox, keptIDs map[uint32]bool) ([]byte, error) {
+	kids, err := parseBoxes(j, data, tref.start+tref.hdr, tref.end, 2)
+	if err != nil {
+		return nil, err
+	}
+	var payload []byte
+	for _, r := range kids {
+		if err := j.tick(); err != nil {
+			return nil, err
+		}
+		p := r.payload(data)
+		if len(p)%4 != 0 {
+			return nil, fmt.Errorf("%w: track reference %q is not a list of track ids", ErrMalformed, r.typ)
+		}
+		var ids []byte
+		dropped := 0
+		for i := 0; i+4 <= len(p); i += 4 {
+			if keptIDs[be32(p, i)] {
+				ids = append(ids, p[i:i+4]...)
+			} else {
+				dropped++
+			}
+		}
+		if dropped > 0 {
+			j.remove(KindProvenance, "track reference "+r.typ+" to a removed track", dropped)
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		payload = appendBox(payload, r.typ, ids)
+	}
+	if len(payload) == 0 {
+		return nil, nil
+	}
+	return appendBox(nil, "tref", payload), nil
 }

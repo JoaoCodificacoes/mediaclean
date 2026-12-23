@@ -108,6 +108,9 @@ func cleanPlain(j *job, data []byte, top []isoBox, moov isoBox) ([]byte, error) 
 		}
 		kept = append(kept, t.chunks)
 		keptTracks = append(keptTracks, t)
+		if subtitleHandlers[t.handler] || subtitleEntries[t.entry] {
+			j.keep(KindStructure, "subtitle or caption track ("+t.entry+") kept", 1)
+		}
 	}
 	if len(keptTracks) == 0 {
 		return nil, fmt.Errorf("%w: no track is kept", ErrMalformed)
@@ -214,6 +217,15 @@ func readTracks(j *job, data []byte, kids []isoBox) ([]*isoTrack, error) {
 	}
 	if len(tracks) == 0 {
 		return nil, fmt.Errorf("%w: moov has no track", ErrMalformed)
+	}
+	chapters := chapterTrackIDs(tracks)
+	for _, t := range tracks {
+		// A chapter reference that names a picture or sound track is odd and
+		// cannot be dropped safely: refuse, so the real media is never lost.
+		if chapters[t.id] && (t.handler == "vide" || t.handler == "soun") {
+			return nil, fmt.Errorf("%w: chapter reference names picture or sound track %d", ErrUnsupported, t.id)
+		}
+		t.decideRemoval(chapters[t.id])
 	}
 	return tracks, nil
 }

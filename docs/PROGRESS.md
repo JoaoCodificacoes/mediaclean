@@ -4,6 +4,8 @@ Owner-facing status for the clean package work (v0.2.0 to v0.6.0). Updated after
 
 ## Now
 
+- v0.2.0 fixes (Part A of the adversarial review, see the brief in the session): A1 done (chapter and metadata tracks dropped, tref rebuilt). Next: A2 SVG.
+
 - v0.2.0 is verified: 127 pass, 20 refused, 4 not checked, 0 fail across 151 corpus files;
   16 of 16 mutations caught. Measured numbers and limits: `docs/results/v0.2.0.md`.
 - Tags cannot be pushed from this session (HTTP 403). The release-ready commit is recorded below;
