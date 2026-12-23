@@ -436,6 +436,58 @@ def decodes(out, fmt, orig=None):
     fail("%s output rejected by the independent decoder" % fmt)
 
 
+# ------------------------------------------------------------------- rendering
+
+def _svg_external_kinds(text):
+    """Names of the external resources a source SVG shows (kinds, not the URLs)."""
+    kinds = []
+    if re.search(r"<\s*(?:[\w.-]+:)?foreignObject\b", text, re.IGNORECASE):
+        kinds.append("foreignObject element")
+    for m in re.finditer(r"\b(?:href|src)\s*=\s*(['\"])(.*?)\1", text, re.IGNORECASE | re.DOTALL):
+        v = m.group(2).strip()
+        if v and not v.startswith("#") and not v.lower().startswith("data:image/"):
+            kinds.append("external href or src")
+    for m in re.finditer(r"url\(\s*['\"]?([^)'\"]*)", text, re.IGNORECASE):
+        v = m.group(1).strip()
+        if v and not v.startswith("#") and not v.lower().startswith("data:image/"):
+            kinds.append("external url() in a style or attribute")
+    if re.search(r"@import", text, re.IGNORECASE):
+        kinds.append("@import of a stylesheet")
+    return sorted(set(kinds))
+
+
+def render(src, out):
+    """Compares the Chromium screenshots of the source SVG and the cleaned SVG, with
+    the network blocked. Identical pictures pass. A difference passes only when the
+    source shows an external resource or a foreignObject, or does not load as an
+    image at all; the allowed kinds are printed. Otherwise it fails. Without Chromium
+    or Playwright the gate is NOT CHECKED."""
+    import json
+    helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "render.cjs")
+    try:
+        r = subprocess.run(["node", helper, src, out], stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=180)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        unable("rendering not run: %s" % e)
+    lines = r.stdout.decode("utf-8", "replace").strip().splitlines()
+    try:
+        res = json.loads(lines[-1]) if lines else {"status": "unavailable", "reason": "no output"}
+    except ValueError:
+        res = {"status": "unavailable", "reason": "unreadable helper output"}
+    if res.get("status") != "ok":
+        unable("rendering not run: " + res.get("reason", "unknown"))
+    if res["same"]:
+        passed("source and cleaned SVG render the same in Chromium (network blocked)")
+    with open(src, "rb") as f:
+        text = f.read().decode("utf-8", "replace")
+    allowed = _svg_external_kinds(text)
+    if not res["sourceLoads"]:
+        allowed.append("source does not load as an image in Chromium (not well-formed)")
+    if allowed:
+        passed("renders differently; allowed because the source has: " + "; ".join(allowed))
+    fail("renders differently in Chromium and the source shows no external resource or foreignObject")
+
+
 # ------------------------------------------------------------------------ main
 
 def main(argv):
@@ -448,6 +500,8 @@ def main(argv):
         same(args[0], args[1], args[2])
     elif cmd == "canary" and len(args) >= 2:
         canary(args[0], args[1:])
+    elif cmd == "render" and len(args) == 2:
+        render(args[0], args[1])
     elif cmd == "encoders" and len(args) == 2:
         encoders(args[0], args[1])
     elif cmd == "tags" and len(args) == 2:

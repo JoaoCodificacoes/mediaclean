@@ -134,9 +134,9 @@ def main(argv):
             # Encoder names: strict unless the cleaner listed encoder text as Kept.
             kept_encoder = any(f.get("Kind") == "encoder_text" for f in (report.get("Kept") or []))
             checks.append(("encoders", ["encoders", out, "allow" if kept_encoder else "strict"]))
-            if kind == "text":
-                # No gate renders SVG yet: the "same" check for text is not run.
-                pass
+            if fmt == "SVG":
+                # Chromium renders the source and the output with the network blocked.
+                checks.append(("render", ["render", local, out]))
             verdict, notes = "PASS", []
             for label, args in checks:
                 rc, last = gate(*args)

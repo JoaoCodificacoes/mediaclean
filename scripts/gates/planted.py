@@ -277,6 +277,13 @@ def main(argv):
             silent = in_has_canary(src) and out_has_canary_gone_silently(rep, out)
             if silent:
                 notes.append("completeness: planted text removed without a Removed finding")
+            if src.endswith(".svg"):
+                rc, last = gate("render", src, out)
+                if rc == 1:
+                    silent = True
+                    notes.append("render: " + (last[0] if last else "failed"))
+                elif rc == 2:
+                    notes.append("render: NOT CHECKED (" + (last[0] if last else "no Chromium") + ")")
             rc, last = gate("canary", out, CANARY)
             verdict = "FAIL" if silent else "PASS"
             if rc != 0:

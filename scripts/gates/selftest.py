@@ -75,6 +75,25 @@ def main():
         results.append(expect("encoders: name present, listed as Kept", 0, gate("encoders", enc, "allow")))
         results.append(expect("encoders: clean output", 0, gate("encoders", clean, "strict")))
 
+        # Rendering: a recoloured drawing must fail; an identical one must pass.
+        # Without Chromium or Playwright the rendering cases are skipped, not passed.
+        red = os.path.join(d, "red.svg")
+        blue = os.path.join(d, "blue.svg")
+        same_svg = os.path.join(d, "same.svg")
+        svg = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">'
+        with open(red, "w") as f:
+            f.write(svg + '<rect width="40" height="40" fill="#ff0000"/></svg>')
+        with open(blue, "w") as f:
+            f.write(svg + '<rect width="40" height="40" fill="#0000ff"/></svg>')
+        with open(same_svg, "w") as f:
+            f.write(svg + '<rect width="40" height="40" fill="#ff0000"/></svg>')
+        probe = gate("render", red, same_svg)
+        if probe[0] == 2:
+            print("skip render cases: " + (probe[1] or "rendering not available"))
+        else:
+            results.append(expect("render: identical SVG", 0, probe))
+            results.append(expect("render: recoloured drawing", 1, gate("render", red, blue)))
+
         # Recovery: bytes after the PNG IEND must fail; a clean PNG must pass.
         tail = os.path.join(d, "tail.png")
         with open(orig, "rb") as f, open(tail, "wb") as g:
