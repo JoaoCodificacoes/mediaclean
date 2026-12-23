@@ -7,6 +7,7 @@ real corpus file, so the self-test runs offline.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -95,7 +96,7 @@ def main():
             results.append(expect("render: recoloured drawing", 1, gate("render", red, blue)))
 
         # Media: a WAV with a different tone must fail the same-media gate; a copy must pass.
-        if subprocess.run(["ffmpeg", "-version"], stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode == 0:
+        if shutil.which("ffmpeg"):
             tone = os.path.join(d, "tone440.wav")
             other = os.path.join(d, "tone880.wav")
             copy = os.path.join(d, "copy.wav")

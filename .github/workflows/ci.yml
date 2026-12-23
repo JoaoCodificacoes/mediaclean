@@ -32,15 +32,19 @@ jobs:
           go test -run='^$' -fuzz='^FuzzSVGCSS$' -fuzztime=30s ./clean
       - name: gate self-test (bad outputs must fail)
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
           python3 -m venv "$RUNNER_TEMP/gates"
           "$RUNNER_TEMP/gates/bin/pip" install pillow
           "$RUNNER_TEMP/gates/bin/python" -I scripts/gates/selftest.py
-      - name: planted canaries (generated files with a canary in every field)
+      - name: planted canaries and SVG rendering (generated files with a canary in every field)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg libimage-exiftool-perl
+          npm install --prefix "$RUNNER_TEMP/render" playwright@1
+          "$RUNNER_TEMP/render/node_modules/.bin/playwright" install --with-deps chromium
           go build -o "$RUNNER_TEMP/mediaclean" ./cmd/mediaclean
-          "$RUNNER_TEMP/gates/bin/python" -I scripts/gates/planted.py "$RUNNER_TEMP/mediaclean"
+          NODE_PATH="$RUNNER_TEMP/render/node_modules" "$RUNNER_TEMP/gates/bin/python" -I scripts/gates/planted.py "$RUNNER_TEMP/mediaclean"
 
   web:
     runs-on: ubuntu-latest
