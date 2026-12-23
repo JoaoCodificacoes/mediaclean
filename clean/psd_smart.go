@@ -95,7 +95,7 @@ func psdCheckSmart(j *job, key string, blk []byte, where string) error {
 		return fmt.Errorf("%w: %s %s block cannot be checked: %v", ErrUnsupported, where, key, err)
 	}
 	for _, id := range st.ids {
-		j.keep(KindStructure, fmt.Sprintf("%s %s placed-object ID kept, matches the embedded file: %s", where, key, id), 1)
+		j.keepValue(KindStructure, fmt.Sprintf("%s %s placed-object ID kept, matches the embedded file", where, key), id)
 	}
 	j.keep(KindStructure, fmt.Sprintf("%s %s smart object descriptor (every key and value checked)", where, key), 1)
 	return nil

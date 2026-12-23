@@ -114,8 +114,23 @@ func TestPSDSmartObjectKeptWithIDsNamed(t *testing.T) {
 	if !strings.Contains(string(res.Data), string(blk)) {
 		t.Fatal("smart object block with a valid descriptor was not kept unchanged")
 	}
-	if !strings.Contains(findingText(res), "placed-object ID kept, matches the embedded file: "+psdTestGUID) {
-		t.Fatalf("finding does not name the kept ID:\n%s", findingText(res))
+	withValues, err := Clean(context.Background(), psdCheckedFile("SoLd", blk), Options{IncludeValues: true})
+	if err != nil {
+		t.Fatalf("Clean with values: %v", err)
+	}
+	found := false
+	for _, f := range withValues.Report.Kept {
+		if f.Value == psdTestGUID && strings.Contains(f.Location, "placed-object ID kept") && !strings.Contains(f.Location, psdTestGUID) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no kept finding carries the ID as its value:\n%s", findingText(withValues))
+	}
+	for _, f := range res.Report.Kept {
+		if f.Value != "" {
+			t.Fatalf("ID shown without IncludeValues: %+v", f)
+		}
 	}
 }
 

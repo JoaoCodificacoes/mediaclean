@@ -97,6 +97,16 @@ func (j *job) keep(kind Kind, location string, count int) {
 	j.addKept(Finding{Kind: kind, Location: location, Count: count})
 }
 
+// keepValue records a kept text value. The text is shown in the report only when
+// Options.IncludeValues is set, so it is not printed by default.
+func (j *job) keepValue(kind Kind, location string, value string) {
+	f := Finding{Kind: kind, Location: location, Count: 1}
+	if j.opts.IncludeValues {
+		f.Value = value
+	}
+	j.addKept(f)
+}
+
 // report returns a copy of the findings, so the caller cannot alter the job.
 func (j *job) report() Report {
 	r := Report{Format: j.format}
