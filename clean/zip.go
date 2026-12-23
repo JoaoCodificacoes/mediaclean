@@ -68,6 +68,9 @@ func cleanZIP(j *job, data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if isOOXMLPackage(arc.members) {
+		return cleanOOXML(j, data, arc)
+	}
 	if kind := documentPackage(arc.members); kind != "" {
 		return nil, fmt.Errorf("%w: %s document (a ZIP package this version cannot clean)", ErrUnsupported, kind)
 	}
@@ -95,6 +98,17 @@ func cleanZIP(j *job, data []byte) ([]byte, error) {
 	return zipWrite(out)
 }
 
+// isOOXMLPackage reports whether the archive has the [Content_Types].xml part of
+// an Office Open XML document. Such a package is cleaned by ooxml.go.
+func isOOXMLPackage(members []zipMember) bool {
+	for _, m := range members {
+		if strings.EqualFold(m.name, ooxContentTypesPart) {
+			return true
+		}
+	}
+	return false
+}
+
 // documentPackage names the document format whose marker member is at the root of
 // the archive, or returns "" for a plain archive. Such a file keeps its author,
 // dates and history in members the plain ZIP cleaner leaves alone, so it must
@@ -103,8 +117,6 @@ func documentPackage(members []zipMember) string {
 	for _, m := range members {
 		name := strings.ToLower(m.name)
 		switch {
-		case name == "[content_types].xml":
-			return "Office Open XML"
 		case name == "mimetype", name == "meta-inf/container.xml", name == "meta-inf/manifest.xml":
 			return "OpenDocument or EPUB"
 		case name == "index.zip", strings.HasPrefix(name, "index/") && strings.HasSuffix(name, ".iwa"):

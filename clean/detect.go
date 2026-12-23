@@ -12,6 +12,8 @@ import (
 // most specific to the least; an ID3 tag is skipped before audio is recognised.
 func detect(data []byte, o Options) (Format, error) {
 	switch {
+	case bytes.HasPrefix(data, oleMagic):
+		return "", oleError(data)
 	case bytes.HasPrefix(data, []byte{0xFF, 0xD8, 0xFF}):
 		return FormatJPEG, nil
 	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
@@ -182,4 +184,22 @@ func isSVGText(data []byte) bool {
 func skipBOMSpace(data []byte) []byte {
 	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	return bytes.TrimLeft(data, " \t\r\n")
+}
+
+// oleMagic starts every OLE compound file (the container of legacy Office
+// documents and of encrypted Office Open XML).
+var oleMagic = []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}
+
+// oleError explains why an OLE compound file cannot be cleaned. An encrypted
+// Office file has an EncryptionInfo stream, whose name is stored as UTF-16LE in
+// the directory. Other OLE files (legacy Word, Excel, PowerPoint) are not cleaned.
+func oleError(data []byte) error {
+	name := make([]byte, 0, 2*len("EncryptionInfo"))
+	for _, r := range "EncryptionInfo" {
+		name = append(name, byte(r), 0)
+	}
+	if bytes.Contains(data, name) {
+		return fmt.Errorf("%w: Office file is encrypted", ErrEncrypted)
+	}
+	return fmt.Errorf("%w: OLE compound file (legacy Office format)", ErrUnsupported)
 }

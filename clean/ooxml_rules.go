@@ -1,0 +1,572 @@
+package clean
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Namespaces the OOXML rules look at. Elements and attributes from other
+// namespaces that are not in ooxKnownNS are dropped and reported.
+const (
+	nsW        = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+	nsS        = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+	nsP        = "http://schemas.openxmlformats.org/presentationml/2006/main"
+	nsP14      = "http://schemas.microsoft.com/office/powerpoint/2010/main"
+	nsP188     = "http://schemas.microsoft.com/office/powerpoint/2018/8/main"
+	nsX15AC    = "http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac"
+	nsThreaded = "http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments"
+	nsMC       = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+)
+
+// ooxKnownNS lists the namespaces of markup that Office writes and that this
+// cleaner understands well enough to keep. Element and attribute names from
+// any other namespace are removed and reported.
+var ooxKnownNS = map[string]bool{
+	nsW: true, nsS: true, nsP: true, nsRel: true, nsMC: true, xmlNS: true,
+	nsVT: true, nsXSI: true,
+	"http://schemas.openxmlformats.org/officeDocument/2006/math":             true,
+	"http://schemas.openxmlformats.org/officeDocument/2006/sharedTypes":      true,
+	"http://schemas.openxmlformats.org/officeDocument/2006/bibliography":     true,
+	"http://schemas.openxmlformats.org/officeDocument/2006/customXml":        true,
+	"http://schemas.openxmlformats.org/drawingml/2006/main":                  true,
+	"http://schemas.openxmlformats.org/drawingml/2006/picture":               true,
+	"http://schemas.openxmlformats.org/drawingml/2006/chart":                 true,
+	"http://schemas.openxmlformats.org/drawingml/2006/chartDrawing":          true,
+	"http://schemas.openxmlformats.org/drawingml/2006/diagram":               true,
+	"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing": true,
+	"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing":    true,
+	"http://schemas.openxmlformats.org/schemaLibrary/2006/main":              true,
+	"urn:schemas-microsoft-com:vml":                                          true,
+	"urn:schemas-microsoft-com:office:office":                                true,
+	"urn:schemas-microsoft-com:office:word":                                  true,
+	"urn:schemas-microsoft-com:office:excel":                                 true,
+	"urn:schemas-microsoft-com:office:powerpoint":                            true,
+	"http://schemas.microsoft.com/office/word/2006/wordml":                   true,
+	"http://schemas.microsoft.com/office/word/2010/wordml":                   true,
+	"http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing":    true,
+	"http://schemas.microsoft.com/office/word/2010/wordprocessingShape":      true,
+	"http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas":     true,
+	"http://schemas.microsoft.com/office/word/2010/wordprocessingGroup":      true,
+	"http://schemas.microsoft.com/office/word/2010/wordprocessingInk":        true,
+	"http://schemas.microsoft.com/office/word/2012/wordml":                   true,
+	"http://schemas.microsoft.com/office/word/2015/wordml/symex":             true,
+	"http://schemas.microsoft.com/office/word/2016/wordml/cid":               true,
+	"http://schemas.microsoft.com/office/word/2018/wordml":                   true,
+	"http://schemas.microsoft.com/office/word/2018/wordml/cex":               true,
+	"http://schemas.microsoft.com/office/word/2020/wordml/sdtdatahash":       true,
+	"http://schemas.microsoft.com/office/word/2023/wordml/word16du":          true,
+	"http://schemas.microsoft.com/office/drawing/2010/main":                  true,
+	"http://schemas.microsoft.com/office/drawing/2014/main":                  true,
+	"http://schemas.microsoft.com/office/drawing/2016/11/main":               true,
+	"http://schemas.microsoft.com/office/drawing/2016/SVG/main":              true,
+	"http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor":        true,
+	"http://schemas.microsoft.com/office/drawing/2012/chart":                 true,
+	"http://schemas.microsoft.com/office/drawing/2014/chart":                 true,
+	"http://schemas.microsoft.com/office/drawing/2014/chartex":               true,
+	"http://schemas.microsoft.com/office/drawing/2017/03/chart":              true,
+	"http://schemas.microsoft.com/office/excel/2006/main":                    true,
+	"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main":          true,
+	"http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac":            true,
+	"http://schemas.microsoft.com/office/spreadsheetml/2010/11/main":         true,
+	nsX15AC: true,
+	"http://schemas.microsoft.com/office/spreadsheetml/2014/revision":   true,
+	"http://schemas.microsoft.com/office/spreadsheetml/2015/02/main":    true,
+	"http://schemas.microsoft.com/office/spreadsheetml/2015/revision2":  true,
+	"http://schemas.microsoft.com/office/spreadsheetml/2016/revision3":  true,
+	"http://schemas.microsoft.com/office/spreadsheetml/2016/revision6":  true,
+	"http://schemas.microsoft.com/office/spreadsheetml/2016/revision9":  true,
+	"http://schemas.microsoft.com/office/spreadsheetml/2016/revision10": true,
+	nsThreaded: true,
+	"http://schemas.microsoft.com/office/spreadsheetml/2017/richdata": true,
+	nsP14: true,
+	"http://schemas.microsoft.com/office/powerpoint/2012/main":   true,
+	"http://schemas.microsoft.com/office/powerpoint/2015/9/main": true,
+	nsP188: true,
+	"http://schemas.microsoft.com/office/2006/coverPageProps": true,
+}
+
+// ooxTally counts what the rules change in one part, so the report has one
+// line per kind and part rather than one per element.
+type ooxTally struct {
+	j   *job
+	loc string
+	m   map[string]*ooxTallyItem
+}
+
+type ooxTallyItem struct {
+	kind    Kind
+	what    string
+	n       int
+	removed bool
+}
+
+func newTally(j *job, loc string) *ooxTally {
+	return &ooxTally{j: j, loc: loc, m: map[string]*ooxTallyItem{}}
+}
+
+// add records n items. removed says whether they were removed (true) or kept.
+func (t *ooxTally) add(removed bool, kind Kind, what string, n int) {
+	if n <= 0 {
+		return
+	}
+	key := fmt.Sprintf("%t|%s|%s", removed, kind, what)
+	if it := t.m[key]; it != nil {
+		it.n += n
+		return
+	}
+	t.m[key] = &ooxTallyItem{kind: kind, what: what, n: n, removed: removed}
+}
+
+// flush writes the tallies to the job's report in a fixed order.
+func (t *ooxTally) flush() {
+	keys := make([]string, 0, len(t.m))
+	for k := range t.m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		it := t.m[k]
+		loc := t.loc + ": " + it.what
+		if it.removed {
+			t.j.remove(it.kind, loc, it.n)
+		} else {
+			t.j.keep(it.kind, loc, it.n)
+		}
+	}
+}
+
+// cleanXMLPart parses one kept XML part, applies the rules for every family
+// (each rule checks its own namespaces, so they do not overlap), drops the
+// references to removed relationships and checks that no reference dangles.
+func (p *ooxPlan) cleanXMLPart(name string) ([]byte, error) {
+	root, st, err := p.parsePart(name)
+	if err != nil {
+		return nil, err
+	}
+	t := newTally(p.j, name)
+	t.add(true, KindComment, "XML comments", st.comments)
+	t.add(true, KindUnknownBlock, "processing instructions", st.procs)
+	steps := []func(*xmlNode, *ooxTally) error{
+		p.commonRules,
+		p.wordRules,
+		p.sheetRules,
+		p.pptRules,
+	}
+	for _, step := range steps {
+		if err := step(root, t); err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	for _, id := range p.dropRels[name] {
+		if err := dropRelRefs(root, id, t); err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	pruneEmpty(root, nsP, "custDataLst")
+	pruneEmpty(root, nsS, "externalReferences")
+	if err := checkRelRefs(root, p.keptRels[name], name); err != nil {
+		return nil, err
+	}
+	t.flush()
+	return marshalXML(root), nil
+}
+
+// commonRules applies to every XML part. It removes revision ids, dates and
+// initials on comments and tracked changes, user ids, absolute paths, and
+// elements or attributes from unknown namespaces. It anonymises author names.
+func (p *ooxPlan) commonRules(root *xmlNode, t *ooxTally) error {
+	editTree(root, func(e *xmlNode) xmlEdit {
+		if e.space != "" && !ooxKnownNS[e.space] {
+			t.add(true, KindUnknownBlock, "element from an unknown namespace", 1)
+			return xmlDrop
+		}
+		if e.is(nsX15AC, "absPath") {
+			t.add(true, KindDevice, "absolute path of the file (x15ac:absPath)", 1)
+			return xmlDrop
+		}
+		out := e.attrs[:0]
+		for _, a := range e.attrs {
+			if a.prefix == "xmlns" || (a.prefix == "" && a.local == "xmlns") {
+				out = append(out, a)
+				continue
+			}
+			if a.space != "" && !ooxKnownNS[a.space] {
+				t.add(true, KindUnknownBlock, "attribute from an unknown namespace", 1)
+				continue
+			}
+			switch {
+			case strings.HasPrefix(a.local, "rsid"):
+				t.add(true, KindHistory, "revision ids (rsid)", 1)
+				continue
+			case a.local == "initials":
+				t.add(true, KindAuthor, "initials on comments and changes", 1)
+				continue
+			case a.local == "date" || a.local == "dateUtc" || a.local == "dT" || a.local == "dt":
+				t.add(true, KindDates, "dates on comments and changes", 1)
+				continue
+			case a.local == "userId":
+				t.add(true, KindAuthor, "user ids", 1)
+				continue
+			case a.local == "author":
+				if a.value != "Author" {
+					t.add(true, KindAuthor, "author names (replaced with Author)", 1)
+				}
+				a.value = "Author"
+			}
+			out = append(out, a)
+		}
+		e.attrs = out
+		return xmlKeep
+	})
+	return nil
+}
+
+// wordRules handles WordprocessingML: tracked changes, comment anchors, hidden
+// text, bookmark names, document variables and mail merge sources.
+func (p *ooxPlan) wordRules(root *xmlNode, t *ooxTally) error {
+	hide := p.j.opts.RemoveHiddenContent
+	editTree(root, func(e *xmlNode) xmlEdit {
+		if e.space != nsW {
+			return xmlKeep
+		}
+		switch e.local {
+		case "ins", "moveTo":
+			if hide {
+				t.add(true, KindHidden, "tracked insertions accepted", 1)
+				return xmlUnwrap
+			}
+			t.add(false, KindHidden, "tracked insertions kept (author and date anonymised)", 1)
+		case "del", "moveFrom":
+			if hide {
+				t.add(true, KindHidden, "tracked deletions accepted", 1)
+				return xmlDrop
+			}
+			t.add(false, KindHidden, "tracked deletions kept (author and date anonymised)", 1)
+		case "rPrChange", "pPrChange", "sectPrChange", "tblPrChange", "trPrChange", "tcPrChange",
+			"tblGridChange", "tblPrExChange", "numberingChange", "cellIns", "cellDel":
+			if hide {
+				t.add(true, KindHidden, "property changes accepted", 1)
+				return xmlDrop
+			}
+			t.add(false, KindHidden, "property changes kept (author and date anonymised)", 1)
+		case "moveFromRangeStart", "moveFromRangeEnd", "moveToRangeStart", "moveToRangeEnd":
+			if hide {
+				return xmlDrop
+			}
+		case "commentRangeStart", "commentRangeEnd", "commentReference":
+			if hide {
+				t.add(true, KindComment, "comment anchors", 1)
+				return xmlDrop
+			}
+		case "r":
+			if hasVanish(e) {
+				if hide {
+					t.add(true, KindHidden, "hidden text (w:vanish)", 1)
+					return xmlDrop
+				}
+				t.add(false, KindHidden, "hidden text kept (w:vanish)", 1)
+			}
+		case "dataBinding":
+			t.add(true, KindStructure, "data binding to a removed custom XML part", 1)
+			return xmlDrop
+		case "rsids":
+			t.add(true, KindHistory, "revision id table", 1)
+			return xmlDrop
+		case "docVars":
+			t.add(true, KindUserData, "document variables", 1)
+			return xmlDrop
+		case "mailMerge":
+			t.add(true, KindAttachment, "mail merge data source (file paths)", 1)
+			return xmlDrop
+		case "bookmarkStart", "bookmarkEnd":
+			if n, ok := e.attr(nsW, "name"); ok {
+				renamed := bookmarkName(n)
+				if renamed != n {
+					e.setAttr(nsW, "name", renamed)
+					t.add(true, KindUserData, "bookmark names (replaced with generated names)", 1)
+				}
+			}
+		case "hyperlink":
+			if a, ok := e.attr(nsW, "anchor"); ok {
+				e.setAttr(nsW, "anchor", bookmarkName(a))
+			}
+		case "fldSimple":
+			if in, ok := e.attr(nsW, "instr"); ok {
+				e.setAttr(nsW, "instr", renameFieldBookmarks(in))
+			}
+		case "instrText":
+			for _, k := range e.kids {
+				if k.kind == xmlText {
+					k.text = renameFieldBookmarks(k.text)
+				}
+			}
+		}
+		return xmlKeep
+	})
+	return nil
+}
+
+// hasVanish reports whether a run's own properties mark it as hidden text.
+func hasVanish(r *xmlNode) bool {
+	rpr := findChild(r, nsW, "rPr")
+	return rpr != nil && findChild(rpr, nsW, "vanish") != nil
+}
+
+// generatedBookmark matches the names Word generates and the names this
+// cleaner generates. Anything else is a name a person chose and may contain
+// private text, so it is replaced.
+var generatedBookmark = regexp.MustCompile(`^(_(Ref|Toc|Hlk|Hlt|NoteRef)[0-9]+|_GoBack|_b[0-9a-f]{12})$`)
+
+// bookmarkName returns the name a bookmark keeps in the output. A chosen name is
+// replaced by a hash of itself, so references to it still match.
+func bookmarkName(name string) string {
+	if generatedBookmark.MatchString(name) {
+		return name
+	}
+	h := sha256.Sum256([]byte(name))
+	return "_b" + hex.EncodeToString(h[:6])
+}
+
+var fieldBookmarkRE = regexp.MustCompile(`(?i)(\b(?:REF|PAGEREF|NOTEREF)\s+)(\S+)`)
+
+// renameFieldBookmarks rewrites the bookmark named by a REF, PAGEREF or NOTEREF
+// field so that it still names the renamed bookmark.
+func renameFieldBookmarks(instr string) string {
+	return fieldBookmarkRE.ReplaceAllStringFunc(instr, func(m string) string {
+		sub := fieldBookmarkRE.FindStringSubmatch(m)
+		return sub[1] + bookmarkName(sub[2])
+	})
+}
+
+// sheetRules handles SpreadsheetML: workbook history and sharing, external
+// references, hidden sheets (renumbering the sheet indexes that remain),
+// legacy and threaded comment authors, and data connections.
+func (p *ooxPlan) sheetRules(root *xmlNode, t *ooxTally) error {
+	var err error
+	remap := func(i int) (int, bool) {
+		if p.removedIx[i] {
+			return 0, false
+		}
+		n := i
+		for k := range p.removedIx {
+			if k < i {
+				n--
+			}
+		}
+		return n, true
+	}
+	root.walk(func(e *xmlNode) {
+		switch {
+		case e.is(nsS, "fileVersion"):
+			for _, a := range []string{"lastEdited", "lowestEdited", "rupBuild"} {
+				t.add(true, KindHistory, "editing history and build number", e.delAttr("", a))
+			}
+		case e.is(nsS, "fileSharing"):
+			t.add(true, KindAuthor, "file sharing user name", 1)
+		case e.is(nsS, "f"):
+			if externalRefRE.MatchString(e.textContent()) && err == nil {
+				err = fmt.Errorf("%w: formula refers to an external workbook", ErrUnsupported)
+			}
+		}
+		for _, a := range e.attrs {
+			if a.local == "connectionId" && err == nil {
+				err = fmt.Errorf("%w: a pivot cache or query uses a data connection", ErrUnsupported)
+			}
+		}
+	})
+	if err != nil {
+		return err
+	}
+	editTree(root, func(e *xmlNode) xmlEdit {
+		if e.is(nsS, "fileSharing") {
+			return xmlDrop
+		}
+		if e.is(nsS, "definedName") {
+			if externalRefRE.MatchString(e.textContent()) {
+				t.add(true, KindAttachment, "defined name that refers to an external workbook", 1)
+				return xmlDrop
+			}
+			if v, ok := e.attr("", "localSheetId"); ok && p.removedIndex(v) {
+				t.add(true, KindHidden, "defined name scoped to a removed hidden sheet", 1)
+				return xmlDrop
+			}
+		}
+		if e.is(nsS, "authors") {
+			for _, a := range e.kids {
+				if a.is(nsS, "author") {
+					a.kids = []*xmlNode{{kind: xmlText, text: "Author"}}
+				}
+			}
+		}
+		if e.is(nsThreaded, "person") {
+			if v, ok := e.attr("", "displayName"); ok && v != "Author" {
+				e.setAttr("", "displayName", "Author")
+				t.add(true, KindAuthor, "comment author display names (replaced with Author)", 1)
+			}
+		}
+		return xmlKeep
+	})
+	// Hidden sheets that were removed: fix localSheetId and the view indexes.
+	root.walk(func(e *xmlNode) {
+		if err != nil || len(p.removedIx) == 0 {
+			return
+		}
+		switch {
+		case e.is(nsS, "definedName"):
+			v, ok := e.attr("", "localSheetId")
+			if !ok {
+				return
+			}
+			var i int
+			if _, scanErr := fmt.Sscanf(v, "%d", &i); scanErr != nil {
+				return
+			}
+			n, keep := remap(i)
+			if !keep {
+				return
+			}
+			e.setAttr("", "localSheetId", fmt.Sprint(n))
+		case e.is(nsS, "workbookView"):
+			for _, a := range []string{"activeTab", "firstSheet"} {
+				v, ok := e.attr("", a)
+				if !ok {
+					continue
+				}
+				var i int
+				if _, scanErr := fmt.Sscanf(v, "%d", &i); scanErr != nil {
+					continue
+				}
+				n, keep := remap(i)
+				if !keep {
+					n = 0
+				}
+				e.setAttr("", a, fmt.Sprint(n))
+			}
+		}
+	})
+	return err
+}
+
+// removedIndex reports whether a localSheetId names a removed hidden sheet.
+func (p *ooxPlan) removedIndex(v string) bool {
+	var i int
+	if _, err := fmt.Sscanf(v, "%d", &i); err != nil {
+		return false
+	}
+	return p.removedIx[i]
+}
+
+// externalRefRE matches a reference to another workbook, such as [1]Sheet1!A1.
+var externalRefRE = regexp.MustCompile(`\[[0-9]+\]`)
+
+// pptRules handles PresentationML: hidden slides removed from the section list,
+// presentation property extensions, and comment author names.
+func (p *ooxPlan) pptRules(root *xmlNode, t *ooxTally) error {
+	if root.is(nsP, "presentation") && len(p.removedID) > 0 {
+		editTree(root, func(e *xmlNode) xmlEdit {
+			if e.is(nsP14, "sldId") {
+				if id, _ := e.attr("", "id"); p.removedID[id] {
+					t.add(true, KindHidden, "hidden slide listed in a section", 1)
+					return xmlDrop
+				}
+			}
+			return xmlKeep
+		})
+	}
+	if root.is(nsP, "presentationPr") || root.is(nsP, "presProps") {
+		editTree(root, func(e *xmlNode) xmlEdit {
+			if e.is(nsP, "extLst") {
+				t.add(true, KindStructure, "presentation property extension list", 1)
+				return xmlDrop
+			}
+			return xmlKeep
+		})
+	}
+	root.walk(func(e *xmlNode) {
+		switch {
+		case e.is(nsP, "cmAuthor"), e.is(nsP188, "author"):
+			if v, ok := e.attr("", "name"); ok && v != "Author" {
+				e.setAttr("", "name", "Author")
+				t.add(true, KindAuthor, "comment author names (replaced with Author)", 1)
+			}
+		}
+	})
+	return nil
+}
+
+// dropRelRefs removes the references to a relationship that is being dropped
+// from one part. A reference the cleaner knows how to remove is removed (a link
+// attribute, a slide list entry, a printer or tag element). Any other reference
+// refuses the file, because removing it would change the content.
+func dropRelRefs(root *xmlNode, rid string, t *ooxTally) error {
+	attrRemove := map[string]bool{
+		"hyperlink": true, "hlinkClick": true, "hlinkHover": true, "hlinkMouseOver": true, "pageSetup": true,
+	}
+	elemRemove := map[string]bool{
+		"attachedTemplate": true, "tags": true, "commentRel": true, "sldId": true, "sld": true,
+		"externalData": true, "legacyDrawing": true, "legacyDrawingHF": true, "externalReference": true,
+		"userShapes": true, "sheet": true, "printerSettings": true,
+	}
+	var err error
+	editTree(root, func(e *xmlNode) xmlEdit {
+		found := false
+		for _, a := range e.attrs {
+			if a.space == nsRel && a.value == rid {
+				found = true
+			}
+		}
+		if !found || err != nil {
+			return xmlKeep
+		}
+		switch {
+		case attrRemove[e.local]:
+			kept := e.attrs[:0]
+			for _, a := range e.attrs {
+				if a.space != nsRel || a.value != rid {
+					kept = append(kept, a)
+				}
+			}
+			e.attrs = kept
+			t.add(true, KindStructure, "link or setting that pointed to a removed part", 1)
+			return xmlKeep
+		case elemRemove[e.local]:
+			t.add(true, KindStructure, "reference to a removed part", 1)
+			return xmlDrop
+		}
+		err = fmt.Errorf("%w: <%s> refers to relationship %s, which is removed", ErrUnsupported, e.local, rid)
+		return xmlKeep
+	})
+	return err
+}
+
+// checkRelRefs confirms that every relationship reference in a part names a
+// relationship the output keeps.
+func checkRelRefs(root *xmlNode, kept []ooxRel, part string) error {
+	ok := map[string]bool{}
+	for _, r := range kept {
+		ok[r.id] = true
+	}
+	var err error
+	root.walk(func(e *xmlNode) {
+		for _, a := range e.attrs {
+			if a.space == nsRel && !ok[a.value] && err == nil {
+				err = fmt.Errorf("%w: %s refers to relationship %q, which the output does not keep", ErrMalformed, part, a.value)
+			}
+		}
+	})
+	return err
+}
+
+// pruneEmpty removes elements with this name and no children, below root.
+func pruneEmpty(root *xmlNode, space, local string) {
+	editTree(root, func(e *xmlNode) xmlEdit {
+		if e.is(space, local) && len(e.kids) == 0 {
+			return xmlDrop
+		}
+		return xmlKeep
+	})
+}

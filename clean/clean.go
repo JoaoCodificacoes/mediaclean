@@ -44,6 +44,18 @@ const (
 	FormatAIFF Format = "AIFF"
 	FormatFLAC Format = "FLAC"
 	FormatZIP  Format = "ZIP"
+
+	// Office Open XML documents: the ZIP cleaner reports them under these names.
+	FormatDOCX Format = "DOCX"
+	FormatDOCM Format = "DOCM"
+	FormatDOTX Format = "DOTX"
+	FormatXLSX Format = "XLSX"
+	FormatXLSM Format = "XLSM"
+	FormatXLTX Format = "XLTX"
+	FormatPPTX Format = "PPTX"
+	FormatPPTM Format = "PPTM"
+	FormatPPSX Format = "PPSX"
+	FormatPOTX Format = "POTX"
 )
 
 // Kind says what a removed or kept item is. The values are stable: callers may
@@ -163,7 +175,7 @@ func Clean(ctx context.Context, data []byte, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	res := Result{Data: out, Format: format, Report: j.report()}
+	res := Result{Data: out, Format: j.format, Report: j.report()}
 	return res, nil
 }
 
