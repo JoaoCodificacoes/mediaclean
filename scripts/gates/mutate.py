@@ -482,6 +482,20 @@ MUTATIONS = [
      'if size, ok := w.frameNew[abs]; ok {\n\t\t\tbinary', 'if size, ok := w.frameNew[abs]; false && ok {\n\t\t\tbinary'),
     ("AVI index offsets not rewritten", "clean/avi.go",
      'binary.LittleEndian.PutUint32(w.out[f.pos+8:], uint32(val))', 'binary.LittleEndian.PutUint32(w.out[f.pos+8:], uint32(old)+uint32(0*val))'),
+    ("URL scheme never detected", "clean/xml_policy.go",
+     'i := strings.IndexByte(v[:end], \':\')', 'i := -1'),
+    ("OPF element vocabulary off", "clean/epub.go",
+     'xmlVocabPolicy(j, opfPath, opf, vocabOPF)', '_ = vocabOPF'),
+    ("XHTML element and attribute vocabulary off", "clean/epub.go",
+     'xmlVocabPolicy(j, name, root, vocabXHTML)', '_ = vocabXHTML'),
+    ("NCX element vocabulary off", "clean/epub.go",
+     'xmlVocabPolicy(j, name, root, vocabNCX)', '_ = vocabNCX'),
+    ("SVG reference to a package member removed", "clean/svg.go",
+     'if w.j.localRef != nil && w.j.localRef(v) {', 'if false && w.j.localRef != nil && w.j.localRef(v) {'),
+    ("ODF document-property field not fixed", "clean/odf.go",
+     'e.setOrAddAttr(nsText, "fixed", "true")', '_ = e'),
+    ("ODF bookmark-ref missing from schema table", "clean/odf_schema_names.go",
+     'bookmark-end bookmark-ref bookmark-start', 'bookmark-end bookmark-start'),
 ]
 
 def go_test(dst):
