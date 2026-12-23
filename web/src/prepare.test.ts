@@ -82,6 +82,15 @@ describe('photo', () => {
   });
 });
 
+describe('progress', () => {
+  it('is not reported when nothing is converted', async () => {
+    const onProgress = vi.fn();
+    await prepareFile(new Blob(['GIF89a...']), { onProgress });
+    await prepareFile(fixture('h264-aac-2s.mp4'), { onProgress });
+    expect(onProgress).not.toHaveBeenCalled();
+  });
+});
+
 describe('options and cancellation', () => {
   it('rejects an unusable option with a RangeError, not a refusal', async () => {
     await expect(prepareFile(new Blob(['x']), { maxBytes: 0 })).rejects.toBeInstanceOf(RangeError);

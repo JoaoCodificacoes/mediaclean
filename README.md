@@ -103,8 +103,8 @@ or encode, is refused as `bad_clip`.
 **Browser limits.** The conversion uses WebCodecs, so it is limited to what the
 browser can encode. Only H.264 video and AAC audio are produced. AAC audio is not
 encoded in every browser: if it is missing, a clip with other audio is refused.
-No WebAssembly AAC encoder is included, because the app's Content Security Policy
-forbids WebAssembly.
+No WebAssembly AAC encoder is included, so the package works under a Content
+Security Policy that forbids WebAssembly.
 
 **Licence.** The browser package depends on `mediabunny` 1.66.8, which is
 licensed under MPL-2.0. It is loaded only when a file is a video, with a dynamic

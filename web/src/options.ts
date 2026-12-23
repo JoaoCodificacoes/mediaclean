@@ -23,7 +23,7 @@ export interface PrepareOptions {
   clipHeight?: number;
   /** Longest accepted clip, in seconds. Longer clips are refused, not trimmed. Default 20. */
   clipMaxDuration?: number;
-  /** Called with a number from 0 to 1 while a clip converts, and with 1 when done. */
+  /** Called with a number from 0 to 1 while a clip is converted. Not called when nothing is. */
   onProgress?: (progress: number) => void;
   /** Stops the work early. The promise rejects with the signal's reason. */
   signal?: AbortSignal;

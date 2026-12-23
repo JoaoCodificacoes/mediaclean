@@ -34,8 +34,8 @@ Defaults: `maxBytes` 5,000,000; `photoSide` 2048; `photoQuality` 0.85;
   without sound.
 - AAC encoding is not available everywhere. Where it is missing, a clip whose
   audio must be re-encoded is refused as `bad_clip`.
-- No WebAssembly AAC encoder is included: the app's Content Security Policy
-  forbids WebAssembly.
+- No WebAssembly AAC encoder is included, so the package works under a Content
+  Security Policy that forbids WebAssembly.
 - Bundlers must honour mediabunny's `browser` field, which disables its Node file
   module.
 

@@ -62,7 +62,6 @@ export async function prepareVideo(
       longSide <= limits.clipMaxDimension &&
       file.size <= limits.maxBytes
     ) {
-      onProgress?.(1);
       return { type: 'clip', body: file.slice(0, file.size, 'video/mp4') };
     }
     return await convert(mb, input, video, audio, audioCodec, duration, limits, onProgress, signal);

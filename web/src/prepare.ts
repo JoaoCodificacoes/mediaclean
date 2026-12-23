@@ -40,7 +40,6 @@ export async function prepareFile(file: Blob, options: PrepareOptions = {}): Pro
   }
   throwIfAborted(signal);
   if (prepared.body.size > limits.maxBytes) throw new FileRefused('too_large');
-  onProgress?.(1);
   return prepared;
 }
 
