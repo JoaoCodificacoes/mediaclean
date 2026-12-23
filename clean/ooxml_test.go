@@ -987,3 +987,31 @@ func TestOOXMLDefinedNameFreeTextIsRemoved(t *testing.T) {
 		t.Error("defined name free text survived")
 	}
 }
+
+// splitFieldDoc builds a document whose HYPERLINK field target is split over
+// several instrText runs, the way Word writes long instructions. The local
+// path in the target must not survive, and the result must stay.
+func splitFieldDoc(instr ...string) string {
+	var b strings.Builder
+	b.WriteString(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>`)
+	for _, s := range instr {
+		b.WriteString(`<w:r><w:instrText xml:space="preserve">` + s + `</w:instrText></w:r>`)
+	}
+	b.WriteString(`<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Shown result 7731</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:body></w:document>`)
+	return b.String()
+}
+
+// TestOOXMLSplitLocalFieldTargetIsRemoved: a HYPERLINK whose local file path is
+// split over runs leaks the path unless the fragments are joined first.
+func TestOOXMLSplitLocalFieldTargetIsRemoved(t *testing.T) {
+	p, ov := docxParts()
+	p.put("word/document.xml", xmlDecl+splitFieldDoc(` HYPERLINK "C:\Users\CANARYSPLIT7731\`, `report.docx"`))
+	res := mustClean(t, p.finish(ov), Options{})
+	doc := readPkg(t, res.Data)["word/document.xml"]
+	if bytes.Contains(doc, []byte("CANARYSPLIT7731")) {
+		t.Error("local path split over field instruction runs survived")
+	}
+	if !bytes.Contains(doc, []byte("Shown result 7731")) {
+		t.Error("field result was lost")
+	}
+}

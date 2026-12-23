@@ -18,6 +18,7 @@ const (
 func (p *ooxPlan) leakRules(root *xmlNode, t *ooxTally) error {
 	macro := strings.Contains(p.ctOf(p.main), "macroEnabled")
 	dropFormFieldText(root, t)
+	neutraliseFields(root, t)
 	editTree(root, func(e *xmlNode) xmlEdit {
 		if e.kind != xmlElem {
 			return xmlKeep
@@ -38,9 +39,6 @@ func (p *ooxPlan) leakRules(root *xmlNode, t *ooxTally) error {
 			if _, ok := e.attr("", "title"); ok {
 				t.add(false, KindUserData, "alternative text kept (title)", 1)
 			}
-		}
-		if e.is(nsW, "instrText") || e.is(nsW, "delInstrText") {
-			neutraliseFieldText(e, t)
 		}
 		if e.is(nsW, "tag") {
 			t.add(true, KindUserData, "content control tags removed", 1)
@@ -125,45 +123,97 @@ func neutralName(id string) string {
 	return "Object " + id
 }
 
-// neutraliseFieldText removes a field instruction whose target is a local or
-// network file, or a macro, and keeps the displayed result. A FILENAME field
-// loses its \p switch, which would print the full path.
-func neutraliseFieldText(e *xmlNode, t *ooxTally) {
-	if len(e.kids) == 0 || e.kids[0].kind != xmlText {
+// fieldState is one field being read: its instruction fragments, in order, and
+// whether the reader is still in the instruction (before separate).
+type fieldState struct {
+	instr   []*xmlNode
+	inInstr bool
+}
+
+// neutraliseFields reads the field characters and instruction text of the whole
+// document in order, so that an instruction Word split over several runs (even
+// across paragraphs) is judged whole. A field whose target is a local or
+// network file loses its instruction text in every fragment; its result runs
+// and field characters stay, so the document stays valid.
+func neutraliseFields(root *xmlNode, t *ooxTally) {
+	var stack []*fieldState
+	root.walk(func(e *xmlNode) {
+		switch {
+		case e.is(nsW, "fldChar"):
+			v, _ := e.attr(nsW, "fldCharType")
+			switch v {
+			case "begin":
+				stack = append(stack, &fieldState{inInstr: true})
+			case "separate":
+				if n := len(stack); n > 0 {
+					stack[n-1].inInstr = false
+				}
+			case "end":
+				if n := len(stack); n > 0 {
+					f := stack[n-1]
+					stack = stack[:n-1]
+					finishField(f, t)
+				}
+			}
+		case e.is(nsW, "instrText") || e.is(nsW, "delInstrText"):
+			if n := len(stack); n > 0 && stack[n-1].inInstr {
+				stack[n-1].instr = append(stack[n-1].instr, e)
+			}
+		}
+	})
+}
+
+// finishField decides one whole instruction. The joined text is judged, then
+// either the file switch is removed from FILENAME, or every fragment is cleared
+// except the first, which keeps a single space.
+func finishField(f *fieldState, t *ooxTally) {
+	if len(f.instr) == 0 {
 		return
 	}
-	instr := e.kids[0].text
-	fields := strings.Fields(instr)
+	var joined strings.Builder
+	for _, n := range f.instr {
+		if len(n.kids) > 0 && n.kids[0].kind == xmlText {
+			joined.WriteString(n.kids[0].text)
+		}
+	}
+	text := joined.String()
+	fields := strings.Fields(text)
 	if len(fields) == 0 {
 		return
 	}
 	switch strings.ToUpper(fields[0]) {
 	case "FILENAME":
 		if hasSwitch(fields, "\\p") {
-			e.kids[0].text = " FILENAME " + removeSwitch(fields[1:], "\\p")
+			setFragments(f.instr, " FILENAME "+removeSwitch(fields[1:], "\\p"))
 			t.add(true, KindProvenance, "FILENAME field path switch removed (result kept)", 1)
 		}
 	case "INCLUDETEXT", "INCLUDEPICTURE", "INCLUDE", "LINK", "DDE", "DDEAUTO", "HYPERLINK", "EMBED", "IMPORT":
 		if len(fields) < 2 {
 			return
 		}
-		// Word can split one instruction across runs. A fragment with an open
-		// quote has no whole target, and blanking it breaks the fields around it.
-		if strings.Count(instr, "\"")%2 == 1 {
-			return
-		}
 		target := strings.Trim(fields[1], "\"")
-		if target == "" {
-			return
-		}
-		if strings.HasPrefix(target, "\\l") || strings.HasPrefix(target, "\\") && len(target) == 2 {
+		if target == "" || strings.HasPrefix(target, "\\") && len(target) == 2 || strings.HasPrefix(target, "\\l") {
 			return // an internal bookmark jump names no file
 		}
 		if isWebTarget(target) {
 			return
 		}
-		e.kids[0].text = " "
+		setFragments(f.instr, " ")
 		t.add(true, KindProvenance, "field to a local or network target removed (result kept)", 1)
+	}
+}
+
+// setFragments puts text in the first instruction fragment and clears the rest.
+func setFragments(frags []*xmlNode, text string) {
+	for i, n := range frags {
+		if len(n.kids) == 0 || n.kids[0].kind != xmlText {
+			continue
+		}
+		if i == 0 {
+			n.kids[0].text = text
+		} else {
+			n.kids[0].text = ""
+		}
 	}
 }
 
