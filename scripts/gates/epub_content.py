@@ -27,6 +27,7 @@ NS_CONT = "{urn:oasis:names:tc:opendocument:xmlns:container}"
 
 
 SVG_NS = "{http://www.w3.org/2000/svg}"
+XHTML_NS = "{http://www.w3.org/1999/xhtml}"
 
 
 def visible_text(root):
@@ -41,7 +42,8 @@ def visible_text(root):
     skipped = [0]
 
     def walk(el, hidden):
-        is_skip = el.tag in (SVG_NS + "title", SVG_NS + "desc", SVG_NS + "style")
+        is_skip = el.tag in (SVG_NS + "title", SVG_NS + "desc", SVG_NS + "style",
+                             XHTML_NS + "style", XHTML_NS + "script")
         if is_skip:
             skipped[0] += len("".join(el.itertext()))
         inner = hidden or is_skip
@@ -68,10 +70,31 @@ def image_digest(data):
         return None
 
 
+def link_allowed(href, dirname, members):
+    """Mirrors the cleaner's link policy (clean/xml_policy.go, linkAllowed).
+
+    A link to http, https, mailto or a fragment is kept, and so is a path to a member
+    of the package. Anything else (local files, absolute paths, data URIs, paths that
+    leave the package) is removed by the cleaner, so the gate expects it to go.
+    """
+    v = href.strip()
+    if v == "" or v.startswith("#"):
+        return True
+    if ":" in v and "/" not in v.split(":", 1)[0]:
+        return v.split(":", 1)[0].lower() in ("http", "https", "mailto")
+    if v.startswith("/") or "\\" in v:
+        return False
+    p = re.split(r"[?#]", v, maxsplit=1)[0]
+    full = posixpath.normpath(posixpath.join(dirname, urllib.parse.unquote(p)))
+    return full in members and not full.startswith("../") and full != ".."
+
+
 def spine(z):
     """Returns [(name, text, links)] for each spine document, in reading order.
 
     An image in the spine is compared by its decoded pixels (text is then the digest).
+    Each link is (tag, raw target, resolved name); the caller filters them with
+    link_allowed, because the cleaner removes the targets it does not allow.
     """
     cont = ET.fromstring(z.read("META-INF/container.xml"))
     opf_path = cont.find(".//" + NS_CONT + "rootfile").get("full-path")
@@ -94,7 +117,7 @@ def spine(z):
         for el in root.iter():
             href = el.get("href") or el.get("src")
             if href is not None and el.tag.split("}")[-1] in ("a", "link", "img", "image", "source", "use"):
-                links.append((el.tag.split("}")[-1], posixpath.normpath(posixpath.join(posixpath.dirname(name), href))))
+                links.append((el.tag.split("}")[-1], href, posixpath.dirname(name)))
         docs.append((name, text, links))
     return docs
 
@@ -140,10 +163,16 @@ def main(argv):
             problems.append("image in the spine cannot be decoded: %s" % name)
     if [d[0] for d in sa] != [d[0] for d in sb]:
         problems.append("reading order differs")
+    members = set(zipfile.ZipFile(orig).namelist())
+    removed_links = 0
     for (na, ta, la), (nb, tb, lb) in zip(sa, sb):
         if ta != tb:
             problems.append("text differs in %s" % na)
-        if la != lb:
+        # The cleaner removes the targets it does not allow; the rest must match exactly.
+        want = [(tag, href) for tag, href, d in la if link_allowed(href, d, members)]
+        removed_links += len(la) - len(want)
+        got = [(tag, href) for tag, href, _ in lb]
+        if want != got:
             problems.append("links differ in %s" % na)
     work = tempfile.mkdtemp(prefix="epubgate-")
     try:
@@ -159,8 +188,8 @@ def main(argv):
     if problems:
         print("FAIL: %s: %s" % (name, "; ".join(problems)))
         return 1
-    print("PASS: %s (%d spine documents, text and links identical; epubcheck errors %s -> %s)"
-          % (name, len(sa), ea, eb))
+    print("PASS: %s (%d spine documents, text and links identical, %d local or external links removed as expected; epubcheck errors %s -> %s)"
+          % (name, len(sa), removed_links, ea, eb))
     return 0
 
 

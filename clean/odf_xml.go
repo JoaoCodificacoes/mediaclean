@@ -53,6 +53,7 @@ const (
 	nsOPS        = "http://www.idpf.org/2007/ops"
 	nsSMIL       = "http://www.w3.org/ns/SMIL"
 	nsMathML     = "http://www.w3.org/1998/Math/MathML"
+	nsCML        = "http://www.xml-cml.org/schema"
 )
 
 // xkind is the kind of one node of an XML tree.

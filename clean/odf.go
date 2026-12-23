@@ -108,9 +108,14 @@ func cleanODF(j *job, data []byte) ([]byte, error) {
 
 	// The XML parts are written first, because they name the pictures they
 	// use. A picture that no part refers to is removed and reported.
-	ctx := &odfCtx{pkg: map[string]bool{}, refs: map[string]bool{}}
+	ctx := &odfCtx{pkg: map[string]bool{}, refs: map[string]bool{}, values: map[string]bool{}}
 	for _, m := range mem {
 		ctx.pkg[m.name] = true
+	}
+	for _, p := range parts {
+		if p.keep && isODFPart(p.m.name, path.Base(p.m.name)) {
+			odfCollectValues(j, p, ctx.values)
+		}
 	}
 	outs := map[string]zipOut{}
 	for _, p := range parts {
@@ -358,6 +363,33 @@ func reportZIPMembersSet(j *job, mem []zipMember) {
 type odfCtx struct {
 	pkg  map[string]bool
 	refs map[string]bool
+	// values holds every attribute value of the XML parts, and every fragment
+	// target. A drawing name in it is referred to, so it is not renamed.
+	values map[string]bool
+}
+
+// odfCollectValues adds the attribute values of one XML part to values. A part
+// that does not parse adds nothing; it is refused when it is written.
+func odfCollectValues(j *job, p odfMember, values map[string]bool) {
+	plain, err := zipInflate(j, p.m)
+	if err != nil || plain == nil {
+		return
+	}
+	root, err := parseXML(j, plain)
+	if err != nil {
+		return
+	}
+	root.eachElem(func(e *xnode) {
+		for _, a := range e.attrs {
+			if a.ns == nsDraw && a.local == "name" {
+				continue
+			}
+			values[a.value] = true
+			if strings.HasPrefix(a.value, "#") {
+				values[a.value[1:]] = true
+			}
+		}
+	})
 }
 
 // cleanODFPart rewrites one XML part of an OpenDocument package.
@@ -385,7 +417,7 @@ func cleanODFPart(j *job, name string, plain []byte, ctx *odfCtx) ([]byte, error
 	case "settings.xml":
 		cleanODFSettings(j, name, doc)
 	default:
-		if err := cleanODFBody(j, name, doc); err != nil {
+		if err := cleanODFBody(j, name, doc, ctx); err != nil {
 			return nil, err
 		}
 	}
@@ -513,12 +545,12 @@ func isASCIILetter(c byte) bool {
 // tracked changes keep their text but lose their authors and dates. With
 // RemoveHiddenContent they are removed, with the speaker notes, macros and
 // event bindings.
-func cleanODFBody(j *job, part string, root *xnode) error {
+func cleanODFBody(j *job, part string, root *xnode, ctx *odfCtx) error {
 	hidden := j.opts.RemoveHiddenContent
 	if err := odfHiddenContent(j, part, root, hidden); err != nil {
 		return err
 	}
-	renameShapes(j, part, root)
+	renameShapes(j, part, root, ctx.values)
 	root.eachElem(func(e *xnode) {
 		if v, ok := e.attrVal(nsStyle, "display-name"); ok {
 			j.keep(KindUserData, part+": style display name kept (listed): "+v, 1)
@@ -608,44 +640,47 @@ func odfHiddenContent(j *job, part string, root *xnode, hidden bool) error {
 	return nil
 }
 
-// renameShapes replaces the drawing shape names of a part with generated names
-// in document order, and points the fragment links of the part at the new
-// names. The names are shown nowhere, but they can say what a document contains.
-func renameShapes(j *job, part string, root *xnode) {
-	names := map[string]string{}
+// shapeElements are the drawing elements whose draw:name is a label of the
+// shape. Names of resources (gradients, markers, layers, pages) are referred to
+// by other attributes, so they are not renamed.
+var shapeElements = map[string]bool{
+	"frame": true, "custom-shape": true, "rect": true, "ellipse": true, "circle": true,
+	"line": true, "polyline": true, "polygon": true, "path": true, "connector": true,
+	"measure": true, "caption": true, "g": true, "control": true, "text-box": true,
+	"page-thumbnail": true, "image": true,
+}
+
+// renameShapes replaces the names of shapes in a part with generated names, in
+// document order. A name that some attribute refers to (in this part or any
+// other) is kept and listed, because renaming it would break the reference.
+func renameShapes(j *job, part string, root *xnode, referred map[string]bool) {
+	renamed, kept := 0, 0
 	n := 0
 	root.eachElem(func(e *xnode) {
-		if v, ok := e.attrVal(nsDraw, "name"); ok {
+		v, ok := e.attrVal(nsDraw, "name")
+		if !ok || e.ns != nsDraw || !shapeElements[e.local] {
+			return
+		}
+		if referred[v] {
+			kept++
+			return
+		}
+		for {
 			n++
-			if _, seen := names[v]; !seen {
-				names[v] = "obj" + itoa(n)
+			if !referred["obj"+itoa(n)] {
+				break
 			}
 		}
+		if nv := "obj" + itoa(n); nv != v {
+			e.setAttrFunc(nsDraw, "name", func(string) (string, bool) { return nv, true })
+			renamed++
+		}
 	})
-	if n == 0 {
-		return
+	if renamed > 0 {
+		j.remove(KindUserData, part+": shape names replaced with generated names", renamed)
 	}
-	changed := 0
-	root.eachElem(func(e *xnode) {
-		e.setAttrFunc(nsDraw, "name", func(v string) (string, bool) {
-			nv := names[v]
-			if nv != v {
-				changed++
-			}
-			return nv, nv != ""
-		})
-		e.setAttrFunc(nsXLink, "href", func(v string) (string, bool) {
-			if !strings.HasPrefix(v, "#") {
-				return "", false
-			}
-			if nv, ok := names[v[1:]]; ok {
-				return "#" + nv, true
-			}
-			return "", false
-		})
-	})
-	if changed > 0 {
-		j.remove(KindUserData, part+": shape names replaced with generated names", changed)
+	if kept > 0 {
+		j.keep(KindUserData, part+": shape names kept (referred to by another element)", kept)
 	}
 }
 

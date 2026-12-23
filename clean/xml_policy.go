@@ -53,6 +53,8 @@ var xmlAllowedNS = map[string]bool{
 	nsOPS:       true,
 	nsSMIL:      true,
 	nsMathML:    true,
+	// Chemical Markup Language, a published vocabulary whose elements hold text.
+	nsCML: true,
 }
 
 // linkAllowed reports whether a link or reference value may stay in the file:
@@ -134,22 +136,26 @@ func isLinkAttr(e *xnode, a xattr) bool {
 }
 
 // rewrite applies the link policy below n. An anchor (a or text:a) whose target
-// is not allowed is removed but its content is kept, so the text stays. Any
-// other element with a disallowed target is removed with its content. The
+// is not allowed keeps its element and its content, and loses the attribute that
+// named the target, so the text and the structure of the part stay as they are.
+// Any other element with a disallowed target is removed with its content. The
 // report names the element, never the target, so a local path is not repeated.
 func (lr linkRules) rewrite(j *job, part string, n *xnode) []*xnode {
 	if n.kind != xElem {
 		return []*xnode{n}
 	}
-	if lr.badLink(n) != "" {
-		if n.local == "a" && (n.ns == nsXHTML || n.ns == nsText || n.ns == "") {
-			j.remove(KindProvenance, part+": link to a local or external file removed (text kept)", 1)
-			var out []*xnode
-			for _, c := range n.kids {
-				out = append(out, lr.rewrite(j, part, c)...)
+	if n.local == "a" && (n.ns == nsXHTML || n.ns == nsText || n.ns == nsSVG || n.ns == "") {
+		lr.badLink(n) // records the in-package members the anchor refers to
+		n.dropAttrs(func(a xattr) bool {
+			if !isLinkAttr(n, a) {
+				return false
 			}
-			return out
-		}
+			_, ok := linkAllowed(a.value, lr.dir, lr.pkg)
+			return !ok
+		}, func(a xattr) {
+			j.remove(KindProvenance, part+": link to a local or external file removed (text kept)", 1)
+		})
+	} else if lr.badLink(n) != "" {
 		j.remove(KindProvenance, part+": element "+n.name+" pointing to a local or external file removed", 1)
 		return nil
 	}
@@ -243,6 +249,10 @@ func schemaRemovesAttr(e *xnode, a xattr) bool {
 // schema does not define. It removes data-* attributes, which carry application
 // data. Each removal is reported under part.
 func xmlNamespacePolicy(j *job, part string, root *xnode) {
+	// A namespace declaration whose prefix is used in a value or text (an
+	// OpenDocument formula such as of:=SUM(...) is one) is kept: removing it
+	// would change what those values mean. Its URI names no person.
+	used := usedText(root)
 	root.prune(func(c *xnode) bool {
 		if c.kind != xElem {
 			return false
@@ -261,7 +271,7 @@ func xmlNamespacePolicy(j *job, part string, root *xnode) {
 		e.dropAttrs(func(a xattr) bool {
 			switch {
 			case a.ns == nsXMLNS:
-				return a.value != "" && !xmlAllowedNS[a.value]
+				return a.value != "" && !xmlAllowedNS[a.value] && !strings.Contains(used, a.local+":")
 			case a.ns == "":
 				return strings.HasPrefix(a.local, "data-") || schemaRemovesAttr(e, a)
 			case a.ns == nsXML:
@@ -329,4 +339,26 @@ func cssLinkPolicy(j *job, part string, css []byte, lr linkRules) ([]byte, int) 
 		return []byte("url()")
 	})
 	return out, n
+}
+
+// usedText returns the attribute values and text of the tree, joined, so that
+// a prefix used in a value can be found.
+func usedText(root *xnode) string {
+	var b strings.Builder
+	var walk func(*xnode)
+	walk = func(n *xnode) {
+		if n.kind == xText {
+			b.WriteString(n.text)
+			b.WriteByte(' ')
+		}
+		for _, a := range n.attrs {
+			b.WriteString(a.value)
+			b.WriteByte(' ')
+		}
+		for _, c := range n.kids {
+			walk(c)
+		}
+	}
+	walk(root)
+	return b.String()
 }

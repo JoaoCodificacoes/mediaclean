@@ -53,14 +53,14 @@ const odfSettingsXML = `<?xml version="1.0" encoding="UTF-8"?>
 // tracked change with authors and dates, and a speaker-note-free body.
 const odfContentXML = `<?xml version="1.0" encoding="UTF-8"?>
 <!-- ` + canary + `-comment -->
-<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:script="http://openoffice.org/2000/script" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" office:version="1.2">
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:script="http://openoffice.org/2000/script" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" office:version="1.2">
 <office:scripts><office:script script:language="ooo:Basic"><ooo:libraries xmlns:ooo="http://openoffice.org/2004/office"/></office:script></office:scripts>
 <office:body><office:text>
 <text:tracked-changes>
 <text:changed-region text:id="ct1"><text:insertion><office:change-info><dc:creator>` + canary + `-track</dc:creator><dc:date>2022-03-04T05:06:07</dc:date></office:change-info></text:insertion></text:changed-region>
 </text:tracked-changes>
 <text:p text:style-name="P1" loext:rsid="` + canary + `-rsid">Visible body text one <text:change-start text:change-id="ct1"/>inserted<text:change-end text:change-id="ct1"/>.</text:p>
-<text:p><office:annotation><dc:creator>` + canary + `-annot</dc:creator><dc:date>2022-03-04T05:06:08</dc:date><text:p>Annotation text</text:p></office:annotation>Visible body text two.</text:p>
+<text:p><office:annotation><dc:creator>` + canary + `-annot</dc:creator><meta:creator-initials>` + canary + `-init</meta:creator-initials><dc:date>2022-03-04T05:06:08</dc:date><text:p>Annotation text</text:p></office:annotation>Visible body text two.</text:p>
 <text:variable-decls><text:user-field-decl office:name="Client" office:value-type="string" office:string-value="Visible name"/></text:variable-decls>
 <text:p><draw:frame draw:name="Logo" svg:width="2cm" svg:height="2cm"><draw:image xlink:href="Pictures/image1.png" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame></text:p>
 </office:text></office:body>
