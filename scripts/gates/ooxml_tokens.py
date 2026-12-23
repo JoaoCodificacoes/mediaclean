@@ -1,39 +1,75 @@
 #!/usr/bin/env python3
-"""Extracts the OOXML name list from LibreOffice's OOXML importer library.
+"""Extract the OOXML token table from LibreOffice's OOXML importer.
 
-  python3 -I scripts/gates/ooxml_tokens.py [LIBRARY] > clean/ooxml_tokens.txt
+Usage: python3 -I scripts/gates/ooxml_tokens.py LIBRARY OUT
 
-The importer keeps its token names (XML element and attribute names, enum
-values) as NUL-terminated strings in one read-only data region. This script
-reads that region by file offset and writes the names that start with a
-lowercase letter, sorted, one per line. Only names are kept; no code or
-other data is copied.
+The library (libooxlo.so, LibreOffice 24.2) holds its token names as an array
+of pointers. The linker merges string tails, so a plain string search misses
+short names. This script follows the relocations: each pointer in the array
+is resolved to its string, and the contiguous run of strings that contains
+the token "delText" is the table. Output is sorted, one name per line.
 
-Provenance: LibreOffice 24.2.7.2, libooxlo.so, window 0x4a3000-0x4b8000 (chosen
-where the corpus names cluster). The region is not a clean table: it also holds
-some UNO property names and enum values, so the list is a superset of the
-OOXML names. Names that occur only as suffixes of longer strings (linker tail
-merging) are not extracted. The corpus's own observed names are checked
-separately in clean/ooxml_vocab_table.go.
+Only names are written. No code from the library is copied.
 """
-import re
+
+import struct
 import sys
 
-DEFAULT = "/usr/lib/libreoffice/program/libooxlo.so"
-LO = 0x4A3000
-HI = 0x4B8000
 
+def main(lib, out):
+    d = open(lib, "rb").read()
+    shoff = struct.unpack_from("<Q", d, 40)[0]
+    es, n, _ = struct.unpack_from("<HHH", d, 58)
+    sec = [struct.unpack_from("<IIQQQQIIQQ", d, shoff + i * es) for i in range(n)]
 
-def main(argv):
-    path = argv[1] if len(argv) > 1 else DEFAULT
-    with open(path, "rb") as f:
-        data = f.read()
-    region = data[LO:HI]
-    names = set(m.decode() for m in re.findall(rb"[A-Za-z][A-Za-z0-9]*(?=\x00)", region))
-    for n in sorted(x for x in names if x[0].islower()):
-        sys.stdout.write(n + "\n")
-    return 0
+    def off(v):
+        for s in sec:
+            if s[1] != 8 and s[3] and s[3] <= v < s[3] + s[5]:
+                return v - s[3] + s[4]
+        return None
+
+    def name(v):
+        o = off(v)
+        if o is None:
+            return None
+        b = d[o:d.index(b"\0", o)]
+        try:
+            t = b.decode("ascii")
+        except UnicodeDecodeError:
+            return None
+        return t if len(t) < 80 and t.isprintable() else None
+
+    rel = {}
+    for s in sec:
+        if s[1] == 4:  # SHT_RELA
+            for o in range(s[4], s[4] + s[5], 24):
+                a, i, add = struct.unpack_from("<QQq", d, o)
+                if i & 0xFFFFFFFF == 8:  # R_*_RELATIVE
+                    rel[a] = add
+
+    runs, cur, prev = [], [], None
+    for a in sorted(rel):
+        t = name(rel[a])
+        if t is None or (prev is not None and a != prev + 8):
+            if len(cur) > 500:
+                runs.append(cur)
+            cur = []
+        if t is not None:
+            cur.append(t)
+        prev = a
+    if len(cur) > 500:
+        runs.append(cur)
+
+    table = next((r for r in runs if "delText" in r), None)
+    if table is None:
+        sys.exit("token table not found")
+    names = sorted(set(table))
+    with open(out, "w", encoding="ascii") as f:
+        f.write("\n".join(names) + "\n")
+    print(f"{len(names)} names written")
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    main(sys.argv[1], sys.argv[2])
