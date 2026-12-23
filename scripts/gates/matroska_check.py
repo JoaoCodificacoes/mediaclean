@@ -175,6 +175,14 @@ def seek_compare(src, out):
         a, _ = framemd5(src, ["-ss", "0.5", "-map", "0:%d" % si, "-c", "copy"])
         b, _ = framemd5(out, ["-ss", "0.5", "-map", "0:%d" % oi, "-c", "copy"])
         if a is None or b is None or a != b:
+            # Packet bytes may legitimately change (see compare_stream): then the
+            # decoded frames read from 0.5 s must match instead.
+            if ct == "video":
+                a2, _ = framemd5(src, ["-ss", "0.5", "-map", "0:%d" % si])
+                b2, _ = framemd5(out, ["-ss", "0.5", "-map", "0:%d" % oi])
+                if a2 is not None and a2 == b2:
+                    msgs.append(si)
+                    continue
             return False, "stream %d differs after seeking to 0.5 s" % si
         msgs.append(si)
     return True, "streams %s match after seeking" % msgs
