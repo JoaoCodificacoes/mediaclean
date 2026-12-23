@@ -445,8 +445,8 @@ func oggFLACBlocks(j *job, hdr []oggPacket) ([][]byte, []byte, error) {
 		if n := int(be24(d[1:4])); 4+n != len(d) {
 			return nil, nil, fmt.Errorf("%w: Ogg FLAC metadata packet has the wrong length", ErrMalformed)
 		}
-		if flacKeepBlock(j, typ, d[4:]) {
-			kept = append(kept, d[4:])
+		if body, ok := flacKeepBlock(j, typ, d[4:]); ok {
+			kept = append(kept, body)
 			keptTypes = append(keptTypes, byte(typ))
 		}
 	}

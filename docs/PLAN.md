@@ -37,6 +37,8 @@ A subpackage, so users of the root upload processor do not compile every format.
 ## Versions
 
 ### v0.2: everyday media, CLI
+Status: done. Result: docs/results/v0.2.0.md. Later changes are in the README table.
+
 JPEG (incl. MPO and trailing motion-photo video), PNG/APNG, GIF, WebP, BMP, PPM family, SVG/SVGZ
 (also scripts, editor namespaces, comments), MP4, M4V, MOV, M4A, M4B, 3GP, F4V (any codec,
 fragmented files too, timed-metadata/GPS tracks dropped), MP3 (ID3v1/v2, APE, Lyrics3), AAC/ADTS,
@@ -44,10 +46,14 @@ WAV/BWF, AIFF, FLAC. Video/audio stream bytes are copied; encoder text in H.264/
 messages is reported as Kept unless it can be removed safely.
 
 ### v0.3: ZIP
+Status: done for plain ZIP (docs/results/v0.3.0.md); ZIP64 read and write added later (docs/results/zip64.md). Document packages are refused.
+
 Plain ZIP archives (timestamps, comments, extra fields, contents cleaned recursively). Documents
 that are ZIP packages (Office, OpenDocument, EPUB, iWork) are refused until their own version.
 
 ### v0.4: Office and other documents
+Status: partly done. Done: TAR, gzip, torrent, XML and CSS (docs/results/archives-text.md, xml-css.md); XPS and OXPS refused (xps.md). Not done: bz2 and xz; Office, OpenDocument and EPUB (in progress, refused until then); iWork refused.
+
 Moved out of v0.3 by the owner. TAR and tar.gz/bz2/xz
 (owner names, ids, times), DOCX/DOCM, XLSX/XLSM, PPTX/PPTM/PPSX, ODT/ODS/ODP/ODG, XPS/OXPS, EPUB,
 XML/XSD/XSL and CSS comments, torrent (creator, date, comment; the info dictionary stays
@@ -58,6 +64,8 @@ consistent. Macros are kept unless RemoveHiddenContent, and reported.
 Tracked changes: accept them (drop `w:del`, unwrap `w:ins`), including moves and property changes.
 
 ### v0.5: PDF
+Status: done for the listed cases (docs/results/pdf.md). Encrypted, JPX and inline-image files are refused. Open items: see the Not done section of pdf.md.
+
 Always a complete rewrite with only reachable objects; never an incremental update. Remove Info,
 all XMP streams, document ID (replace with a content-derived one), PieceInfo, page thumbnails,
 LastModified, attachments, JavaScript and automatic actions, old revisions, unreferenced objects,
@@ -67,11 +75,15 @@ Encrypted files that need a password are refused.
 pdfcpu (Apache-2.0) may be used as parser/writer if it passes the gates; otherwise write our own.
 
 ### v0.6: newer images, other video and audio
+Status: partly done. Done: HEIC, HEIF and AVIF (heif.md); JPEG XL (jpegxl.md); JPEG 2000 JP2 and codestream (jpeg2000.md); TIFF (tiff-psd.md); WebM and Matroska (matroska.md); AVI (avi.md); Ogg (ogg.md). In progress: WMV and WMA (ASF), APE, WavPack, Musepack, OptimFROG, TAK.
+
 HEIC/HEIF, AVIF (`iloc` offsets rewritten, Exif/XMP items really removed, not just unlinked), JPEG XL,
 JPEG 2000, TIFF, WebM/MKV, AVI, WMV/WMA (ASF), OGG/Opus/Speex/OGA, APE, WavPack, Musepack,
 OptimFROG, TAK.
 
 ### v0.7: camera RAW and Apple documents
+Status: partly done. Done: DNG and CR2 (raw.md). Refused: NEF, ARW, RW2, CR3 (raw.md). In progress: ORF, PEF, SRW, RAF. iWork (Pages, Numbers, Keynote) is refused: see the README.
+
 DNG, CR2, CR3, NEF, ARW, ORF, RW2, PEF, SRW, RAF: remove GPS, owner, serial numbers, dates, XMP,
 IPTC, and the same data inside embedded previews, without touching sensor data or the tags needed
 to develop it. Maker notes: remove what is known safe, list the rest under Kept.
@@ -79,6 +91,8 @@ Pages, Numbers, Keynote: remove previews, document identifiers, metadata plists,
 A type that cannot pass the gates is left unsupported and documented, not shipped half-working.
 
 ### v0.8: PSD and a Java package (planned, not started)
+Status: PSD and PSB done (docs/results/tiff-psd.md). The Java package is done (docs/results/java.md).
+
 - **PSD and PSB** in the `clean` package. Allow-list the image resources: remove XMP, IPTC, Exif,
   thumbnails, captions, URLs, file info and history, print and slice names. Keep what displays the
   picture (resolution, the ICC profile under the same colour-profile rules, transparency and layer
@@ -92,8 +106,7 @@ A type that cannot pass the gates is left unsupported and documented, not shippe
   WebAssembly runtime, with no native library. Input and output in memory; the module gets no
   filesystem or network access. The API mirrors `Clean` and `Inspect`: options, report, and typed
   exceptions for unsupported, malformed, encrypted and limit.
-  Status today: only `GOOS=wasip1 GOARCH=wasm go build ./cmd/mediaclean` has been checked. It
-  compiles (about 6 MB). It has not been run from Java.
+  Status: done, see docs/results/java.md; this plan does not restate its numbers.
 - **Decide on evidence first.** A short spike measures time and peak memory against the native CLI
   on a photo, a 5 MB clip and a large file, and checks concurrent calls, a timeout and a hostile
   file (one bad file must not break the next call). Record the numbers in `docs/results/`. If the

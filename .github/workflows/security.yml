@@ -1,0 +1,74 @@
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vulnerabilities:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          # The newest patch release: it is also what the Java module is built with.
+          go-version: 1.27.x
+          check-latest: true
+      - name: Go code and standard library
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: npm packages
+        working-directory: web
+        run: npm audit --audit-level=moderate
+
+  codeql:
+    # scripts/dependabot-merge.sh requires these names.
+    name: codeql (${{ matrix.language }})
+    env:
+      # On a pull request CodeQL reports only the changed lines unless told not to.
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: go
+            build-mode: autobuild
+          - language: javascript-typescript
+            build-mode: none
+          - language: java-kotlin
+            build-mode: none
+          - language: actions
+            build-mode: none
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        if: matrix.language == 'go'
+        with:
+          go-version-file: go.mod
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          output: ${{ runner.temp }}/sarif
+      - name: List every finding and fail on high severity
+        run: |
+          jq -r '.runs[] | ([.tool.driver, .tool.extensions[]?] | map(.rules[]?) | map({(.id): (.properties["security-severity"] // "0")}) | add) as $sev
+            | .results[] | "\($sev[.ruleId] // "0")\t\(.ruleId)\t\(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine)\t\(.message.text | split("\n")[0])"' "$RUNNER_TEMP"/sarif/*.sarif | sort -rn | tee "$RUNNER_TEMP/findings"
+          awk -F'\t' '$1 >= 7 { bad = 1 } END { exit bad }' "$RUNNER_TEMP/findings"

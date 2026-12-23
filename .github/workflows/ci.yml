@@ -23,6 +23,8 @@ jobs:
         run: go vet ./...
       - name: test with race detector
         run: go test -race -count=1 ./...
+      - name: every mutation still applies to the source
+        run: python3 -I scripts/gates/mutate.py --check
       - name: gate self-test (bad outputs must fail)
         run: |
           sudo apt-get update -qq
@@ -66,7 +68,8 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           # Go 1.26 gives the WebAssembly module 37 MB of initial memory; 1.27 gives 3.5 MB.
-          go-version: 1.27.5
+          go-version: 1.27.x
+          check-latest: true
       - name: build and test the in-process library
         working-directory: java
         run: |
