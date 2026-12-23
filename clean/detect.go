@@ -36,6 +36,8 @@ func detect(data []byte, o Options) (Format, error) {
 		return detectISOBMFF(data), nil
 	case bytes.HasPrefix(data, []byte("PK\x03\x04")), bytes.HasPrefix(data, []byte("PK\x05\x06")):
 		return FormatZIP, nil
+	case bytes.HasPrefix(data, []byte("%PDF-")):
+		return FormatPDF, nil
 	case bytes.HasPrefix(data, []byte("ID3")):
 		return detectAfterID3(data)
 	case isSVGText(data):
@@ -43,6 +45,10 @@ func detect(data []byte, o Options) (Format, error) {
 	}
 	if f, ok := detectAudioFrame(data); ok {
 		return f, nil
+	}
+	// A PDF may have bytes before its header; the header must be near the start.
+	if i := bytes.Index(data[:min(len(data), 1024)], []byte("%PDF-")); i > 0 {
+		return FormatPDF, nil
 	}
 	return "", fmt.Errorf("%w: no known signature", ErrUnsupported)
 }
