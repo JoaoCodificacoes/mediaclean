@@ -48,8 +48,8 @@ Real files come from this machine, read-only, copied to a scratch directory outs
 | Set | Source | Files | Result |
 |---|---|---|---|
 | XML | shared MIME database, D-Bus, XML catalogue, GLib, GDB and source-highlight data | 60 | 60 pass |
-| XML with metadata | Pandoc ODT `meta.xml`, `content.xml`, `styles.xml`, `manifest.rdf`; OOXML `core.xml` (Pandoc, python-docx template) | 7 | 6 pass; `manifest.rdf` refused (root is RDF) |
-| XML with metadata, other encodings | LibreOffice configuration and the chardet test set (EUC-JP files declared as EUC-JP) | 10 | 10 refused (non-UTF-8 declared) |
+| XML with metadata | Pandoc ODT `meta.xml`, `content.xml`, `styles.xml`, `manifest.rdf`; OOXML `core.xml` (Pandoc, python-docx template); LibreOffice configuration files | 10 | 9 pass; `manifest.rdf` refused (root is RDF) |
+| XML, other encodings | chardet test set (EUC-JP files declared as EUC-JP) | 7 | 7 refused (non-UTF-8 declared) |
 | CSS | Pandoc, node modules, a Go module, the cloud SDK, a Tailwind source sheet, a LaTeX2HTML sheet | 29 | 29 pass, pixels identical in Chromium |
 
 Removals over the XML-with-metadata set (9 cleaned files): 26 metadata elements or attributes (XMP), 28 comments. Removals over the CSS set (29 files): 50 comments (14 files, including licence comments), 105 provenance drops (external or local references, 7 files), 30 unknown blocks (9 files).
@@ -69,7 +69,6 @@ All nine caught: XML metadata element kept; XML metadata attribute kept; XML com
 
 ## Fixes found during the work
 
-- A DTD that declares entities was not refused by its own detection path; it is refused now.
 - A non-UTF-8 XML file was refused as "no known signature"; it is recognised as XML and refused with its encoding as the reason.
 - An XML document whose root is a metadata element was written as empty output; it is refused.
 - CSS: a standalone sheet lost ordinary rules and properties through SVG allow-lists and was not able to keep `@tailwind` or `@layer` directives. The standalone mode keeps them; the Chromium gate found the Tailwind case.
