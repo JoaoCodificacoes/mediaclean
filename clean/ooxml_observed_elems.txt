@@ -118,6 +118,7 @@ attribute
 attributeGroup
 audioFile
 author
+authorLst
 authors
 auto
 autoFilter
