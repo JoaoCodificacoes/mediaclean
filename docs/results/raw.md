@@ -103,35 +103,66 @@ clean/fuzz_cr2_test.go; DNG seeds are in FuzzTIFF.
 
 ## Canon CR3 (cleaned, in place)
 
-CR3 is an ISO-BMFF file. The CRAW image tracks are copied byte for byte. The metadata
-around them is changed in place, with no offset moved: a removed value is zeroed, a
-removed TIFF entry becomes dead (tag 0xfffe), and a box keeps its size.
+CR3 is an ISO-BMFF file. The cleaner works on an allow list. Each box is decided: kept
+(a known structure that is parsed), zeroed and listed (an unknown or dropped box), or
+refused. Each TIFF block keeps only the entries whose tag, type and count are on the list.
+Every byte of the output is either claimed by a decision or zeroed and counted, so no
+unreferenced bytes survive. The file size does not change, and no offset moves.
 
-Tested on seven Canon bodies, each the LibRaw gate's nine facts identical, rendered output
-included (`scripts/gates/dng_libraw.py`): EOS M200 `_MG_2233.CR3` (0585a468), EOS R10
+The CRAW image tracks are copied byte for byte.
+
+Tested on seven Canon bodies, each with the LibRaw gate's nine facts identical, rendered
+output included (`scripts/gates/dng_libraw.py`): EOS M200 `_MG_2233.CR3` (0585a468), EOS R10
 `IMG_6310.CR3`, EOS R6 Mark III `IMG_4241.CR3`, EOS R50 V `IMG_0034.CR3`, EOS R100
 `_MG_2195.CR3`, EOS 90D `Canon-90D-RAW-ISO-100.CR3`, EOS 200D Mark II `_MG_3608.CR3`.
+A file of any other model is refused, because its layout has not been tested.
 
-Kept: the make and model (CMT1), the Exif exposure and lens tags on the keep list (CMT2:
-0x829a, 0x8827, 0x8830, 0x8832, 0x9201-0x9209, 0x920a, 0xa001-0xa003, 0xa405, 0xa20e,
-0xa20f), the maker-note picture settings (CMT3: CameraSettings 0x1, ShotInfo 0x4, model ID
-0x10, ProcessingInfo 0xa0, SensorInfo 0xe0 with the sensor size and crop), and the three
-colour records of CTMD (types 0x01010007-9, read for the white balance). SensorInfo is
-kept for the crop: the R6 Mark III needs it.
+Tag counts from `exiftool -ee -a -u -G1 -s`, before and after cleaning:
 
-Removed (zeroed or made dead): THMB; the XMP packet; the GPS block CMT4 (payload, TIFF
-header kept); CMT1 DateTime, Artist and Copyright; the other CMT2 and CMT3 entries (text,
-serial and counters, FileInfo 0x93, AF data 0x26, and the undefined blobs); the preview
-JPEG and the JPEG track's APP1 and COM segments; the creation and modification times of
-mvhd, tkhd and mdhd; the other CTMD records (types 1, 3, 4, 5, which the gate does not need).
+| Body | Before | After |
+| --- | --- | --- |
+| EOS M200 | 641 | 410 |
+| EOS R10 | 695 | 411 |
+| EOS R6 Mark III | 694 | 410 |
+| EOS R50 V | 670 | 412 |
+| EOS R100 | 640 | 409 |
+| EOS 90D | 666 | 408 |
+| EOS 200D Mark II | 643 | 408 |
 
-Refused, not cleaned: big-endian CMT blocks and any track that is not one sample in one chunk
-(the tested layout). The file size does not change.
+Many of the remaining tags are dates and track fields that now read as zero, and the
+track tags of the timed-metadata track. No serial number, owner, firmware, artist,
+copyright, GPS or date value is left in the tested bodies.
 
-Found on the way: the first CMT3 rule (keep every numeric entry) passed the gate but kept
-more than the picture needs, so it was narrowed to the list above. The R6 Mark III needs
-SensorInfo (0xe0) to keep its crop. The gate passes without FileInfo (0x93). The XMP packet
-is a top-level box, not inside moov.
+Kept:
+- Make and model (CMT1 0x10f, 0x110), size, orientation, resolution.
+- Exif capture tags (CMT2, allow list): exposure, aperture, ISO, focal length, flash,
+  lens, colour space and image size.
+- Maker-note tags (CMT3): CameraSettings 0x1, ShotInfo 0x4, model ID 0x10, ProcessingInfo
+  0xa0, SensorInfo 0xe0 (sensor size and crop, needed by the R6 Mark III).
+- The three colour records of CTMD (types 0x01010007-9) and their TIFF entries on the list
+  (0xa406, 0x4001, 0x4005, 0x000d, 0x4015, 0x4033, 0x402e). The gate reads these for the
+  white balance. Record 0x01010007 also holds a nested maker-note TIFF block, cleaned with
+  the CMT3 list.
+- The track sample descriptions (CRAW, CTMD) and the sample tables of the one-sample layout.
+
+Removed, zeroed and listed: THMB; the XMP packet; the other Canon uuid children (CNCV, free
+and any unknown box); CMT4 (GPS, header kept); CMT1 DateTime, Artist and Copyright; the other
+CMT2 and CMT3 entries; the creation and modification times of mvhd, tkhd and mdhd; the hdlr
+handler name; the other CTMD records (types 1, 3, 4, 5); the preview JPEG and the JPEG
+track's APP segments other than JFIF, ICC profile and Adobe; top-level free and unknown boxes;
+and every byte that no box or table refers to.
+
+Refused, not cleaned: big-endian TIFF blocks, a model not on the tested list, any track
+layout other than one sample in one chunk, a fourth track that is not CTMD, a fifth or later
+track, a box size that runs past its parent, a TIFF value that points into its header or
+entry table, and a sample that overlaps a region the cleaner changes.
+
+Found on the way: in the first colour record, the bytes after IFD0 hold a next-IFD pointer
+and a further value. Clearing them changed the white balance (the gate failed on the M200).
+The pointer now moves with the kept entries and is not followed. The same record also holds
+a nested maker-note TIFF block that IFD0 does not reference; it is cleaned with the CMT3 list.
+The R6 Mark III needs SensorInfo (0xe0) for its crop. The gate passes without FileInfo (0x93)
+and AF data (0x26) on the tested bodies.
 
 ## NEF (refused)
 

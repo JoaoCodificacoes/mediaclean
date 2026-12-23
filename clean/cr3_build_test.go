@@ -6,16 +6,29 @@ import (
 )
 
 // cr3Canaries are planted text values that must be gone from a cleaned CR3.
+// Each one sits in a place the cleaner must change: a dropped TIFF entry, a
+// zeroed box, a preview or track JPEG segment, the dates, or a CTMD record that
+// is not colour data.
 var cr3Canaries = []string{
 	"ARTISTCANARY", "COPYCANARY", "DATECANARY", "DTORIGCANARY", "USERCANARY",
 	"FWCANARY", "OWNERCANARY", "AFCANARY", "GPSCANARY", "THUMBCANARY",
 	"XMPCANARY", "PRVWEXIFCANARY", "TRACKEXIFCANARY", "TSCANARY",
+	"COLOURDROPCANARY", "CNCVCANARY", "HDLRCANARY", "UNKNOWNBOXCANARY",
+	"FREEBOXCANARY", "TAILCANARY", "GAPCANARY", "AFTEREOICANARY", "CTMDTAILCANARY",
+	"UNKUUIDCANARY", "MOOVCANARY", "NESTEDCANARY", "TYPECANARY",
 }
 
-// cr3Kept are planted values that must still be in a cleaned CR3: the make and
-// model, a kept exposure rational, a kept maker-note setting, a colour record
-// and the raw image data, which is never changed.
-var cr3Kept = []string{"CANONCAM-MODEL", "KEEPCOLOR", "RAWPIXELCANARY"}
+// cr3DateValues are the planted creation and modification times of mvhd, tkhd
+// and mdhd. They must be zeroed in a cleaned CR3.
+var cr3DateValues = [][]byte{
+	{0x11, 0x11, 0x11, 0x11}, {0x22, 0x22, 0x22, 0x22},
+	{0x33, 0x33, 0x33, 0x33}, {0x44, 0x44, 0x44, 0x44},
+	{0x55, 0x55, 0x55, 0x55}, {0x66, 0x66, 0x66, 0x66},
+}
+
+// cr3Kept are planted values that must still be in a cleaned CR3: the model of
+// the tested body, a colour value, and the raw image data.
+var cr3Kept = []string{"Canon EOS M200", "KEEPCOLOR", "RAWPIXELCANARY"}
 
 // cr3Mk returns one ISO-BMFF box: a size, a four-character type and a body.
 func cr3Mk(typ string, body []byte) []byte {
@@ -48,12 +61,13 @@ func hexByte(s string) byte {
 	return v
 }
 
-// cr3Field is one TIFF entry for a generated CMT block.
+// cr3Field is one TIFF entry for a generated block. Byte-sized types take their
+// count from the value length.
 type cr3Field struct {
 	tag   uint16
 	typ   uint16
 	count uint32
-	value []byte // the value bytes; at most 4 bytes are stored inline
+	value []byte
 }
 
 // cr3TIFF builds a little-endian TIFF block with one IFD0 of the given fields.
@@ -66,7 +80,7 @@ func cr3TIFF(fields []cr3Field) []byte {
 	for _, f := range fields {
 		count := f.count
 		if f.typ == 1 || f.typ == 2 || f.typ == 6 || f.typ == 7 {
-			count = uint32(len(f.value)) // byte-sized types: the count is the length
+			count = uint32(len(f.value))
 		}
 		ifd = binary.LittleEndian.AppendUint16(ifd, f.tag)
 		ifd = binary.LittleEndian.AppendUint16(ifd, f.typ)
@@ -112,39 +126,42 @@ func cr3JPEG(app1 string) []byte {
 	return append(out, 0xff, 0xd9)
 }
 
-// cr3Sample is one track's sample: the bytes and the box layout around them.
+// cr3Sample is one track's sample: the bytes and the sample format.
 type cr3Sample struct {
 	format string
 	data   []byte
 }
 
-// cr3Generate builds a synthetic Canon CR3 with the canaries planted in every
-// metadata place: the CMT1-4 blocks, the THMB thumbnail, the XMP packet, the
-// preview JPEG, the JPEG track, the CTMD records and the dates. Track 1 holds
-// raw image bytes that must survive unchanged.
-func cr3Generate() []byte {
+// cr3Generate builds a synthetic Canon CR3 with canaries in every place the
+// cleaner decides something. Track 1 and 2 hold raw bytes that must survive.
+func cr3Generate() []byte { return cr3Build(nil) }
+
+// cr3Build is cr3Generate with extra track samples appended after the four tested ones.
+func cr3Build(extra []cr3Sample) []byte {
 	cmt1 := cr3TIFF([]cr3Field{
-		{0x010f, 2, 6, []byte("Canon\x00")},
-		{0x0110, 2, 16, []byte("CANONCAM-MODEL\x00")},
-		{0x0132, 2, 20, []byte("2020:01:02 DATECANARY")},
-		{0x013b, 2, 13, []byte("ARTISTCANARY\x00")},
-		{0x8298, 2, 11, []byte("COPYCANARY\x00")},
+		{0x010f, 2, 0, []byte("Canon\x00")},
+		{0x0110, 2, 0, []byte("Canon EOS M200\x00")},
+		{0x0132, 2, 0, []byte("2020:01:02 DATECANARY\x00")},
+		{0x013b, 2, 0, []byte("ARTISTCANARY\x00")},
+		{0x8298, 2, 0, []byte("COPYCANARY\x00")},
+		{0x0112, 3, 1, []byte{1, 0, 0, 0}},
 	})
 	cmt2 := cr3TIFF([]cr3Field{
 		{0x829a, 5, 1, binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint32(nil, 1), 250)},
-		{0x9003, 2, 20, []byte("2019:11:11 DTORIGCANARY")},
-		{0x9286, 7, 16, []byte("USERCANARY-data\x00")},
+		{0x9003, 2, 0, []byte("2019:11:11 DTORIGCANARY\x00")},
+		{0x9286, 7, 0, []byte("USERCANARY-data\x00")},
+		{0x8830, 2, 0, []byte("TYPECANARY\x00")}, // tag 0x8830 is allowed only as type 3
 	})
 	cmt3 := cr3TIFF([]cr3Field{
 		{0x0004, 3, 2, []byte{0x2a, 0, 0x2b, 0}},
-		{0x0007, 2, 10, []byte("FWCANARY\x00\x00")},
-		{0x0009, 2, 12, []byte("OWNERCANARY\x00")},
+		{0x0007, 2, 0, []byte("FWCANARY\x00\x00")},
+		{0x0009, 2, 0, []byte("OWNERCANARY\x00")},
 		{0x0010, 4, 1, []byte{0x01, 0x00, 0x00, 0x80}},
 		{0x0026, 3, 4, []byte("AFCANARY")},
 	})
 	cmt4 := cr3TIFF([]cr3Field{
 		{0x0000, 1, 4, []byte{2, 3, 0, 0}},
-		{0x0002, 2, 10, []byte("GPSCANARY\x00")},
+		{0x0002, 2, 0, []byte("GPSCANARY\x00")},
 	})
 	thmb := []byte("THUMBCANARY-jpeg-bytes")
 	var blocks []byte
@@ -153,18 +170,34 @@ func cr3Generate() []byte {
 	blocks = append(blocks, cr3Mk("CMT3", cmt3)...)
 	blocks = append(blocks, cr3Mk("CMT4", cmt4)...)
 	blocks = append(blocks, cr3Mk("THMB", thmb)...)
+	blocks = append(blocks, cr3Mk("CNCV", []byte("CNCVCANARY"))...)
+	blocks = append(blocks, cr3Mk("CCTP", cr3FullBox(cr3BE32(0)))...)
+	blocks = append(blocks, cr3Mk("free", []byte("FREEBOXCANARY"))...)
+	blocks = append(blocks, cr3Mk("XTRA", []byte("UNKNOWNBOXCANARY"))...)
 	canon := cr3UUIDBox(cr3UUIDCMT, blocks)
+	udta := cr3Mk("udta", []byte("MOOVCANARY"))
+	canon = append(append([]byte{}, udta...), canon...)
 
 	var ctmd []byte
 	ctmd = append(ctmd, cr3CTMDRecord(1, []byte("TSCANARY-timing"))...)
-	ctmd = append(ctmd, cr3CTMDRecord(0x01010007, []byte("KEEPCOLOR-wb"))...)
-	ctmd = append(ctmd, cr3CTMDRecord(0x01010008, []byte("colour-record"))...)
-	samples := []cr3Sample{
+	nested := cr3TIFF([]cr3Field{
+		{0x0001, 3, 2, []byte{1, 0, 2, 0}},
+		{0x0009, 2, 0, []byte("NESTEDCANARY\x00")},
+	})
+	ctmd = append(ctmd, cr3CTMDColour(0x01010007, append(cr3TIFF([]cr3Field{
+		{0x4005, 7, 0, []byte("KEEPCOLOR-wb")},
+		{0x1234, 2, 0, []byte("COLOURDROPCANARY\x00")},
+	}), nested...))...)
+	ctmd = append(ctmd, cr3CTMDColour(0x01010008, cr3TIFF([]cr3Field{
+		{0x4001, 3, 2, []byte{1, 0, 2, 0}},
+	}))...)
+	ctmd = append(ctmd, []byte("CTMDTAILCANARY")...)
+	samples := append([]cr3Sample{
 		{"CRAW", cr3JPEG("TRACKEXIFCANARY")},
 		{"CRAW", []byte("\xff\x01\x00\x08RAWPIXELCANARY")},
 		{"CRAW", []byte("\xff\x01\x00\x08rawdata-two")},
 		{"CTMD", ctmd},
-	}
+	}, extra...)
 	return cr3Assemble(samples, canon)
 }
 
@@ -175,17 +208,24 @@ func cr3CTMDRecord(typ uint32, payload []byte) []byte {
 	return append(out, payload...)
 }
 
-// cr3Assemble lays out ftyp, moov, the XMP and preview uuid boxes, and mdat. It
-// is built twice so the chunk offsets point at the real sample bytes.
+// cr3CTMDColour returns a colour record: the record header, a 12-byte prefix
+// (the cleaner's layout: the TIFF block starts 12 bytes into the body) and the TIFF block.
+func cr3CTMDColour(typ uint32, tiff []byte) []byte {
+	prefix := []byte{0x00, 0x01, 0xff, 0xff, 0x1e, 0, 0, 0, 0x69, 0x87, 0, 0}
+	return cr3CTMDRecord(typ, append(prefix, tiff...))
+}
+
+// cr3Assemble lays out ftyp, moov, the XMP and preview uuid boxes, mdat and a
+// trailing free box with a canary. It is built twice so the chunk offsets
+// point at the real sample bytes.
 func cr3Assemble(samples []cr3Sample, canon []byte) []byte {
 	xmp := cr3UUIDBox(cr3UUIDXMP, []byte("<x:xmpmeta>XMPCANARY</x:xmpmeta>"))
-	prvw := cr3UUIDBox(cr3UUIDPRVW, cr3JPEG("PRVWEXIFCANARY"))
+	prvw := cr3UUIDBox(cr3UUIDPRVW, append(append([]byte("PRVWHEADER"), cr3JPEG("PRVWEXIFCANARY")...), []byte("AFTEREOICANARY")...))
+	unk := cr3UUIDBox("11223344556677889900aabbccddeeff", []byte("UNKUUIDCANARY"))
 	ftyp := cr3Mk("ftyp", []byte("crx \x00\x00\x00\x01crx "))
 	offsets := make([]uint64, len(samples))
-	// The moov length does not depend on the offsets, so one pass fixes them
-	// and a second pass writes them.
 	moov := cr3Mk("moov", cr3MoovBody(samples, canon, offsets))
-	start := uint64(len(ftyp) + len(moov) + len(xmp) + len(prvw) + 8)
+	start := uint64(len(ftyp) + len(moov) + len(xmp) + len(prvw) + len(unk) + 8)
 	var mdatBody []byte
 	for i, s := range samples {
 		offsets[i] = start + uint64(len(mdatBody))
@@ -196,11 +236,14 @@ func cr3Assemble(samples []cr3Sample, canon []byte) []byte {
 	out = append(out, moov...)
 	out = append(out, xmp...)
 	out = append(out, prvw...)
-	return append(out, cr3Mk("mdat", mdatBody)...)
+	out = append(out, unk...)
+	mdatBody = append(mdatBody, []byte("GAPCANARY")...)
+	out = append(out, cr3Mk("mdat", mdatBody)...)
+	return append(out, cr3Mk("free", []byte("TAILCANARY"))...)
 }
 
-// cr3MoovBody builds the moov body: mvhd and four tracks, with dates set, and
-// the Canon uuid box.
+// cr3MoovBody builds the moov body: mvhd, four tracks with dates set, and the
+// Canon uuid box.
 func cr3MoovBody(samples []cr3Sample, canon []byte, offsets []uint64) []byte {
 	mvhd := cr3Mk("mvhd", cr3FullBox(cr3BE32(0x11111111), cr3BE32(0x22222222), make([]byte, 80)))
 	out := append([]byte{}, mvhd...)
@@ -210,34 +253,22 @@ func cr3MoovBody(samples []cr3Sample, canon []byte, offsets []uint64) []byte {
 	return append(out, canon...)
 }
 
-// cr3TrackBox builds one trak: tkhd, mdhd with dates, and the sample table with
-// one sample of constant size.
+// cr3TrackBox builds one trak: tkhd and mdhd with dates, and the one-sample
+// sample table.
 func cr3TrackBox(i int, s cr3Sample, off uint64) []byte {
 	tkhd := cr3Mk("tkhd", cr3FullBox(cr3BE32(0x33333333), cr3BE32(0x44444444), make([]byte, 76)))
 	mdhd := cr3Mk("mdhd", cr3FullBox(cr3BE32(0x55555555), cr3BE32(0x66666666), make([]byte, 12)))
 	entry := append(append(cr3BE32(8+16), []byte(s.format)...), make([]byte, 16)...)
 	stsd := cr3Mk("stsd", cr3FullBox(cr3BE32(1), entry))
+	stts := cr3Mk("stts", cr3FullBox(cr3BE32(1), cr3BE32(1), cr3BE32(1)))
+	stsc := cr3Mk("stsc", cr3FullBox(cr3BE32(1), cr3BE32(1), cr3BE32(1), cr3BE32(1)))
 	stsz := cr3Mk("stsz", cr3FullBox(cr3BE32(uint32(len(s.data))), cr3BE32(1)))
 	co64 := cr3Mk("co64", cr3FullBox(cr3BE32(1), cr3BE64(off)))
-	stbl := cr3Mk("stbl", append(append(stsd, stsz...), co64...))
+	stbl := cr3Mk("stbl", append(append(append(append(stsd, stts...), stsc...), stsz...), co64...))
 	minf := cr3Mk("minf", stbl)
-	mdia := cr3Mk("mdia", append(mdhd, minf...))
+	hdlr := cr3Mk("hdlr", append(make([]byte, 24), []byte("HDLRCANARY\x00")...))
+	mdia := cr3Mk("mdia", append(append(mdhd, hdlr...), minf...))
 	return cr3Mk("trak", append(tkhd, mdia...))
-}
-
-// cr3TIFFHasTag reports whether a TIFF block holds an IFD0 entry with the tag.
-func cr3TIFFHasTag(block []byte, tag uint16) bool {
-	if len(block) < 8 {
-		return false
-	}
-	n := int(binary.LittleEndian.Uint16(block[8:]))
-	for i := 0; i < n; i++ {
-		p := 10 + 12*i
-		if p+2 <= len(block) && binary.LittleEndian.Uint16(block[p:]) == tag {
-			return true
-		}
-	}
-	return false
 }
 
 // cr3Count counts the occurrences of a text in data.
