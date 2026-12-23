@@ -322,7 +322,7 @@ func requirePackageConsistent(t *testing.T, out []byte) {
 				}
 				root.walk(func(e *xmlNode) {
 					for _, a := range e.attrs {
-						if a.space == nsRel && !ids[a.value] {
+						if a.space == nsRel && a.value != "" && !ids[a.value] {
 							t.Errorf("%s refers to relationship %s, which is not in %s", src, a.value, name)
 						}
 					}
@@ -898,5 +898,17 @@ func TestOOXMLSignatureRemoved(t *testing.T) {
 	}
 	if _, ok := readPkg(t, res.Data)["_xmlsignatures/origin.sigs"]; ok {
 		t.Error("signature part survives")
+	}
+}
+
+// TestOOXMLEmptyRelationshipIDIsNotAReference: an empty r:id means no
+// relationship, as on a slide-jump hyperlink. It must clean, not refuse.
+func TestOOXMLEmptyRelationshipIDIsNotAReference(t *testing.T) {
+	p, ov := pptxParts()
+	p.put("ppt/slides/slide1.xml", xmlDecl+`<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:nvPr/></p:nvSpPr><p:txBody><a:p><a:r><a:rPr><a:hlinkClick r:id="" action="ppaction://hlinkshowjump?jump=firstslide"/></a:rPr><a:t>Slide one</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`)
+	res := mustClean(t, p.finish(ov), Options{})
+	requirePackageConsistent(t, res.Data)
+	if !bytes.Contains(readPkg(t, res.Data)["ppt/slides/slide1.xml"], []byte(`r:id=""`)) {
+		t.Error("empty relationship id should stay as it is")
 	}
 }

@@ -556,7 +556,8 @@ func checkRelRefs(root *xmlNode, kept []ooxRel, part string) error {
 	var err error
 	root.walk(func(e *xmlNode) {
 		for _, a := range e.attrs {
-			if a.space == nsRel && !ok[a.value] && err == nil {
+			// An empty r:id means "no relationship", e.g. a slide-jump hyperlink.
+			if a.space == nsRel && a.value != "" && !ok[a.value] && err == nil {
 				err = fmt.Errorf("%w: %s refers to relationship %q, which the output does not keep", ErrMalformed, part, a.value)
 			}
 		}
