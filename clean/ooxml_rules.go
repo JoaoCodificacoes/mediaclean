@@ -70,6 +70,7 @@ var ooxKnownNS = map[string]bool{
 	"http://schemas.microsoft.com/office/drawing/2017/03/chart":              true,
 	"http://schemas.microsoft.com/office/excel/2006/main":                    true,
 	"http://schemas.openxmlformats.org/drawingml/2006/lockedCanvas":          true,
+	"http://schemas.microsoft.com/office/drawing/2008/diagram":               true,
 	"http://schemas.microsoft.com/office/mac/excel/2008/main":                true,
 	"http://schemas.microsoft.com/office/mac/office/2008/main":               true,
 	"urn:schemas-microsoft-com:mac:vml":                                      true,

@@ -924,3 +924,15 @@ func TestOOXMLLockedCanvasDrawingIsKept(t *testing.T) {
 		t.Error("lockedCanvas drawing was dropped")
 	}
 }
+
+// TestOOXMLSmartArtDrawingIsKept: the cached SmartArt shapes live in the dsp
+// (diagram drawing) namespace. A viewer that does not rebuild SmartArt draws
+// only these shapes, so dropping them lost the text of a real deck.
+func TestOOXMLSmartArtDrawingIsKept(t *testing.T) {
+	p, ov := docxParts()
+	p.put("word/document.xml", xmlDecl+`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><w:body><w:p><w:r><w:drawing><dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram"><dsp:spTree><dsp:sp><dsp:txBody><a:p><a:r><a:t>SMARTART7731</a:t></a:r></a:p></dsp:txBody></dsp:sp></dsp:spTree></dsp:drawing></w:drawing></w:r></w:p></w:body></w:document>`)
+	res := mustClean(t, p.finish(ov), Options{})
+	if !bytes.Contains(readPkg(t, res.Data)["word/document.xml"], []byte("SMARTART7731")) {
+		t.Error("cached SmartArt shape text was dropped")
+	}
+}
