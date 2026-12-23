@@ -82,9 +82,37 @@ its cleaned copy:
 
 Exit 2 means not checked and never counts as a pass.
 
-Final content gate, all sets, on the final HEAD (before the last
-documentation commit): every cleaned file that was not refused passes
-package, tags, text (LibreOffice text and pixels) and cells.
+Content gate on the final HEAD (after the release merge and the fixes of this
+round). Each line is PASS / REFUSED / FAIL; NOT CHECKED is zero in every set.
+
+| Set | PASS | REFUSED | FAIL |
+| --- | ---: | ---: | ---: |
+| govdocs docx | 153 | 10 | 0 |
+| govdocs xlsx (openpyxl-unreadable files included) | 33 | 4 | 0 |
+| python-docx test files | 44 | 1 | 0 |
+| python-pptx test files | 66 | 1 | 0 |
+| independent set (28 generated files) | 28 | 0 | 0 |
+
+Refused files and the reason the cleaner gives: oleObject parts (6 docx, 1
+xlsx), legacy OLE compound files (2 xlsx), a queryTable (1 xlsx), a linked
+DrawingML picture (`a:blip r:link`, 2 docx: shp-inline-shape-access.docx and
+313486.docx), a WMF escape record (224041.docx), a content control bound to a
+document property (623902.docx), no known signature (641559.docx), an EMF
+comment with data (shp-access-ole-object.pptx).
+
+Fixed in this round, each with a test:
+
+- sheet_features_1..4.xlsx: a legacy drawing link whose relationship id was not
+  `rIdN` lost its `r:id`, so a hidden comment was drawn as text. Relationship
+  references now accept any XML name; the target is still checked.
+- shp-shapes.pptx: the SmartArt link from the diagram data to its drawing cache
+  was removed, so the diagram was laid out again. The extension is now kept.
+  Its table entry is hand-written and not checked against MS-ODRAWXML.
+- A picture whose embedded or VML reference points to an external file (017097.docx)
+  keeps its placeholder. Linked DrawingML pictures still refuse,
+  because the render changes.
+- The gate for openpyxl-unreadable workbooks compares XML and CSV per sheet, so
+  the six files that were NOT CHECKED are checked.
 
 Gate failures found and fixed on this branch:
 
@@ -297,10 +325,61 @@ The free-text review is recorded in the table above and in
 `clean/ooxml_text_review.txt`. The older sample review of 96 attributes is
 superseded by it.
 
+## Active content
+
+Each kind of active content, and what the cleaner does with it:
+
+- VBA project (`vbaProject`, `vbaProjectSignature`): kept and listed as
+  KindScript by default, removed with RemoveHiddenContent. Tested by
+  `TestOOXMLMacroEnabledKeptThenRemoved`. The author and module names are not
+  inspected.
+- ActiveX controls, VBA data, custom UI, Excel 4.0 macro sheets: refused
+  (`TestOOXMLActiveContentRefused`). Refusal comes from the unknown relationship
+  type, not from a removal rule.
+- DDE, DDEAUTO, INCLUDETEXT, INCLUDEPICTURE, LINK, EMBED, IMPORT fields with a
+  local, network or web target: the field instruction is removed, its result
+  text is kept (`TestOOXMLLoadingFieldsRemoved`). A HYPERLINK field to a web
+  address is kept; it loads only when clicked.
+- OLE objects embedded as parts: refused.
+- Not tested here: web extensions and task panes, external data connections
+  refreshed on open, attached templates, and author or module metadata in
+  VBA. They are either dropped by the relationship rules or refused by the
+  unknown-part rule; no separate test covers each one.
+
+## Planted metadata
+
+`scripts/gates/ooxml_planted.py CLI WORKDIR` generates a docx, an xlsx and a
+pptx, each with the canary CANARY7731 in authors, last modified by, titles,
+keywords, comments, tracked-change authors, people or authors parts, custom
+properties, a hyperlink path, a defined name and an rsid. The canary may
+survive only in a part the report lists as kept.
+
+Result: docx PASS (none survives), xlsx PASS (survives only in the defined name,
+which the report lists as kept free text), pptx PASS (none survives). The
+PowerPoint 2018 authors part needed `authorLst` in the name list before it
+could be cleaned.
+
+## Fuzzing
+
+`FuzzOOXML` ran three times for 60 s each with `-test.fuzzminimizetime 0` and
+a fresh build cache: 201,084, 215,728 and 419,004 executions, no failure.
+
+## Mutations
+
+The eight OOXML mutations in `scripts/gates/mutate.py` were run on this HEAD:
+all eight CAUGHT. The mutation harness did not copy the review table because
+it was a `.tsv` file; the table is now `clean/ooxml_text_review.txt`.
+
+## Java
+
+`mvn -B -q verify` in `java/` passes. The format list gained the ten Office
+names (DOCX to POTX), in Go's order.
+
 ## Known limits
 
 - Element names outside both lists refuse the file (see "Vocabulary check"). The
-  refusal names the element. The independent set shows the rate: 9 of 24.
+  refusal names the element. The independent set (28 files) has none of these
+  now; the rate of 9 of 24 was measured before the name list was extended.
 - Attributes that the grammar does not match are dropped. Their names are
   reported.
 - The name lists are a superset from LibreOffice and a subset from the corpus,
@@ -313,19 +392,31 @@ superseded by it.
   differences can pass the gate.
 - mat2 cannot run here: its Python dependency (PyGObject) cannot be installed.
   exiftool does the tag comparison instead.
-- Fuzzing: with the requested flags the engine stalls in minimisation and does
-  not fuzz (see "Results with commit 79dea32"). With `-test.fuzzminimizetime 0`
-  it runs normally.
+- Fuzzing: with default minimisation the engine stalls (see "Results with
+  commit 79dea32"). With `-test.fuzzminimizetime 0` it runs normally (see
+  "Fuzzing").
+- Pivot tables: LibreOffice wrote no pivot part from a data-pilot definition,
+  so no pivot table is in the independent set. Not covered.
+- SmartArt: covered only by one real deck (shp-shapes.pptx); no generated
+  SmartArt.
+- Animations and transitions: two generated decks (fade entrance and fade
+  transition) and their LibreOffice round trips pass in the independent set.
+  Other effect types are not covered.
+- Threaded comments, sparklines, x14 conditional formats and validations,
+  slicers, chart styles, and Word w14/w15 checkbox names are not in any real
+  file here, and their names are not checked against the Microsoft pages.
+  Extension names in `clean/ooxml_ext.txt` are hand-written; they are not
+  verified against [MS-PPTX], [MS-XLSX], [MS-DOCX] or [MS-ODRAWXML].
 
 ## Not done
 
-- A name list that contains `is`, `sectionLst`, `TextVAlign`, `ThreadedComments`
-  and the `extendedProperties` relationship type. The library does not contain
-  them. The owner must choose between a schema source and refusals.
-- The EMF group-comment rule and the WMF escape rule (step 7 of the plan).
-- A fuzz run with default minimisation that does fuzz (see above).
-- SmartArt, real animations and real pivot tables in the independent set.
-- The root cause of the one FAIL (623902.docx).
+- Merging `main` at f73c321: that commit is not in this clone; the release
+  branch `release/v0.4.0` was merged instead.
+- The name lists are not a schema source. Names not in the lists refuse the
+  file; the owner must choose a schema source to widen them.
+- Threaded comments: not handled beyond the existing comment rules (see
+  "Known limits"). Refuse or drop with a report, never keep silently: not yet
+  confirmed for each part in the list above.
 
 ## Reproduce
 
