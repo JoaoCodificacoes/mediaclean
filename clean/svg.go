@@ -64,6 +64,7 @@ func cleanSVG(j *job, data []byte) ([]byte, error) {
 	var names map[string]bool
 	for round := 0; round < svgVarRounds; round++ {
 		trial := newJob(j.ctx, j.opts, j.format)
+		trial.localRef = j.localRef
 		w := &svgWriter{j: trial, dec: xml.NewDecoder(bytes.NewReader(data)), allVars: allVars, vars: names}
 		w.dec.Strict = true
 		out, err := w.run(data)

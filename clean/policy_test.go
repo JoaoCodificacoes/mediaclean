@@ -293,3 +293,31 @@ func TestLinkAllowedFragmentColon(t *testing.T) {
 		}
 	}
 }
+
+// In an XHTML content document an unknown unqualified attribute is removed, a
+// known one and an ARIA attribute stay, a free-text attribute stays, and an
+// unknown element is unwrapped so its text stays.
+func TestEPUBVocabularyInXHTML(t *testing.T) {
+	files, order := epubTestFiles(t)
+	chap := string(files["OEBPS/text/chap1.xhtml"])
+	const body = `<body><p>Spine text`
+	if !strings.Contains(chap, body) {
+		t.Fatal("fixture body changed")
+	}
+	chap = strings.Replace(chap, body,
+		`<body><p zzfoo="`+canary+`-attr" id="keep" aria-label="ok" aria-bogus="`+canary+`-aria" title="free">`+
+			`<wrapper>Wrapped text</wrapper> Spine text`, 1)
+	files["OEBPS/text/chap1.xhtml"] = []byte(chap)
+	members := unzipAll(t, mustClean(t, epubPackage(t, files, order), Options{}).Data)
+	out := string(members["OEBPS/text/chap1.xhtml"])
+	for _, bad := range []string{canary + "-attr", canary + "-aria", "<wrapper"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("chapter still holds %q", bad)
+		}
+	}
+	for _, good := range []string{`id="keep"`, `aria-label="ok"`, `title="free"`, "Wrapped text", "Spine text"} {
+		if !strings.Contains(out, good) {
+			t.Errorf("chapter lost %q", good)
+		}
+	}
+}
