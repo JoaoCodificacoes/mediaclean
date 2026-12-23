@@ -34,6 +34,8 @@ func runFormat(j *job, data []byte) ([]byte, error) {
 		return cleanAIFF(j, data)
 	case FormatFLAC:
 		return cleanFLAC(j, data)
+	case FormatZIP:
+		return cleanZIP(j, data)
 	}
 	return nil, fmt.Errorf("%w: no cleaner for %q", ErrUnsupported, j.format)
 }

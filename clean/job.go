@@ -14,10 +14,44 @@ type job struct {
 	removed []Finding
 	kept    []Finding
 	ticks   int
+	// depth is the nesting level: 0 for the file itself, 1 for a member of an
+	// archive, and so on. It is checked against Options.MaxDepth.
+	depth int
+	// shared is the state every job of one Clean call uses: the decompressed
+	// bytes so far, which MaxDecompressedBytes limits for the whole call.
+	shared *jobShared
+}
+
+// jobShared is the state shared by a top-level job and the jobs it starts for
+// embedded files.
+type jobShared struct {
+	decompressed int64
 }
 
 func newJob(ctx context.Context, opts Options, format Format) *job {
-	return &job{ctx: ctx, opts: opts, format: format}
+	return &job{ctx: ctx, opts: opts, format: format, shared: &jobShared{}}
+}
+
+// child starts a job for a file embedded in this one (an archive member, an
+// image in a document). It refuses the call when the nesting is too deep.
+func (j *job) child(format Format) (*job, error) {
+	if j.depth+1 > j.opts.MaxDepth {
+		return nil, fmt.Errorf("%w: nesting deeper than %d", ErrLimit, j.opts.MaxDepth)
+	}
+	c := newJob(j.ctx, j.opts, format)
+	c.depth = j.depth + 1
+	c.shared = j.shared
+	return c, nil
+}
+
+// addDecompressed charges n bytes of decompressed data to the call. It refuses
+// the call when the total would pass MaxDecompressedBytes.
+func (j *job) addDecompressed(n int64) error {
+	j.shared.decompressed += n
+	if j.shared.decompressed > j.opts.MaxDecompressedBytes {
+		return fmt.Errorf("%w: decompressed data exceeds %d bytes", ErrLimit, j.opts.MaxDecompressedBytes)
+	}
+	return nil
 }
 
 // tick is called once per box, chunk, segment or entry. It stops the work when

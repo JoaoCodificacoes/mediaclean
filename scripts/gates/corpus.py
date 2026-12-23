@@ -33,6 +33,9 @@ EXT_KIND = {
     "mp4": ("media", "ISO"), "mov": ("media", "ISO"), "m4a": ("media", "ISO"),
     "m4v": ("media", "ISO"), "m4b": ("media", "ISO"), "3gp": ("media", "ISO"),
     "3g2": ("media", "ISO"), "f4v": ("media", "ISO"),
+    # Plain ZIP archives: members of a known type are cleaned, the rest are kept and
+    # listed. Office, ODF and EPUB files are judged by their own family's corpus.
+    "zip": ("archive", "ZIP"),
 }
 
 # Formats whose output the recovery gate can judge from the file layout.
@@ -83,6 +86,130 @@ def removed_values(report):
     return vals
 
 
+def judge(cli, local, work, ext, kind, guess, depth=0):
+    """Cleans local (a copy in work) and runs every gate that applies. Returns
+    (verdict, fmt, notes). An archive also judges each member of a known type."""
+    code, fmt, out, err, report = clean(cli, local, work)
+    if code == 2:
+        return "REFUSED", None, [err.splitlines()[0] if err else ""]
+    if code != 0:
+        return "FAIL", None, ["cleaner exit %d %s" % (code, err)]
+    fmt = fmt or guess
+    checks = []
+    if kind == "image":
+        # An MPO source keeps only its first picture in the output (policy,
+        # reported by the cleaner as a removed second picture).
+        mpo = is_mpo(local)
+        checks.append(("same", ["same", local, out, "image-primary" if mpo else "image"]))
+    elif fmt in ("ISO", "FLAC", "WAV", "AIFF", "MP3", "AAC"):
+        checks.append(("same", ["same", local, out, "media"]))
+    if fmt in RECOVER_FMT:
+        checks.append(("recover", ["recover", out, fmt]))
+    if kind == "archive":
+        checks.append(("zipcheck", ["zipcheck", out]))
+        cleaned = cleaned_members(report)
+        listing = os.path.join(work, "cleaned-members.json")
+        with open(listing, "w") as f:
+            json.dump(sorted(cleaned), f)
+        checks.append(("zipsame", ["zipsame", local, out, listing]))
+    if kind != "archive":
+        checks.append(("decodes", ["decodes", out, fmt, local]))
+    checks.append(("tags", ["tags", out, fmt]))
+    # Canary: every removed value must be gone, raw or inside a stream.
+    values = removed_values(report)
+    if values:
+        checks.append(("canary", ["canary", out] + values))
+    # Encoder names: strict unless the cleaner listed encoder text as Kept.
+    kept_encoder = any(f.get("Kind") == "encoder_text" for f in (report.get("Kept") or []))
+    checks.append(("encoders", ["encoders", out, "allow" if kept_encoder else "strict"]))
+    if fmt == "SVG":
+        # Chromium renders the source and the output with the network blocked.
+        checks.append(("render", ["render", local, out]))
+    verdict, notes = "PASS", []
+    for label, args in checks:
+        rc, last = gate(*args)
+        if rc == 1:
+            verdict = "FAIL"
+            notes.append("%s: %s" % (label, last[0] if last else "failed"))
+            break
+        if rc == 2:
+            if verdict == "PASS":
+                verdict = "NOT CHECKED"
+            notes.append("%s: %s" % (label, last[0] if last else "not run"))
+        elif rc != 0:
+            verdict = "FAIL"
+            notes.append("%s: gate exit %d" % (label, rc))
+            break
+    if kind == "archive" and verdict != "FAIL":
+        mverdict, mnotes = judge_members(cli, local, out, work, depth)
+        if mverdict_bad(mverdict):
+            verdict = "FAIL"
+        notes.extend(mnotes)
+    return verdict, fmt, notes
+
+
+def mverdict_bad(v):
+    return v == "FAIL"
+
+
+def cleaned_members(report):
+    """Names of the members the cleaner changed: each has a Removed finding whose
+    location starts with 'member NAME: '. Names come from the location text."""
+    names = set()
+    for f in (report or {}).get("Removed") or []:
+        loc = f.get("Location") or ""
+        if loc.startswith("member "):
+            head = loc[len("member "):]
+            name, sep, _ = head.partition(": ")
+            if sep:
+                names.add(name)
+    return names
+
+
+def judge_members(cli, archive, out, work, depth):
+    """Extracts every member of a known type from the source archive and cleans it
+    on its own. Its output must equal the member the archive holds: the same
+    cleaner gives the same bytes. Each member then passes the same gates as a file."""
+    import zipfile
+    verdict, notes = "PASS", []
+    if depth >= 2:
+        return "NOT CHECKED", ["member depth limit"]
+    try:
+        zsrc = zipfile.ZipFile(archive)
+        zout = zipfile.ZipFile(out)
+    except (zipfile.BadZipFile, OSError) as e:
+        return "FAIL", ["members: %s" % e]
+    for info in zsrc.infolist():
+        name = info.filename
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        if ext not in EXT_KIND or name.endswith("/"):
+            continue
+        kind, guess = EXT_KIND[ext]
+        d = tempfile.mkdtemp(dir=work)
+        local = os.path.join(d, "member." + ext)
+        with open(local, "wb") as f:
+            f.write(zsrc.read(name))
+        mv, mfmt, mnotes = judge(cli, local, d, ext, kind, guess, depth=depth + 1)
+        if mv == "REFUSED":
+            continue  # the archive kept it: it is listed under Kept
+        if mv == "FAIL":
+            verdict = "FAIL"
+            notes.append("member %s: %s" % (name, "; ".join(mnotes)))
+            continue
+        mout = os.path.splitext(local)[0] + ".cleaned" + os.path.splitext(local)[1]
+        if mv == "PASS" and os.path.exists(mout):
+            with open(mout, "rb") as f:
+                standalone = f.read()
+            if standalone != zout.read(name):
+                verdict = "FAIL"
+                notes.append("member %s: archive copy differs from the member cleaned on its own" % name)
+        elif verdict == "PASS" and mv == "NOT CHECKED":
+            verdict = "NOT CHECKED"
+    zsrc.close()
+    zout.close()
+    return verdict, notes
+
+
 def main(argv):
     if len(argv) < 3:
         print(__doc__)
@@ -104,54 +231,12 @@ def main(argv):
             d = tempfile.mkdtemp(dir=work)
             local = os.path.join(d, "in." + ext)
             shutil.copy(src, local)
-            code, fmt, out, err, report = clean(cli, local, d)
             name = os.path.relpath(src, corpus)
-            if code == 2:
+            verdict, fmt, notes = judge(cli, local, d, ext, kind, guess)
+            if verdict == "REFUSED":
                 counts["REFUSED"] += 1
-                print("REFUSED     %s: %s" % (name, err.splitlines()[0] if err else ""))
+                print("REFUSED     %s: %s" % (name, notes[0] if notes else ""))
                 continue
-            if code != 0:
-                counts["FAIL"] += 1
-                print("FAIL        %s: cleaner exit %d %s" % (name, code, err))
-                continue
-            fmt = fmt or guess
-            checks = []
-            if kind == "image":
-                # An MPO source keeps only its first picture in the output (policy,
-                # reported by the cleaner as a removed second picture).
-                mpo = is_mpo(local)
-                checks.append(("same", ["same", local, out, "image-primary" if mpo else "image"]))
-            elif fmt in ("ISO", "FLAC", "WAV", "AIFF", "MP3", "AAC"):
-                checks.append(("same", ["same", local, out, "media"]))
-            if fmt in RECOVER_FMT:
-                checks.append(("recover", ["recover", out, fmt]))
-            checks.append(("decodes", ["decodes", out, fmt, local]))
-            checks.append(("tags", ["tags", out, fmt]))
-            # Canary: every removed value must be gone, raw or inside a stream.
-            values = removed_values(report)
-            if values:
-                checks.append(("canary", ["canary", out] + values))
-            # Encoder names: strict unless the cleaner listed encoder text as Kept.
-            kept_encoder = any(f.get("Kind") == "encoder_text" for f in (report.get("Kept") or []))
-            checks.append(("encoders", ["encoders", out, "allow" if kept_encoder else "strict"]))
-            if fmt == "SVG":
-                # Chromium renders the source and the output with the network blocked.
-                checks.append(("render", ["render", local, out]))
-            verdict, notes = "PASS", []
-            for label, args in checks:
-                rc, last = gate(*args)
-                if rc == 1:
-                    verdict = "FAIL"
-                    notes.append("%s: %s" % (label, last[0] if last else "failed"))
-                    break
-                if rc == 2:
-                    if verdict == "PASS":
-                        verdict = "NOT CHECKED"
-                    notes.append("%s: %s" % (label, last[0] if last else "not run"))
-                elif rc != 0:
-                    verdict = "FAIL"
-                    notes.append("%s: gate exit %d" % (label, rc))
-                    break
             counts[verdict] += 1
             print("%-11s %s [%s]%s" % (verdict, name, fmt, (" " + "; ".join(notes)) if notes else ""))
     finally:

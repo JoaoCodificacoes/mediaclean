@@ -247,6 +247,32 @@ def with_tails(files):
     return extra
 
 
+def gen_zip(d):
+    """A ZIP archive with the canary in the archive comment, a member comment, an
+    extra field, and a PNG member that holds the canary in a text chunk. The PNG
+    is generated with Pillow. Written with Python's zipfile (a different writer
+    from the cleaner)."""
+    import io
+    import zipfile
+    from PIL import Image
+    from PIL.PngImagePlugin import PngInfo
+    png = io.BytesIO()
+    info = PngInfo()
+    info.add_text("Comment", TEXT)
+    Image.new("RGB", (4, 4), (9, 8, 7)).save(png, "PNG", pnginfo=info)
+    path = os.path.join(d, "planted.zip")
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.comment = TEXT.encode()
+        note = zipfile.ZipInfo("note.txt")
+        note.comment = TEXT.encode()
+        note.extra = b"\x75\x78\x04\x00" + b"\x00\x00\x00\x00" + b"CANARY7731"[:0]
+        z.writestr(note, "plain text member")
+        pic = zipfile.ZipInfo("pic.png")
+        pic.extra = b"CANARY7731 unknown extra"
+        z.writestr(pic, png.getvalue())
+    return {"zip": path}
+
+
 # Each generator returns {format label: path or None}. None means the tool is missing
 # or could not write the field: the file is NOT CHECKED, never a pass.
 GENERATORS = [
@@ -255,6 +281,7 @@ GENERATORS = [
     (gen_images, ["exiftool"]),
     (gen_pnm, []),
     (gen_svg, []),
+    (gen_zip, []),
 ]
 
 

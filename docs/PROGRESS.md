@@ -7,8 +7,8 @@ Owner-facing status for the clean package work (v0.2.0 to v0.6.0). Updated after
 - v0.2.0: release-ready commit `28cbd57` (replaces `dd76fb8`). CI run 51337610986: go and web green.
   Part A fixes: FLAC frame walk (bytes after the last frame were kept), SVG CSS custom properties and
   selectors, planted appended-data cases. Results: docs/results/v0.2.0.md.
-- Part B (v0.3.0) in progress. ZIP container: done in code, tests, fuzz and planted gate; corpus and
-  docs pending. OOXML, ODF, EPUB, TAR, XML/CSS, torrent: not started. Results in docs/results/v0.2.0.md; CI run 51331865918 green. Part B (v0.3.0) not started; the v0.7 plan is in docs/PLAN.md.
+- Part B (v0.3.0) in progress. ZIP: done (code, tests, FuzzZIP, planted, corpus 27/6/0, 6 mutations).
+  Results: docs/results/v0.3.0.md. OOXML, ODF, EPUB, TAR, XML/CSS, torrent: not started. Results in docs/results/v0.2.0.md; CI run 51331865918 green. Part B (v0.3.0) not started; the v0.7 plan is in docs/PLAN.md.
 
 - v0.2.0 is verified: 127 pass, 20 refused, 4 not checked, 0 fail across 151 corpus files;
   16 of 16 mutations caught. Measured numbers and limits: `docs/results/v0.2.0.md`.

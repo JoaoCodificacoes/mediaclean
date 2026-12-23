@@ -144,6 +144,10 @@ Supported in v0.2.0: JPEG (including MPO, first picture only), PNG, GIF, WebP, B
 (P2 to P7), SVG and SVGZ, MP4, MOV, M4A, M4V, M4B, 3GP, 3G2, F4V, WAV, AIFF and AIFC
 (listed compression types), FLAC, MP3.
 
+Added for v0.3.0 (not yet released): plain ZIP archives. Members of a supported type are
+cleaned; other members are kept and listed. ZIP64, encrypted, multi-disk and damaged archives are
+refused.
+
 Not supported in v0.2.0: raw ADTS AAC, RAR, Office, PDF, HEIF, AVIF, Matroska, camera
 RAW. Each refusal returns a typed error; nothing is passed through unchecked.
 

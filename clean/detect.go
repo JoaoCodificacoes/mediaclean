@@ -34,6 +34,8 @@ func detect(data []byte, o Options) (Format, error) {
 		return detectGzipSVG(data, o)
 	case isISOBMFF(data):
 		return detectISOBMFF(data), nil
+	case bytes.HasPrefix(data, []byte("PK\x03\x04")), bytes.HasPrefix(data, []byte("PK\x05\x06")):
+		return FormatZIP, nil
 	case bytes.HasPrefix(data, []byte("ID3")):
 		return detectAfterID3(data)
 	case isSVGText(data):

@@ -297,6 +297,8 @@ def tags(out, fmt):
             continue
         if group.split("-")[0] in STRUCTURE_GROUPS and group not in ("EXIF",):
             continue
+        if name == "ZipModifyDate" and _zip_zero_date(value):
+            continue
         if DENY_TAG.search(name) and not _zero_date(value):
             bad.append(key)
         elif group.startswith("EXIF") or group.startswith("IFD") or group.startswith("GPS"):
@@ -308,6 +310,13 @@ def tags(out, fmt):
 
 def _zero_date(value):
     return isinstance(value, str) and value.startswith("0000")
+
+
+def _zip_zero_date(value):
+    """A ZIP entry's DOS date and time are a 16-bit pair with no separate 'unset'
+    value. The cleaner writes zero, which exiftool shows as 1980:00:00 00:00:00:
+    no date is recorded. Only that value is accepted, and only for ZipModifyDate."""
+    return isinstance(value, str) and value.startswith("1980:00:00")
 
 
 # ------------------------------------------------------------------------ mat2
@@ -510,6 +519,61 @@ def render(src, out):
 
 # ------------------------------------------------------------------------ main
 
+def zipcheck(out):
+    """The output is a ZIP the standard library reads: every member's CRC passes,
+    no archive or member comment, no extra field, every member time is cleared
+    (DOS date zero), and the file ends where the end record and its comment end
+    (no bytes after it)."""
+    import zipfile
+    with open(out, "rb") as f:
+        data = f.read()
+    eocd = data.rfind(b"PK\x05\x06")
+    if eocd < 0 or eocd + 22 > len(data):
+        return fail("no end record")
+    clen = struct.unpack("<H", data[eocd + 20:eocd + 22])[0]
+    if eocd + 22 + clen != len(data):
+        return fail("%d bytes after the end record" % (len(data) - eocd - 22 - clen))
+    if clen:
+        return fail("archive comment present")
+    try:
+        with zipfile.ZipFile(out) as z:
+            bad = z.testzip()
+            if bad is not None:
+                return fail("member fails its CRC: %s" % bad)
+            for info in z.infolist():
+                if info.comment:
+                    return fail("member comment present")
+                if info.extra:
+                    return fail("member extra field present")
+                if info.date_time != (1980, 0, 0, 0, 0, 0):
+                    return fail("member time is not cleared")
+    except zipfile.BadZipFile as e:
+        return fail("standard library rejects the archive: %s" % e)
+    return passed("ZIP ends at its end record, CRCs pass, no comments, extra fields or real times")
+
+
+def zipsame(orig, out, listing):
+    """Same members in the same order; every member not listed as changed has the
+    same bytes. Listed members are checked on their own by the corpus runner."""
+    import zipfile
+    with open(listing) as f:
+        changed = set(json.load(f))
+    try:
+        with zipfile.ZipFile(orig) as a, zipfile.ZipFile(out) as b:
+            an = [i.filename for i in a.infolist()]
+            bn = [i.filename for i in b.infolist()]
+            if an != bn:
+                return fail("member names or order differ")
+            for n in an:
+                if n in changed:
+                    continue
+                if a.read(n) != b.read(n):
+                    return fail("member %s changed but was not cleaned" % n)
+    except zipfile.BadZipFile as e:
+        return fail("cannot read archive: %s" % e)
+    return passed("%d member(s) in the same order; %d cleaned member(s) checked on their own" % (len(an), len(changed)))
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__)
@@ -530,6 +594,10 @@ def main(argv):
         mat2(args[0])
     elif cmd == "recover" and len(args) == 2:
         recover(args[0], args[1])
+    elif cmd == "zipcheck" and len(args) == 1:
+        zipcheck(args[0])
+    elif cmd == "zipsame" and len(args) == 3:
+        zipsame(args[0], args[1], args[2])
     elif cmd == "decodes" and len(args) in (2, 3):
         decodes(args[0], args[1], args[2] if len(args) == 3 else None)
     else:

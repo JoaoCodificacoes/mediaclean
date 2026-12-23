@@ -30,6 +30,7 @@ jobs:
           done
           go test -run='^$' -fuzz='^FuzzClean$' -fuzztime=30s ./clean
           go test -run='^$' -fuzz='^FuzzSVGCSS$' -fuzztime=30s ./clean
+          go test -run='^$' -fuzz='^FuzzZIP$' -fuzztime=60s ./clean
       - name: gate self-test (bad outputs must fail)
         run: |
           sudo apt-get update -qq
