@@ -208,16 +208,16 @@ func (st *jpegState) appSegmentICC(j *job, out []byte, marker byte, body []byte)
 // jpegScanEnd returns the offset where the entropy-coded scan that starts at
 // start ends: the next marker that is not a stuffed zero byte, a restart marker
 // or a fill byte.
+//
+//go:noinline
 func jpegScanEnd(data []byte, start int) int {
 	i := start
 	for i < len(data) {
-		if data[i] != 0xFF {
-			i++
-			continue
-		}
-		if i+1 >= len(data) {
+		k := bytes.IndexByte(data[i:], 0xFF)
+		if k < 0 || i+k+1 >= len(data) {
 			return len(data)
 		}
+		i += k
 		n := data[i+1]
 		switch {
 		case n == 0x00, n >= 0xD0 && n <= 0xD7:
