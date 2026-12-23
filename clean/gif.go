@@ -48,11 +48,16 @@ func cleanGIF(j *job, data []byte) ([]byte, error) {
 			}
 			return out, nil
 		case 0x2C:
-			end, err := gifImageEnd(data, pos)
+			start, err := gifImageData(data, pos)
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, data[pos:end]...)
+			end, err := gifSubBlocksEnd(data, start)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, data[pos:start]...)
+			out = gifImageBlocks(j, out, data[start:end], data[start-1], int(le16(data, pos+5))*int(le16(data, pos+7)))
 			frames++
 			pos = end
 		case 0x21:
@@ -74,10 +79,9 @@ func gifTableSize(packed byte) (int, bool) {
 	return 3 * (1 << (n + 1)), true
 }
 
-// gifImageEnd returns the offset just after the image at pos: its descriptor,
-// an optional local colour table, the LZW minimum code size and the data
-// sub-blocks up to the zero-length terminator.
-func gifImageEnd(data []byte, pos int) (int, error) {
+// gifImageData returns the offset of the data sub-blocks of the image at pos, after
+// its descriptor, an optional local colour table and the LZW minimum code size.
+func gifImageData(data []byte, pos int) (int, error) {
 	if pos+10 > len(data) {
 		return 0, fmt.Errorf("%w: truncated GIF image descriptor", ErrMalformed)
 	}
@@ -93,8 +97,85 @@ func gifImageEnd(data []byte, pos int) (int, error) {
 	if p >= len(data) {
 		return 0, fmt.Errorf("%w: truncated GIF image data", ErrMalformed)
 	}
-	p++ // LZW minimum code size
-	return gifSubBlocksEnd(data, p)
+	return p + 1, nil
+}
+
+// gifImageBlocks appends the data sub-blocks of an image up to the byte that holds its
+// last pixel or end code. A decoder reads no further, so bytes after it are dropped.
+func gifImageBlocks(j *job, out, blocks []byte, minCode byte, pixels int) []byte {
+	payload := gifPayload(blocks, 0, len(blocks))
+	used, ok := gifLZWEnd(payload, int(minCode), pixels)
+	if !ok {
+		j.keep(KindStructure, "GIF picture data that ends early or is damaged (kept whole, not checked)", 1)
+		return append(out, blocks...)
+	}
+	j.keep(KindStructure, "GIF picture data and colour tables", 1)
+	if used == len(payload) {
+		return append(out, blocks...)
+	}
+	j.remove(KindTrailing, "after the end of a GIF picture", len(payload)-used)
+	for p := 0; used > 0; {
+		n := min(int(blocks[p]), used)
+		out = append(out, byte(n))
+		out = append(out, blocks[p+1:p+1+n]...)
+		p += 1 + n
+		used -= n
+	}
+	return append(out, 0)
+}
+
+// gifLZWEnd returns how many bytes of LZW data a decoder reads for an image of the
+// given number of pixels. It follows the codes without the pixels: the length of the
+// run that each code stands for is enough. ok is false when the data is not valid or
+// stops before the image is complete without an end code.
+func gifLZWEnd(b []byte, minCode, pixels int) (used int, ok bool) {
+	if minCode < 1 || minCode > 11 {
+		return 0, false
+	}
+	clearCode := 1 << minCode
+	var runs [4096]int
+	for i := range clearCode {
+		runs[i] = 1
+	}
+	next, width, prev, done := clearCode+2, minCode+1, -1, 0
+	bits, have, pos := 0, 0, 0
+	for {
+		for have < width {
+			if pos == len(b) {
+				// Some encoders leave out the end code.
+				return pos, done >= pixels
+			}
+			bits |= int(b[pos]) << have
+			have += 8
+			pos++
+		}
+		code := bits & (1<<width - 1)
+		before := pos - have/8
+		bits >>= width
+		have -= width
+		if code == clearCode {
+			next, width, prev = clearCode+2, minCode+1, -1
+			continue
+		}
+		if code == clearCode+1 {
+			return pos, true
+		}
+		if done >= pixels {
+			return before, true
+		}
+		if code > next || code == next && (prev < 0 || next == len(runs)) || prev < 0 && code > clearCode {
+			return 0, false
+		}
+		if prev >= 0 && next < len(runs) {
+			runs[next] = runs[prev] + 1
+			next++
+			if next == 1<<width && width < 12 {
+				width++
+			}
+		}
+		done += runs[code]
+		prev = code
+	}
 }
 
 // gifSubBlocksEnd walks length-prefixed sub-blocks from p and returns the offset
@@ -131,19 +212,52 @@ func gifExtension(j *job, data []byte, pos int, out *[]byte) (int, error) {
 	// application extension is the 11-byte application identifier.
 	payload := gifPayload(data, pos+2, end)
 	switch label {
-	case 0xF9, 0xFF:
-		if label == 0xFF && !gifKnownApp(payload) {
+	case 0xF9:
+		// The decoder reads a 4-byte body (disposal, delay, transparent index).
+		// That body is rebuilt as one block; any other bytes are dropped and listed.
+		if len(payload) < 4 {
+			j.remove(KindUnknownBlock, "short GIF graphic control extension", 1)
+			return end, nil
+		}
+		if len(payload) > 4 {
+			j.remove(KindUnknownBlock, "GIF graphic control extension extra bytes", len(payload)-4)
+		}
+		j.keep(KindStructure, "GIF graphic control extension (frame timing and transparency)", 1)
+		*out = append(*out, 0x21, 0xF9, 0x04)
+		*out = append(*out, payload[:4]...)
+		*out = append(*out, 0x00)
+		return end, nil
+	case 0xFF:
+		if bytes.HasPrefix(payload, []byte("ICCRGBG1012")) {
+			// The ICC application extension carries a colour profile, which decides
+			// how the colours are shown. The profile is scrubbed like one in a JPEG.
+			scrubbed, ok := scrubICC(j, payload[11:])
+			if !ok {
+				j.remove(KindColorProfile, "GIF ICC profile (unparseable, dropped)", 1)
+				return end, nil
+			}
+			j.keep(KindColorProfile, "GIF ICC profile (scrubbed, colour decides the display)", 1)
+			*out = append(*out, gifApplicationBlock("ICCRGBG1012", scrubbed)...)
+			return end, nil
+		}
+		if !gifKnownApp(payload) {
 			j.remove(KindUnknownBlock, "GIF application extension", 1)
 			return end, nil
 		}
-		if label == 0xFF && bytes.HasPrefix(payload, []byte("XMP DataXMP")) {
+		if bytes.HasPrefix(payload, []byte("XMP DataXMP")) {
 			j.remove(KindXMP, "GIF XMP application block", 1)
 			return end, nil
 		}
-		if label == 0xFF {
-			j.keep(KindStructure, "GIF application extension (playback loop or animation)", 1)
+		// Only the 3-byte loop count is written; the rest of the block is free space.
+		if len(payload) < 14 || payload[11] != 1 {
+			j.remove(KindUnknownBlock, "GIF application extension without a loop count", 1)
+			return end, nil
 		}
-		*out = append(*out, data[pos:end]...)
+		if len(payload) > 14 {
+			j.remove(KindUnknownBlock, "GIF loop extension extra bytes", len(payload)-14)
+		}
+		j.keep(KindStructure, "GIF application extension (playback loop or animation)", 1)
+		*out = append(*out, gifApplicationBlock(string(payload[:11]), payload[11:14])...)
 	case 0xFE:
 		j.removeValue(KindComment, "GIF comment extension", string(payload))
 	case 0x01:
@@ -180,4 +294,19 @@ func gifKnownApp(payload []byte) bool {
 	return bytes.HasPrefix(payload, []byte("NETSCAPE2.0")) ||
 		bytes.HasPrefix(payload, []byte("ANIMEXTS1.0")) ||
 		bytes.HasPrefix(payload, []byte("XMP DataXMP"))
+}
+
+// gifApplicationBlock writes an application extension with the given 8-byte
+// identifier and 3-byte authentication code (11 bytes together), followed by
+// data split into sub-blocks of at most 255 bytes.
+func gifApplicationBlock(ident string, data []byte) []byte {
+	out := []byte{0x21, 0xFF, 0x0B}
+	out = append(out, ident...)
+	for len(data) > 0 {
+		n := min(255, len(data))
+		out = append(out, byte(n))
+		out = append(out, data[:n]...)
+		data = data[n:]
+	}
+	return append(out, 0)
 }

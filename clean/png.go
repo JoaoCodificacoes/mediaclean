@@ -47,13 +47,17 @@ func cleanPNG(j *job, data []byte) ([]byte, error) {
 			sawHeader = true
 			out = appendPNGChunk(out, typ, body)
 		case "IDAT", "fdAT":
-			if typ == "IDAT" {
+			if typ == "IDAT" && !sawData {
 				sawData = true
+				j.keep(KindStructure, "PNG picture data (kept as it is; not searched for hidden bytes)", 1)
 			}
 			out = appendPNGChunk(out, typ, body)
 		case "IEND":
 			sawEnd = true
-			out = appendPNGChunk(out, typ, body)
+			if len(body) > 0 {
+				j.remove(KindTrailing, "inside the IEND chunk", len(body))
+			}
+			out = appendPNGChunk(out, typ, nil)
 		case "eXIf":
 			orient, err := tallyExif(j, body, "eXIf chunk")
 			if err != nil {
@@ -87,8 +91,19 @@ func cleanPNG(j *job, data []byte) ([]byte, error) {
 		case "dSIG":
 			j.remove(KindSignature, "dSIG digital signature (invalid after cleaning)", 1)
 		case "PLTE", "tRNS", "gAMA", "cHRM", "sRGB", "sBIT", "bKGD", "hIST", "acTL", "fcTL", "cICP", "mDCv", "cLLi":
+			if size, fixed := pngChunkSize[typ]; fixed && len(body) != size || len(body) > 768 {
+				if typ == "PLTE" || typ == "acTL" || typ == "fcTL" {
+					return nil, fmt.Errorf("%w: PNG %s chunk has the wrong size", ErrMalformed, typ)
+				}
+				j.remove(KindUnknownBlock, "PNG "+typ+" chunk of the wrong size", 1)
+				continue
+			}
 			out = appendPNGChunk(out, typ, body)
 		case "pHYs":
+			if len(body) != 9 {
+				j.remove(KindUnknownBlock, "PNG pHYs chunk of the wrong size", 1)
+				continue
+			}
 			j.keep(KindStructure, "pHYs physical pixel size", 1)
 			out = appendPNGChunk(out, typ, body)
 		default:
@@ -106,6 +121,10 @@ func cleanPNG(j *job, data []byte) ([]byte, error) {
 	}
 	return out, nil
 }
+
+// pngChunkSize holds the kept chunks whose size the standard fixes. The others hold at
+// most a palette, 768 bytes.
+var pngChunkSize = map[string]int{"gAMA": 4, "cHRM": 32, "sRGB": 1, "acTL": 8, "fcTL": 26, "cICP": 4, "mDCv": 24, "cLLi": 8}
 
 // readPNGChunk reads one chunk at pos and checks its length and CRC. It returns
 // the type, the data and the offset of the next chunk.
