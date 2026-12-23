@@ -912,3 +912,15 @@ func TestOOXMLEmptyRelationshipIDIsNotAReference(t *testing.T) {
 		t.Error("empty relationship id should stay as it is")
 	}
 }
+
+// TestOOXMLLockedCanvasDrawingIsKept: a DrawingML lockedCanvas is part of the
+// base drawing schema, not an extension. Dropping it removed a drawing from a
+// real file and changed its pagination.
+func TestOOXMLLockedCanvasDrawingIsKept(t *testing.T) {
+	p, ov := docxParts()
+	p.put("word/document.xml", xmlDecl+`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><w:body><w:p><w:r><w:drawing><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/lockedCanvas"><lc:lockedCanvas xmlns:lc="http://schemas.openxmlformats.org/drawingml/2006/lockedCanvas"/></a:graphicData></a:graphic></w:drawing></w:r><w:r><w:t>Canvas text</w:t></w:r></w:p></w:body></w:document>`)
+	res := mustClean(t, p.finish(ov), Options{})
+	if !bytes.Contains(readPkg(t, res.Data)["word/document.xml"], []byte(":lockedCanvas")) {
+		t.Error("lockedCanvas drawing was dropped")
+	}
+}

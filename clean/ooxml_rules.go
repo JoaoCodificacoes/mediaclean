@@ -69,6 +69,7 @@ var ooxKnownNS = map[string]bool{
 	"http://schemas.microsoft.com/office/drawing/2014/chartex":               true,
 	"http://schemas.microsoft.com/office/drawing/2017/03/chart":              true,
 	"http://schemas.microsoft.com/office/excel/2006/main":                    true,
+	"http://schemas.openxmlformats.org/drawingml/2006/lockedCanvas":          true,
 	"http://schemas.microsoft.com/office/mac/excel/2008/main":                true,
 	"http://schemas.microsoft.com/office/mac/office/2008/main":               true,
 	"urn:schemas-microsoft-com:mac:vml":                                      true,
@@ -184,7 +185,7 @@ func (p *ooxPlan) cleanXMLPart(name string) ([]byte, error) {
 func (p *ooxPlan) commonRules(root *xmlNode, t *ooxTally) error {
 	editTree(root, func(e *xmlNode) xmlEdit {
 		if e.space != "" && !ooxKnownNS[e.space] {
-			t.add(true, KindUnknownBlock, "element from an unknown namespace", 1)
+			t.add(true, KindUnknownBlock, "element from unknown namespace "+e.space, 1)
 			return xmlDrop
 		}
 		if e.is(nsX15AC, "absPath") {
@@ -198,7 +199,7 @@ func (p *ooxPlan) commonRules(root *xmlNode, t *ooxTally) error {
 				continue
 			}
 			if a.space != "" && !ooxKnownNS[a.space] {
-				t.add(true, KindUnknownBlock, "attribute from an unknown namespace", 1)
+				t.add(true, KindUnknownBlock, "attribute from unknown namespace "+a.space, 1)
 				continue
 			}
 			switch {
