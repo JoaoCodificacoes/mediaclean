@@ -32,7 +32,7 @@ func parseJP2Boxes(j *job, b []byte) ([]jp2Box, error) {
 			return nil, err
 		}
 		if len(b)-p < 8 {
-			return nil, fmt.Errorf("%w: JPEG 2000 box header is cut off", ErrMalformed)
+			return nil, fmt.Errorf("%w: box header is cut off", ErrMalformed)
 		}
 		size := uint64(binary.BigEndian.Uint32(b[p:]))
 		typ := string(b[p+4 : p+8])
@@ -42,13 +42,13 @@ func parseJP2Boxes(j *job, b []byte) ([]jp2Box, error) {
 			size = uint64(len(b) - p)
 		case 1:
 			if len(b)-p < 16 {
-				return nil, fmt.Errorf("%w: JPEG 2000 extended box header is cut off", ErrMalformed)
+				return nil, fmt.Errorf("%w: extended box header is cut off", ErrMalformed)
 			}
 			size = binary.BigEndian.Uint64(b[p+8:])
 			hdr = 16
 		}
 		if size < uint64(hdr) || size > uint64(len(b)-p) {
-			return nil, fmt.Errorf("%w: JPEG 2000 box %q overruns the file", ErrMalformed, typ)
+			return nil, fmt.Errorf("%w: box %q overruns the file", ErrMalformed, typ)
 		}
 		end := p + int(size)
 		out = append(out, jp2Box{typ: typ, raw: b[p:end], body: b[p+hdr : end]})
@@ -61,7 +61,7 @@ func parseJP2Boxes(j *job, b []byte) ([]jp2Box, error) {
 func makeJP2Box(typ string, body []byte) ([]byte, error) {
 	n := len(body) + 8
 	if n > 0xFFFFFFFF {
-		return nil, fmt.Errorf("%w: JPEG 2000 box %q is too large to write", ErrLimit, typ)
+		return nil, fmt.Errorf("%w: box %q is too large to write", ErrLimit, typ)
 	}
 	out := make([]byte, 8, n)
 	binary.BigEndian.PutUint32(out, uint32(n))

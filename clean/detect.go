@@ -19,6 +19,8 @@ func detect(data []byte, o Options) (Format, error) {
 		return FormatJP2, nil
 	case bytes.HasPrefix(data, []byte{0xFF, 0x4F, 0xFF, 0x51}):
 		return FormatJ2K, nil
+	case bytes.HasPrefix(data, jxlSignatureBox), bytes.HasPrefix(data, jxlNakedSignature):
+		return FormatJXL, nil
 	case bytes.HasPrefix(data, []byte("GIF87a")), bytes.HasPrefix(data, []byte("GIF89a")):
 		return FormatGIF, nil
 	case len(data) >= 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WEBP":

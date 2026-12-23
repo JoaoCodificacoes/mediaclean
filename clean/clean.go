@@ -52,6 +52,7 @@ const (
 	FormatCSS     Format = "CSS"
 	FormatJP2     Format = "JP2"
 	FormatJ2K     Format = "J2K"
+	FormatJXL     Format = "JPEG XL"
 	FormatPDF     Format = "PDF"
 	FormatMKV     Format = "MKV"
 	FormatMKA     Format = "MKA"
