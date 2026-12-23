@@ -40,6 +40,8 @@ func detect(data []byte, o Options) (Format, error) {
 		return detectAfterID3(data)
 	case isSVGText(data):
 		return FormatSVG, nil
+	case detectTorrent(data):
+		return FormatTorrent, nil
 	}
 	if f, ok := detectAudioFrame(data); ok {
 		return f, nil

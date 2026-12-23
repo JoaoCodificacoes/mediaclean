@@ -24,6 +24,7 @@ run_quick() {
 
 run_gates() {
   python3 -I scripts/gates/selftest.py
+  python3 -I scripts/gates/torrent.py --selftest
 }
 
 run_planted() {
