@@ -62,5 +62,11 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           version=${TAG#v}
-          gh release create "$TAG" "$GITHUB_WORKSPACE/mediaclean-$version.tgz" \
-            --title "$TAG" --generate-notes --verify-tag
+          file="$GITHUB_WORKSPACE/mediaclean-$version.tgz"
+          # The release already exists when it was published from GitHub's website,
+          # which is also what created the tag.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$file"
+          else
+            gh release create "$TAG" "$file" --title "$TAG" --generate-notes --verify-tag
+          fi
