@@ -584,6 +584,9 @@ func (s *cr3State) cmt1(b cr3Box) error {
 			if e.size <= 4 {
 				start = from + e.pos + 8
 			}
+			if start < from || e.size < 0 || start+e.size > to {
+				return fmt.Errorf("%w: CR3 model name runs past its block", ErrMalformed)
+			}
 			model = strings.TrimRight(string(s.data[start:start+e.size]), "\x00")
 		}
 	}

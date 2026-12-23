@@ -495,6 +495,8 @@ MUTATIONS = [
      'keepSeg := true || (m == 0xe0 && strings.HasPrefix(string(payload), "JFIF\\x00")) ||'),
     ("CR3 fifth track accepted", "clean/cr3.go",
      'if len(s.tracks) != 4 {', 'if len(s.tracks) < 4 {'),
+    ("CR3 model name bound check removed", "clean/cr3.go",
+     'if start < from || e.size < 0 || start+e.size > to {', 'if false {'),
     ("CR3 kept count misreported", "clean/cr3.go",
      'fmt.Sprintf("%s entries kept", what), len(keep))', 'fmt.Sprintf("%s entries kept", what), 0*len(keep))'),
 ]
