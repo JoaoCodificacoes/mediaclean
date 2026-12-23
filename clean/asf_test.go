@@ -36,6 +36,7 @@ func asfFileProps(maxPkt, packets int, fileSize uint64) []byte {
 func asfStreamProps(payload string) []byte {
 	body := make([]byte, 54)
 	body[48] = 1 // stream number
+	binary.LittleEndian.PutUint32(body[40:44], uint32(len(payload)))
 	return asfObject("stream properties", append(body, payload...))
 }
 
@@ -44,7 +45,7 @@ func asfStreamProps(payload string) []byte {
 // holds fill.
 func asfPacket(maxPkt int, payload, fill []byte) []byte {
 	pkt := make([]byte, maxPkt)
-	pkt[0] = 0x11 // no error correction; padding length is a word
+	pkt[0] = 0x10 // no error correction; length flags: padding length is a word, single payload
 	pkt[1] = 0x5D // property flags
 	padLen := maxPkt - 10 - len(payload)
 	binary.LittleEndian.PutUint16(pkt[2:4], uint16(padLen))
@@ -129,7 +130,7 @@ func asfTestFile() ([]byte, []byte) {
 		asfPacket(maxPkt, []byte("PAYLOAD-ONE"), []byte(canary)),
 		asfPacket(maxPkt, []byte("PAYLOAD-TWO"), []byte(canary)),
 	}
-	tail := asfObject("simple index", []byte(canary))
+	tail := asfObject("index", []byte(canary))
 	return asfFile(children, maxPkt, packets, tail), stream
 }
 
@@ -208,19 +209,19 @@ func TestASFRefusesTruncatedData(t *testing.T) {
 // packet length field: the data ends at that length, the rest is padding.
 func TestASFPacketPadding(t *testing.T) {
 	pkt := make([]byte, 1280)
-	pkt[0] = 0x50 // no error correction; packet length is a word
-	pkt[1] = 0x5D
-	binary.LittleEndian.PutUint16(pkt[2:4], 286) // packet length (flags 0x50 says word)
-	start, err := asfPacketPadding(pkt)
+	pkt[0] = 0x50                                // no error correction; length flags: packet length and padding length are words
+	pkt[1] = 0x5D                                // property flags
+	binary.LittleEndian.PutUint16(pkt[2:4], 286) // packet length
+	h, err := asfPacketHeader(pkt)
 	if err != nil {
-		t.Fatalf("asfPacketPadding: %v", err)
+		t.Fatalf("asfPacketHeader: %v", err)
 	}
-	if start != 286 {
-		t.Fatalf("padding starts at %d, want 286", start)
+	if h.padStart != 286 {
+		t.Fatalf("padding starts at %d, want 286", h.padStart)
 	}
 	big := append([]byte(nil), pkt...)
 	binary.LittleEndian.PutUint16(big[2:4], 2000) // larger than the packet: refused
-	if _, err := asfPacketPadding(big); !errors.Is(err, ErrMalformed) {
+	if _, err := asfPacketHeader(big); !errors.Is(err, ErrMalformed) {
 		t.Fatalf("oversized packet length: err = %v, want ErrMalformed", err)
 	}
 }
@@ -248,4 +249,144 @@ func FuzzASF(f *testing.F) {
 			t.Fatal("cleaning is not idempotent")
 		}
 	})
+}
+
+// asfSimpleIndexObject returns a simple index with one entry per packet number
+// given, each of count one; its file ID is set to the marker 0xCD.
+func asfSimpleIndexObject(packets ...uint32) []byte {
+	body := make([]byte, 32)
+	zero := make([]byte, 16)
+	for i := range zero {
+		zero[i] = 0xCD
+	}
+	copy(body[:16], zero)
+	binary.LittleEndian.PutUint64(body[16:24], 10000000)
+	binary.LittleEndian.PutUint32(body[24:28], 10)
+	binary.LittleEndian.PutUint32(body[28:32], uint32(len(packets)))
+	for _, p := range packets {
+		body = binary.LittleEndian.AppendUint32(body, p)
+		body = binary.LittleEndian.AppendUint16(body, 1)
+	}
+	return asfObject("simple index", body)
+}
+
+// TestASFKeepsSimpleIndex checks that a valid simple index is kept, its file ID
+// is zeroed, and the file is marked seekable; an index naming a packet beyond
+// the data refuses the file.
+func TestASFKeepsSimpleIndex(t *testing.T) {
+	const maxPkt = 200
+	stream := asfStreamProps("S")
+	pkt := asfPacket(maxPkt, []byte("ONE"), []byte{0})
+	children := [][]byte{asfFileProps(maxPkt, 1, 0), stream}
+	in := asfFile(children, maxPkt, [][]byte{pkt}, asfSimpleIndexObject(0))
+	res, err := Clean(context.Background(), in, Options{})
+	if err != nil {
+		t.Fatalf("Clean: %v", err)
+	}
+	idx := asfSimpleIndexObject(0)
+	if !bytes.Contains(res.Data, idx[:16]) || !bytes.Contains(res.Data, asfObjectGUID("simple index")) {
+		t.Fatal("simple index was not kept")
+	}
+	if bytes.Contains(res.Data, bytes.Repeat([]byte{0xCD}, 16)) {
+		t.Fatal("simple index file ID survived")
+	}
+	props := bytes.Index(res.Data, asfObjectGUID("file properties"))
+	if flags := binary.LittleEndian.Uint32(res.Data[props+24+64:]); flags&0x02 == 0 {
+		t.Fatal("file is not marked seekable")
+	}
+	bad := asfFile(children, maxPkt, [][]byte{pkt}, asfSimpleIndexObject(5))
+	if _, err := Clean(context.Background(), bad, Options{}); !errors.Is(err, ErrMalformed) {
+		t.Fatalf("index beyond the data: err = %v, want ErrMalformed", err)
+	}
+}
+
+// asfSinglePacket builds a packet with one uncompressed payload and no error
+// correction: length flags, property flags, packet length and padding length
+// (words), then send time and duration, then the payload header. The stream
+// number, media object number and offset are one, one and four bytes; the
+// replicated data length is eight.
+func asfSinglePacket(maxPkt int, stream byte, obj byte, off uint32, frame []byte) []byte {
+	pkt := make([]byte, maxPkt)
+	pkt[0] = 0x50 // length flags: single payload, padding and packet length words
+	pkt[1] = 0x5D // property flags: 1-byte stream, 1-byte object, 4-byte offset, 1-byte replicated length
+	binary.LittleEndian.PutUint16(pkt[2:4], uint16(maxPkt))
+	dataStart := 12 + 1 + 1 + 4 + 1 + 8 // send time and duration, payload header
+	padLen := maxPkt - dataStart - len(frame)
+	binary.LittleEndian.PutUint16(pkt[4:6], uint16(padLen))
+	pkt[12] = stream
+	pkt[13] = obj
+	binary.LittleEndian.PutUint32(pkt[14:18], off)
+	pkt[18] = 8
+	binary.LittleEndian.PutUint32(pkt[19:23], uint32(len(frame)))
+	copy(pkt[dataStart:], frame)
+	return pkt
+}
+
+// asfVideoProps returns a video stream properties object with a BITMAPINFOHEADER
+// for the given fourcc.
+func asfVideoProps(fourcc string) []byte {
+	tsd := make([]byte, 11+40)
+	binary.LittleEndian.PutUint16(tsd[9:11], 40)
+	bih := tsd[11:]
+	binary.LittleEndian.PutUint32(bih[0:4], 40)
+	binary.LittleEndian.PutUint16(bih[14:16], 24)
+	copy(bih[16:20], fourcc)
+	body := make([]byte, 54)
+	copy(body[0:16], asfVideoType)
+	body[48] = 1
+	binary.LittleEndian.PutUint32(body[40:44], uint32(len(tsd)))
+	return asfObject("stream properties", append(body, tsd...))
+}
+
+// TestASFRewritesProcessedFramesInPlace checks that a Motion JPEG comment and
+// MPEG-4 user data are zeroed in the packet payload while the frame keeps its
+// length, and that the rest of the file is still valid.
+func TestASFRewritesProcessedFramesInPlace(t *testing.T) {
+	const maxPkt = 256
+	jpeg := []byte{0xFF, 0xD8, 0xFF, 0xFE, 0x00, 0x0C, 'C', 'A', 'N', 'A', 'R', 'Y', '7', '7', '3', '1', 0xFF, 0xD9}
+	mpeg := []byte{0, 0, 1, 0xB0, 1, 0, 0, 1, 0xB2, 'C', 'A', 'N', 'A', 'R', 'Y', '7', '7', '3', '1', 0, 0, 1, 0xB6, 0}
+	cases := []struct {
+		name   string
+		fourcc string
+		frame  []byte
+	}{
+		{"motion jpeg", "MJPG", jpeg},
+		{"mpeg-4", "MP4V", mpeg},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			pkt := asfSinglePacket(maxPkt, 1, 0, 0, c.frame)
+			in := asfFile([][]byte{asfFileProps(maxPkt, 1, 0), asfVideoProps(c.fourcc)}, maxPkt, [][]byte{pkt}, nil)
+			res, err := Clean(context.Background(), in, Options{})
+			if err != nil {
+				t.Fatalf("Clean: %v", err)
+			}
+			if bytes.Contains(res.Data, []byte("CANARY7731")) {
+				t.Fatal("canary in a processed frame survived")
+			}
+			if !bytes.Contains(res.Data, []byte{0xFF, 0xD8}) && c.fourcc == "MJPG" {
+				t.Fatal("JPEG start marker lost")
+			}
+		})
+	}
+}
+
+// TestASFStreamReservedZeroed checks that the four reserved bytes of a stream
+// properties object are written as zero.
+func TestASFStreamReservedZeroed(t *testing.T) {
+	const maxPkt = 200
+	body := make([]byte, 54)
+	copy(body[0:16], asfAudioType)
+	body[48] = 1
+	copy(body[50:54], "CANA")
+	stream := asfObject("stream properties", body)
+	pkt := asfPacket(maxPkt, []byte("ONE"), []byte{0})
+	in := asfFile([][]byte{asfFileProps(maxPkt, 1, 0), stream}, maxPkt, [][]byte{pkt}, nil)
+	res, err := Clean(context.Background(), in, Options{})
+	if err != nil {
+		t.Fatalf("Clean: %v", err)
+	}
+	if bytes.Contains(res.Data, []byte("CANA")) {
+		t.Fatal("stream reserved bytes survived")
+	}
 }

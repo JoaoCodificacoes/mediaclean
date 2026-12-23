@@ -7,10 +7,11 @@ import (
 )
 
 // ASF (Advanced Systems Format) holds Windows Media video (WMV), audio (WMA)
-// and the files they are stored in. The cleaner keeps the stream properties and
-// the packet payloads, which decoders need, and drops every other object by
-// name. Data packets keep their size; only their padding is zeroed. Objects
-// after the data (index objects) are dropped.
+// and the files they are stored in. The cleaner keeps the stream properties,
+// the simple index and the packet payloads, and drops every other header object
+// by name. Packets keep their size and number. Frames of Motion JPEG, MPEG-4 and
+// H.264 streams are rewritten in place with the AVI rules; other codecs are
+// copied. Encrypted files are refused.
 
 // asfObjectNames lists the object GUIDs the cleaner knows, as stored in files.
 var asfObjectNames = []struct {
@@ -36,8 +37,8 @@ var asfObjectNames = []struct {
 	{[16]byte{0x20, 0xDB, 0xFE, 0x4C, 0xF6, 0x75, 0xCF, 0x11, 0x9C, 0x0F, 0x00, 0xA0, 0xC9, 0x03, 0x49, 0xCB}, "marker"},
 	{[16]byte{0xCB, 0xA5, 0xE6, 0x14, 0x72, 0xC6, 0x32, 0x43, 0x83, 0x99, 0xA9, 0x69, 0x52, 0x06, 0x5B, 0x5A}, "extended stream properties"},
 	{[16]byte{0xCE, 0x75, 0xF8, 0x7B, 0x8D, 0x46, 0xD1, 0x11, 0x8D, 0x82, 0x00, 0x60, 0x97, 0xC9, 0xA2, 0xB2}, "language list"},
-	{[16]byte{0xD3, 0x29, 0xE2, 0xD6, 0xDA, 0x35, 0xD1, 0x11, 0x90, 0x34, 0x00, 0xA0, 0xC9, 0x03, 0x49, 0xBE}, "simple index"},
-	{[16]byte{0x90, 0x08, 0x00, 0x33, 0xB1, 0xE5, 0xCF, 0x11, 0x89, 0xF4, 0x00, 0xA0, 0xC9, 0x03, 0x49, 0xCB}, "index"},
+	{[16]byte{0x90, 0x08, 0x00, 0x33, 0xB1, 0xE5, 0xCF, 0x11, 0x89, 0xF4, 0x00, 0xA0, 0xC9, 0x03, 0x49, 0xCB}, "simple index"},
+	{[16]byte{0xD3, 0x29, 0xE2, 0xD6, 0xDA, 0x35, 0xD1, 0x11, 0x90, 0x34, 0x00, 0xA0, 0xC9, 0x03, 0x49, 0xBE}, "index"},
 }
 
 // asfHeaderGUID is the first 16 bytes of every ASF file.
@@ -78,60 +79,11 @@ func asfReadUint(b []byte, off, width int) (uint64, bool) {
 	return v, true
 }
 
-// asfPacketPadding returns where the padding of one data packet starts. The
-// packet is len(pkt) bytes long. The header is: an optional error-correction
-// block (flag bit 0x80 in the first byte), the length-type byte, the property
-// byte, then the optional packet length, sequence, padding length, send time
-// and duration fields. The packet's data ends at the packet length when that
-// field is present, else at the end of the packet; the padding is the last
-// padding-length bytes of the data. Everything from the padding to the end of
-// the packet is padding. The function returns that start offset.
-func asfPacketPadding(pkt []byte) (int, error) {
-	if len(pkt) < 1 {
-		return 0, fmt.Errorf("%w: empty ASF packet", ErrMalformed)
-	}
-	lenPos := 0
-	if pkt[0]&0x80 != 0 {
-		lenPos = 1 + int(pkt[0]&0x0F)
-	}
-	if lenPos+2 > len(pkt) {
-		return 0, fmt.Errorf("%w: ASF packet header runs past the packet", ErrMalformed)
-	}
-	lenFlags := pkt[lenPos]
-	off := lenPos + 2
-	pktLen := asfWidth(int(lenFlags>>5) & 3)
-	seq := asfWidth(int(lenFlags>>1) & 3)
-	pad := asfWidth(int(lenFlags>>3) & 3)
-	end := len(pkt)
-	if pktLen > 0 {
-		v, ok := asfReadUint(pkt, off, pktLen)
-		if !ok || v > uint64(len(pkt)) {
-			return 0, fmt.Errorf("%w: ASF packet length is larger than the packet", ErrMalformed)
-		}
-		end = int(v)
-		off += pktLen
-	}
-	off += seq
-	padLen := 0
-	if pad > 0 {
-		v, ok := asfReadUint(pkt, off, pad)
-		if !ok {
-			return 0, fmt.Errorf("%w: ASF padding length runs past the packet", ErrMalformed)
-		}
-		padLen = int(v)
-		off += pad
-	}
-	off += 6 // send time (4) and duration (2)
-	if off > end || padLen > end-off {
-		return 0, fmt.Errorf("%w: ASF padding runs past the packet", ErrMalformed)
-	}
-	return end - padLen, nil
-}
-
-// cleanASF rewrites an ASF file. The header keeps the file properties (with the
-// file ID and creation date zeroed), stream properties and an empty header
-// extension. The data object keeps its packets with their padding zeroed.
-// Objects after the data are dropped.
+// cleanASF rewrites an ASF file. The header keeps the file properties (file ID
+// and creation date zeroed), the stream properties (reserved bytes zeroed,
+// codec data checked) and an empty or reduced header extension. The data object
+// keeps its packets with padding zeroed and processed frames rewritten. The
+// simple index after the data is kept and the file is marked seekable.
 func cleanASF(j *job, data []byte) ([]byte, error) {
 	if len(data) < 30 || !bytes.Equal(data[:16], asfHeaderGUID[:]) {
 		return nil, fmt.Errorf("%w: missing ASF header object", ErrMalformed)
@@ -145,6 +97,7 @@ func cleanASF(j *job, data []byte) ([]byte, error) {
 	if hdr[28] != 1 || hdr[29] != 2 {
 		return nil, fmt.Errorf("%w: ASF header reserved bytes", ErrMalformed)
 	}
+	streams := map[int]asfStream{}
 	var kids [][]byte
 	propsIdx := -1
 	maxPkt := 0
@@ -170,15 +123,21 @@ func cleanASF(j *job, data []byte) ([]byte, error) {
 			}
 			m, _ := asfReadUint(obj, 96, 4)
 			maxPkt = int(m)
-			copy(obj[24:40], make([]byte, 16))
-			copy(obj[48:56], make([]byte, 8))
+			zeroBytes(obj[24:40])
+			zeroBytes(obj[48:56])
 			propsIdx = len(kids)
 			j.remove(KindDates, "ASF file properties: creation date", 1)
 			j.remove(KindProvenance, "ASF file properties: file ID", 1)
 		case "stream properties":
-			j.keep(KindStructure, "ASF stream properties (codec parameters)", 1)
+			var st asfStream
+			var err error
+			obj, st, err = asfStreamObject(j, obj)
+			if err != nil {
+				return nil, err
+			}
+			streams[st.number] = st
 		case "header extension":
-			ext, err := asfHeaderExtension(j, obj)
+			ext, err := asfHeaderExtension(j, obj, streams)
 			if err != nil {
 				return nil, err
 			}
@@ -214,27 +173,48 @@ func cleanASF(j *job, data []byte) ([]byte, error) {
 	if propsIdx < 0 || maxPkt <= 0 {
 		return nil, fmt.Errorf("%w: ASF file properties missing or packet size zero", ErrMalformed)
 	}
-	dataObj, err := asfDataObject(j, data, int(hsize), maxPkt)
+	dataObj, packets, err := asfDataObject(j, data, int(hsize), maxPkt, streams)
 	if err != nil {
 		return nil, err
 	}
-	tail := data[int(hsize)+len(dataObj):]
-	asfDropTail(j, tail)
+	tailKept, err := asfTail(j, data[int(hsize)+len(dataObj):], packets)
+	if err != nil {
+		return nil, err
+	}
 
 	total := 30
 	for _, k := range kids {
 		total += len(k)
 	}
-	out := make([]byte, 0, total+len(dataObj))
+	tailLen := 0
+	for _, k := range tailKept {
+		tailLen += len(k)
+	}
+	fileSize := total + len(dataObj) + tailLen
+
+	// The seekable flag says the simple index is there.
+	flags, _ := asfReadUint(kids[propsIdx], 24+64, 4)
+	if len(tailKept) > 0 {
+		flags |= 0x02
+	} else {
+		flags &^= 0x02
+	}
+	binary.LittleEndian.PutUint32(kids[propsIdx][24+64:], uint32(flags))
+	binary.LittleEndian.PutUint64(kids[propsIdx][24+16:], uint64(fileSize))
+
+	out := make([]byte, 0, fileSize)
 	out = append(out, hdr[:16]...)
 	out = binary.LittleEndian.AppendUint64(out, uint64(total))
 	out = binary.LittleEndian.AppendUint32(out, uint32(len(kids)))
 	out = append(out, hdr[28:30]...)
-	binary.LittleEndian.PutUint64(kids[propsIdx][40:48], uint64(total+len(dataObj)))
 	for _, k := range kids {
 		out = append(out, k...)
 	}
-	return append(out, dataObj...), nil
+	out = append(out, dataObj...)
+	for _, k := range tailKept {
+		out = append(out, k...)
+	}
+	return out, nil
 }
 
 // asfNameOrGUID names an object for a finding: its known name, or its GUID.
@@ -248,12 +228,15 @@ func asfNameOrGUID(name string, guid []byte) string {
 // asfHeaderExtension rebuilds a header extension object. Its children are
 // dropped by name, except extended stream properties objects that embed a stream
 // properties object: the embedded object holds the codec parameters a decoder
-// needs, so it is kept along with the fixed fields of its parent. Stream names,
-// payload system entries and the other children are dropped and reported.
-// Encryption inside it is refused.
-func asfHeaderExtension(j *job, obj []byte) ([]byte, error) {
+// needs, so it is kept and checked like a top-level stream. Stream names and
+// payload system entries are dropped and reported. The reserved field must be 6,
+// and encryption inside it is refused.
+func asfHeaderExtension(j *job, obj []byte, streams map[int]asfStream) ([]byte, error) {
 	if len(obj) < 46 {
 		return nil, fmt.Errorf("%w: ASF header extension too short", ErrMalformed)
+	}
+	if r, _ := asfReadUint(obj, 40, 2); r != 6 {
+		return nil, fmt.Errorf("%w: ASF header extension reserved field", ErrMalformed)
 	}
 	n, _ := asfReadUint(obj, 42, 4)
 	if uint64(len(obj)-46) != n {
@@ -278,7 +261,7 @@ func asfHeaderExtension(j *job, obj []byte) ([]byte, error) {
 		case "content encryption", "extended content encryption":
 			return nil, fmt.Errorf("%w: ASF %s object", ErrEncrypted, name)
 		case "extended stream properties":
-			k, err := asfExtendedStream(j, child)
+			k, err := asfExtendedStream(j, child, streams)
 			if err != nil {
 				return nil, err
 			}
@@ -304,9 +287,10 @@ func asfHeaderExtension(j *job, obj []byte) ([]byte, error) {
 
 // asfExtendedStream returns the extended stream properties object with its
 // stream names and payload system entries removed, followed by the embedded
-// stream properties object. It returns nothing when there is no embedded object,
-// since the extended object alone describes no codec.
-func asfExtendedStream(j *job, child []byte) ([]byte, error) {
+// stream properties object, which is rewritten like a top-level one. It returns
+// nothing when there is no embedded object, since the extended object alone
+// describes no codec.
+func asfExtendedStream(j *job, child []byte, streams map[int]asfStream) ([]byte, error) {
 	if len(child) < 88 {
 		return nil, fmt.Errorf("%w: ASF extended stream properties too short", ErrMalformed)
 	}
@@ -351,86 +335,18 @@ func asfExtendedStream(j *job, child []byte) ([]byte, error) {
 	if embSize != uint64(len(rest)) {
 		return nil, fmt.Errorf("%w: ASF embedded stream properties size", ErrMalformed)
 	}
+	emb, st, err := asfStreamObject(j, rest)
+	if err != nil {
+		return nil, err
+	}
+	streams[st.number] = st
 	out := append([]byte(nil), child[:88]...)
 	binary.LittleEndian.PutUint16(out[84:86], 0)
 	binary.LittleEndian.PutUint16(out[86:88], 0)
-	binary.LittleEndian.PutUint64(out[16:24], uint64(88+len(rest)))
-	out = append(out, rest...)
+	binary.LittleEndian.PutUint64(out[16:24], uint64(88+len(emb)))
+	out = append(out, emb...)
 	j.keep(KindStructure, "ASF stream properties embedded in extended stream properties", 1)
 	return out, nil
-}
-
-// asfDataObject checks the data object at off and returns a copy with its file
-// ID zeroed and the padding of every packet zeroed. The data object must fit in
-// the file, and its packets must be whole.
-func asfDataObject(j *job, data []byte, off int, maxPkt int) ([]byte, error) {
-	if off+50 > len(data) || !bytes.Equal(data[off:off+16], asfObjectGUID("data")) {
-		return nil, fmt.Errorf("%w: ASF data object missing", ErrMalformed)
-	}
-	size, _ := asfReadUint(data, off+16, 8)
-	if size < 50 || size > uint64(len(data)-off) {
-		return nil, fmt.Errorf("%w: ASF data object runs past the file (truncated)", ErrMalformed)
-	}
-	obj := append([]byte(nil), data[off:off+int(size)]...)
-	region := len(obj) - 50
-	if region%maxPkt != 0 {
-		return nil, fmt.Errorf("%w: ASF data is not a whole number of packets", ErrMalformed)
-	}
-	copy(obj[24:40], make([]byte, 16))
-	j.remove(KindProvenance, "ASF data object: file ID", 1)
-	zeroed, packets := 0, 0
-	for p := 50; p < len(obj); p += maxPkt {
-		if err := j.tick(); err != nil {
-			return nil, err
-		}
-		pkt := obj[p : p+maxPkt]
-		start, err := asfPacketPadding(pkt)
-		if err != nil {
-			return nil, err
-		}
-		packets++
-		for i := start; i < len(pkt); i++ {
-			if pkt[i] != 0 {
-				zeroed++
-				pkt[i] = 0
-			}
-		}
-	}
-	if zeroed > 0 {
-		j.remove(KindPadding, fmt.Sprintf("ASF data packet padding (%d packets)", packets), zeroed)
-	}
-	return obj, nil
-}
-
-// asfObjectGUID returns the stored GUID of a known object name.
-func asfObjectGUID(name string) []byte {
-	for _, o := range asfObjectNames {
-		if o.name == name {
-			return o.guid[:]
-		}
-	}
-	return nil
-}
-
-// asfDropTail reports the objects after the data, which are dropped. Index
-// objects are the normal case; anything else is listed too.
-func asfDropTail(j *job, tail []byte) {
-	p := 0
-	for p+24 <= len(tail) {
-		size, _ := asfReadUint(tail, p+16, 8)
-		if size < 24 || size > uint64(len(tail)-p) {
-			break
-		}
-		name := asfObjectName(tail[p : p+16])
-		if name == "" {
-			name = "unknown"
-		}
-		j.remove(KindStructure, "ASF object after the data: "+name, 1)
-		p += int(size)
-	}
-	if p < len(tail) {
-		j.remove(KindTrailing, "ASF bytes after the data", len(tail)-p)
-	}
 }
 
 // detectASF accepts a file that starts with the ASF header object.
