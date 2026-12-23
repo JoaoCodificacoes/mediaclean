@@ -274,6 +274,22 @@ ALLOW_TAG = {
 # Groups that describe the file's structure and are always allowed.
 STRUCTURE_GROUPS = ("File", "System", "ExifTool", "Composite")
 
+# TIFF image structure: the tags a viewer needs to show the picture (size, sample
+# layout, compression, strip and tile layout, resolution, colour interpretation).
+# Only checked for TIFF outputs. None of them names a person, a device or a time.
+TIFF_STRUCTURE = {
+    "ImageWidth", "ImageHeight", "BitsPerSample", "Compression", "FillOrder",
+    "PhotometricInterpretation", "PlanarConfiguration", "RowsPerStrip",
+    "SamplesPerPixel", "StripOffsets", "StripByteCounts", "TileWidth", "TileLength",
+    "TileOffsets", "TileByteCounts", "Predictor", "ExtraSamples", "SampleFormat",
+    "ColorMap", "XResolution", "YResolution", "ResolutionUnit", "PageNumber",
+    "SubfileType", "PrimaryChromaticities", "WhitePoint", "YCbCrCoefficients",
+    "YCbCrSubSampling", "YCbCrPositioning", "ReferenceBlackWhite", "Threshholding",
+    "CellWidth", "CellLength", "GrayResponseUnit", "GrayResponseCurve", "T4Options",
+    "T6Options", "TransferFunction", "InkSet", "NumberOfInks", "DotRange", "Indexed",
+    "JPEGTables",
+}
+
 
 def tags(out, fmt):
     """exiftool, run over every group, must find no personal-data tag and only
@@ -294,6 +310,8 @@ def tags(out, fmt):
         group, _, name = key.partition(":")
         name = name.rsplit(":", 1)[-1] if ":" in name else name
         if name in ALLOW_TAG:
+            continue
+        if fmt == "TIFF" and name in TIFF_STRUCTURE:
             continue
         if group.split("-")[0] in STRUCTURE_GROUPS and group not in ("EXIF",):
             continue

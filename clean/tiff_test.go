@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"image"
+	"image/jpeg"
 	"math/rand"
 	"strings"
 	"testing"
@@ -265,9 +266,8 @@ func TestTIFFReducedImageDropped(t *testing.T) {
 			newSubfileType: &reduced},
 	}})
 	res := runTIFF(t, src, Options{})
-	f, ok := findKind(res.Report.Removed, KindThumbnail)
-	if !ok || f.Count != 2 {
-		t.Fatalf("thumbnail finding = %+v, want 2 reduced images removed", f)
+	if n := countKind(res.Report.Removed, KindThumbnail); n != 2 {
+		t.Fatalf("removed thumbnails = %d, want 2 (one SubIFD, one page)", n)
 	}
 	if !samePixels(decodeFirst(t, src), decodeFirst(t, res.Data)) {
 		t.Fatal("full-size page changed by cleaning")
@@ -350,9 +350,8 @@ func TestTIFFGeoTIFFRemoved(t *testing.T) {
 			enc.short(34735, 1, 1, 0, 1, 1024, 0, 1, 1),
 		}}}})
 	res := runTIFF(t, src, Options{})
-	f, ok := findKind(res.Report.Removed, KindGPS)
-	if !ok || f.Count < 4 {
-		t.Fatalf("GPS finding = %+v, want at least four GeoTIFF tags", f)
+	if n := countKind(res.Report.Removed, KindGPS); n < 4 {
+		t.Fatalf("removed GeoTIFF items = %d, want at least four", n)
 	}
 	if bytes.Contains(res.Data, []byte(canary)) {
 		t.Fatal("GeoTIFF text survived cleaning")
@@ -452,4 +451,81 @@ func TestTIFFBuilderMakesDecodableFiles(t *testing.T) {
 	}
 	decodeFirst(t, buildHidden(false, false, true))
 	decodeFirst(t, buildHidden(true, false, true))
+}
+
+// TestTIFFJPEGInTIFFCleaned checks new-style JPEG in TIFF (compression 7): the
+// canary in an APP and a COM segment of a strip and in the JPEGTables stream is
+// removed, and the strip still decodes to the same pixels.
+func TestTIFFJPEGInTIFFCleaned(t *testing.T) {
+	img := gradient(32, 32)
+	var enc bytes.Buffer
+	if err := jpeg.Encode(&enc, img, &jpeg.Options{Quality: 90}); err != nil {
+		t.Fatal(err)
+	}
+	strip, tables := jpegWithSegments(t, enc.Bytes())
+	src := tifFile(tifSpec{pages: []tifPage{{w: 32, h: 32, spp: 3, bps: 8, compression: 7,
+		photometric: 2, blobs: [][]byte{strip}, rps: 32,
+		extra: []tifEnt{tifBytes(347, 7, tables)}}}})
+	res := runTIFF(t, src, Options{})
+	if bytes.Contains(res.Data, []byte(canary)) {
+		t.Fatal("canary in a JPEG segment survived cleaning")
+	}
+	want, err := jpeg.Decode(bytes.NewReader(enc.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The cleaned strip is the only JPEG in the output that is a full image.
+	var got image.Image
+	for i := 0; i+1 < len(res.Data); i++ {
+		if res.Data[i] != 0xFF || res.Data[i+1] != 0xD8 {
+			continue
+		}
+		if m, err := jpeg.Decode(bytes.NewReader(res.Data[i:])); err == nil && m.Bounds().Dx() == 32 {
+			got = m
+			break
+		}
+	}
+	if got == nil {
+		t.Fatal("no decodable JPEG strip in the output")
+	}
+	if !samePixels(want, got) {
+		t.Fatal("JPEG strip pixels changed by cleaning")
+	}
+}
+
+// jpegWithSegments adds an APP1 and a COM segment carrying the canary to a JPEG
+// stream, and returns it with a JPEGTables stream: the quantisation and Huffman
+// tables of the original, with the same canary segments.
+func jpegWithSegments(t *testing.T, data []byte) (strip, tables []byte) {
+	t.Helper()
+	app := append([]byte("Exif\x00\x00"), []byte(canary)...)
+	com := []byte("comment " + canary)
+	seg := func(marker byte, body []byte) []byte {
+		n := len(body) + 2
+		return append([]byte{0xFF, marker, byte(n >> 8), byte(n)}, body...)
+	}
+	strip = append([]byte{0xFF, 0xD8}, seg(0xE1, app)...)
+	strip = append(strip, seg(0xFE, com)...)
+	tables = append([]byte{0xFF, 0xD8}, seg(0xE1, app)...)
+	pos := 2
+	for pos+4 <= len(data) {
+		marker := data[pos+1]
+		n := int(data[pos+2])<<8 | int(data[pos+3])
+		segment := data[pos : pos+2+n]
+		switch marker {
+		case 0xD8:
+		case 0xDB, 0xC4:
+			tables = append(tables, segment...)
+			strip = append(strip, segment...)
+		case 0xDA:
+			strip = append(strip, data[pos:]...)
+			tables = append(tables, 0xFF, 0xD9)
+			return strip, tables
+		default:
+			strip = append(strip, segment...)
+		}
+		pos += 2 + n
+	}
+	t.Fatal("JPEG has no scan")
+	return nil, nil
 }

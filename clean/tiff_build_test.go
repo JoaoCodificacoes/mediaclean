@@ -138,9 +138,14 @@ func tifASCII(tag uint16, s string) tifEnt {
 	return tifEnt{tag: tag, typ: 2, count: uint64(len(raw)), raw: raw}
 }
 
-// tifBytes returns an entry of a byte-sized type (BYTE 1, UNDEFINED 7).
+// tifBytes returns an entry of the given type. The raw bytes are padded to a
+// whole number of values, and the count is the number of values.
 func tifBytes(tag, typ uint16, raw []byte) tifEnt {
-	return tifEnt{tag: tag, typ: typ, count: uint64(len(raw)), raw: raw}
+	size := tiffTypeSize(typ)
+	for len(raw)%size != 0 {
+		raw = append(raw, 0)
+	}
+	return tifEnt{tag: tag, typ: typ, count: uint64(len(raw) / size), raw: raw}
 }
 
 // pageNode turns a page into an IFD and registers its blobs.
@@ -158,6 +163,9 @@ func (b *tifBuilder) pageNode(p tifPage) *tifNode {
 	photo := p.photometric
 	if photo == 0 {
 		photo = 1
+		if spp == 3 {
+			photo = 2 // RGB
+		}
 	}
 	bpsVals := make([]uint16, spp)
 	for i := range bpsVals {

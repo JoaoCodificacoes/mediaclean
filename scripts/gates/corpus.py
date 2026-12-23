@@ -27,6 +27,7 @@ EXT_KIND = {
     "jpg": ("image", "JPEG"), "jpeg": ("image", "JPEG"), "png": ("image", "PNG"),
     "gif": ("image", "GIF"), "webp": ("image", "WEBP"), "bmp": ("image", "BMP"),
     "ppm": ("image", "PNM"), "pgm": ("image", "PNM"), "pbm": ("image", "PNM"), "pnm": ("image", "PNM"),
+    "tif": ("image", "TIFF"), "tiff": ("image", "TIFF"), "btf": ("image", "TIFF"),
     "wav": ("media", "WAV"), "aif": ("media", "AIFF"), "aiff": ("media", "AIFF"),
     "flac": ("media", "FLAC"), "mp3": ("media", "MP3"), "aac": ("media", "AAC"),
     "svg": ("text", "SVG"), "svgz": ("text", "SVGZ"),

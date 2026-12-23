@@ -56,6 +56,10 @@ func isTIFF(data []byte) bool {
 	if len(data) < 8 {
 		return false
 	}
+	switch string(data[0:4]) {
+	case "IIRO", "IIRS", "IIU\x00": // camera raw magic numbers, refused by cleanTIFF
+		return true
+	}
 	switch string(data[0:2]) {
 	case "II":
 		return data[2] == 42 && data[3] == 0 || data[2] == 43 && data[3] == 0
