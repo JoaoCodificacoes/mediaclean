@@ -16,6 +16,8 @@ func TestRareAudioRefused(t *testing.T) {
 	cases := []struct{ magic, name string }{
 		{"MAC ", "APE (Monkey's Audio)"},
 		{"tBaK", "TAK"},
+		{"MP+", "Musepack SV7"},
+		{"MPCK", "Musepack SV8"},
 	}
 	id3 := []byte("ID3\x03\x00\x00\x00\x00\x00\x00")
 	for _, r := range cases {

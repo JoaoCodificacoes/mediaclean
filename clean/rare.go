@@ -18,6 +18,10 @@ var rareAudio = []struct {
 		"the frames, the stored WAV header and the terminating data are not parsed, so tags at either end cannot be removed safely"},
 	{"tBaK", "TAK",
 		"the frames and their metadata frames (encoder information, pictures, simple wave data) are not parsed"},
+	{"MP+", "Musepack SV7",
+		"the frames and the tags are not parsed"},
+	{"MPCK", "Musepack SV8",
+		"the packets (encoder information, replay gain, chapters) are not parsed"},
 }
 
 // rareAudioRefusal returns the refusal for data that starts with a rare audio
