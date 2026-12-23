@@ -366,6 +366,8 @@ MUTATIONS = [
      '\tb.WriteString(`"UTF-8"`)', '\tb.WriteString(`"UTF-16"`)'),
     ("XML UTF-8 byte order mark kept", "clean/xml.go",
      '\tdata = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})\n\tif enc, bad', '\tif enc, bad'),
+    ("DOCTYPE internal subset accepted", "clean/xml.go",
+     'if strings.Contains(s, "[") {', 'if false && strings.Contains(s, "[") {'),
 ]
 
 def go_test(dst):

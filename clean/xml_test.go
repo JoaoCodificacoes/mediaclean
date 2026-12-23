@@ -190,3 +190,31 @@ func TestXMLMetadataRootRefused(t *testing.T) {
 		t.Fatalf("err = %v, want ErrUnsupported", err)
 	}
 }
+
+// TestXMLEntityWordInIdentifierAccepted checks a DOCTYPE with only a public
+// identifier is accepted even when the identifier contains the word ENTITY: the
+// DOCTYPE is dropped, nothing is declared.
+func TestXMLEntityWordInIdentifierAccepted(t *testing.T) {
+	in := `<!DOCTYPE html PUBLIC "-//W3C//ENTITY set//EN" "http://example.com/a.dtd"><html><body>kept</body></html>`
+	res, err := Clean(context.Background(), []byte(in), Options{})
+	if err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	if !bytes.Contains(res.Data, []byte("<body>kept</body>")) {
+		t.Fatalf("the body was lost:\n%s", res.Data)
+	}
+	if bytes.Contains(res.Data, []byte("DOCTYPE")) {
+		t.Fatalf("the DOCTYPE was kept:\n%s", res.Data)
+	}
+}
+
+// TestSVGInternalSubsetRefused checks an SVG with an internal DTD subset is
+// refused, as XML is, rather than having the subset dropped silently. An ATTLIST
+// default could change how the picture renders.
+func TestSVGInternalSubsetRefused(t *testing.T) {
+	in := `<?xml version="1.0"?><!DOCTYPE svg [ <!ATTLIST rect width CDATA "9"> ]><svg xmlns="http://www.w3.org/2000/svg"><rect height="1"/></svg>`
+	_, err := Clean(context.Background(), []byte(in), Options{})
+	if !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("err = %v, want ErrUnsupported", err)
+	}
+}

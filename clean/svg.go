@@ -218,6 +218,9 @@ func (w *svgWriter) token(tok xml.Token) error {
 	case xml.ProcInst:
 		w.procInst(t)
 	case xml.Directive:
+		if err := checkDirective(string(t)); err != nil {
+			return err
+		}
 		if w.skip == 0 {
 			w.j.remove(KindStructure, "SVG DOCTYPE or directive", 1)
 		}

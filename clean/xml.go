@@ -151,10 +151,8 @@ func (w *xmlWriter) token(tok xml.Token) error {
 // directive refuses a DTD with entities, attribute defaults or an internal subset:
 // those change the text the document holds. A plain DOCTYPE is dropped and reported.
 func (w *xmlWriter) directive(t xml.Directive) error {
-	s := string(t)
-	upper := strings.ToUpper(s)
-	if strings.Contains(upper, "ENTITY") || strings.Contains(upper, "ATTLIST") || strings.Contains(s, "[") {
-		return fmt.Errorf("%w: XML DTD declares entities, attribute defaults or an internal subset", ErrUnsupported)
+	if err := checkDirective(string(t)); err != nil {
+		return err
 	}
 	if w.cut == 0 {
 		w.j.remove(KindStructure, "XML DOCTYPE", 1)
@@ -389,4 +387,16 @@ func xmlEncodingProblem(s []byte) (string, bool) {
 		return enc, false
 	}
 	return enc, true
+}
+
+// checkDirective refuses a DOCTYPE with an internal subset: the part in square
+// brackets can declare entities and attribute defaults, which change what the
+// document means. A DOCTYPE with only a public or system identifier is accepted
+// (its identifiers are text, and the cleaner drops the DOCTYPE), even when an
+// identifier contains a word such as ENTITY.
+func checkDirective(s string) error {
+	if strings.Contains(s, "[") {
+		return fmt.Errorf("%w: XML DTD has an internal subset (entity or attribute declarations)", ErrUnsupported)
+	}
+	return nil
 }
