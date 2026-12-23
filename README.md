@@ -182,5 +182,9 @@ the cleaner does not decode) and the other RAW makers listed in raw.md. Each of 
 
 Not supported: RAR, and any format not in the table above. The cleaner refuses such a file with a typed error.
 
+The compressed picture data of a JPEG, PNG or WebP is copied, not decoded. Bytes that somebody hid inside
+it on purpose stay, and the report says so. No camera or editor we tested writes such bytes. To rule them
+out for uploads you do not trust, redraw the picture: the upload processor at the root of this module does.
+
 What was tested, what was refused and the known limits: `docs/results/`.
 Proof procedure: `.claude/skills/verify-mediaclean/SKILL.md`.

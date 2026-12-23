@@ -38,7 +38,7 @@ func cleanMP3(j *job, data []byte) ([]byte, error) {
 	end := removeTail(j, data, start)
 	out := make([]byte, 0, end-start)
 	pos := start
-	frames := 0
+	frames, last := 0, 0
 	for pos < end {
 		if err := j.tick(); err != nil {
 			return nil, err
@@ -62,11 +62,19 @@ func cleanMP3(j *job, data []byte) ([]byte, error) {
 		if mp3HasEncoderName(data[pos : pos+n]) {
 			j.keep(KindEncoder, "MPEG audio frame data holds an encoder name (kept; frame data is not parsed)", 1)
 		}
+		last = len(out)
 		out = append(out, data[pos:pos+n]...)
 		frames++
 		pos += n
 	}
-	if frames == 0 {
+	if endsWithTag(out) {
+		// Without the bytes that followed it, the last frame reads as a tag, and a
+		// player would show its text.
+		j.remove(KindTags, "last MPEG audio frame, which reads as a tag", 1)
+		out = out[:last]
+		frames--
+	}
+	if frames == 0 || endsWithTag(out) {
 		return nil, fmt.Errorf("%w: no MPEG audio frames", ErrMalformed)
 	}
 	if pos < end {
@@ -74,6 +82,15 @@ func cleanMP3(j *job, data []byte) ([]byte, error) {
 	}
 	j.keep(KindStructure, "MPEG audio frames (layer III)", frames)
 	return out, nil
+}
+
+// endsWithTag reports whether a reader would find a tag at the end of the audio, in
+// one of the places removeTail looks.
+func endsWithTag(b []byte) bool {
+	n := len(b)
+	return n >= 128 && string(b[n-128:n-125]) == "TAG" ||
+		n >= 32 && string(b[n-32:n-24]) == "APETAGEX" ||
+		n >= 15 && string(b[n-9:]) == "LYRICS200"
 }
 
 // mp3FrameLen reads the header at the start of b and returns the frame length.
