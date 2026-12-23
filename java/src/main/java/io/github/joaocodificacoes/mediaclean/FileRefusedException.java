@@ -13,4 +13,12 @@ public abstract class FileRefusedException extends MediaCleanException {
     public FileRefusedException(String message) {
         super(message);
     }
+
+    /**
+     * @param message what failed
+     * @param cause the underlying error
+     */
+    public FileRefusedException(String message, Throwable cause) {
+        super(message, cause);
+    }
 }

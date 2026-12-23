@@ -13,4 +13,12 @@ public class UnsupportedFormatException extends FileRefusedException {
     public UnsupportedFormatException(String message) {
         super(message);
     }
+
+    /**
+     * @param message what failed
+     * @param cause the underlying error
+     */
+    public UnsupportedFormatException(String message, Throwable cause) {
+        super(message, cause);
+    }
 }

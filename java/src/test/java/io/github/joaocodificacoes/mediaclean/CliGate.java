@@ -1,5 +1,6 @@
 package io.github.joaocodificacoes.mediaclean;
 
+import java.time.Duration;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -24,7 +25,7 @@ public final class CliGate {
         URI endpoint = URI.create(args[0]);
         Path out = Path.of(args[1]);
         Files.createDirectories(out);
-        MediaClean client = MediaClean.builder(endpoint).maxConcurrent(2).build();
+        MediaClean client = new RemoteMediaClean(endpoint, 2, Duration.ofSeconds(5), Duration.ofSeconds(5));
         int n = 0;
         for (String f : Arrays.copyOfRange(args, 2, args.length)) {
             String base = out.resolve(Integer.toString(n++)).toString();
