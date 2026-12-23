@@ -45,6 +45,8 @@ func cleanHEIF(j *job, data []byte) ([]byte, error) {
 			j.remove(KindProvenance, "top-level uuid box", 1)
 		case "moov":
 			return nil, fmt.Errorf("%w: HEIF image sequences (moov) are not supported yet", ErrUnsupported)
+		case "mini":
+			return nil, fmt.Errorf("%w: compact HEIF header (mini box) is not supported yet", ErrUnsupported)
 		default:
 			j.remove(KindUnknownBlock, "top-level "+b.typ+" box", 1)
 		}
@@ -185,9 +187,7 @@ func reportDroppedItems(j *job, m *heifMeta, keep map[uint32]bool) {
 	thumbs := map[uint32]bool{}
 	for _, r := range m.refs {
 		if r.typ == "thmb" {
-			for _, to := range r.to {
-				thumbs[to] = true
-			}
+			thumbs[r.from] = true
 		}
 	}
 	for _, it := range m.items {

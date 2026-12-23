@@ -111,14 +111,22 @@ func tBoxes(t *testing.T, data []byte) map[string][][]byte {
 }
 
 // tPropTypes returns the property types linked to an item in the output, read
-// from the ipma and ipco boxes by a plain walk.
+// from the ipma and ipco boxes by a plain walk. irot and imir are written with
+// their value (irot:3, imir:0).
 func tPropTypes(t *testing.T, out []byte, id uint32) []string {
 	t.Helper()
 	meta := tChildren(t, tBoxes(t, out)["meta"][0][4:])
 	iprp := tChildren(t, meta["iprp"][0])
 	var props []string
 	for _, b := range tChildrenList(t, iprp["ipco"][0]) {
-		props = append(props, b.typ)
+		desc := b.typ
+		if (b.typ == "irot" || b.typ == "imir") && len(b.payload) > 0 {
+			desc = fmt.Sprintf("%s:%d", b.typ, b.payload[0]&3)
+			if b.typ == "imir" {
+				desc = fmt.Sprintf("imir:%d", b.payload[0]&1)
+			}
+		}
+		props = append(props, desc)
 	}
 	ipma := iprp["ipma"][0][4:]
 	n := int(be32(ipma, 0))
@@ -205,6 +213,55 @@ func TestHEIFCanariesRemoved(t *testing.T) {
 	}
 }
 
+// tExtent returns the bytes that the iloc entry of an item points to.
+func tExtent(t *testing.T, out []byte, id uint32) []byte {
+	t.Helper()
+	meta := tChildren(t, tBoxes(t, out)["meta"][0][4:])
+	iloc := meta["iloc"][0]
+	ver := iloc[0]
+	offSize, lenSize := int(iloc[4]>>4), int(iloc[4]&15)
+	n := int(binary.BigEndian.Uint16(iloc[6:]))
+	p := 8
+	for i := 0; i < n; i++ {
+		item := uint32(binary.BigEndian.Uint16(iloc[p:]))
+		p += 2
+		if ver >= 1 {
+			p += 2
+		}
+		p += 2 // data reference index
+		count := int(binary.BigEndian.Uint16(iloc[p:]))
+		p += 2
+		off := int(binary.BigEndian.Uint32(iloc[p:]))
+		if offSize != 4 {
+			t.Fatalf("test expects 4-byte offsets")
+		}
+		p += offSize
+		length := int(binary.BigEndian.Uint32(iloc[p:]))
+		p += lenSize
+		if count != 1 {
+			t.Fatalf("test expects one extent per item")
+		}
+		if item == id {
+			return out[off : off+length]
+		}
+	}
+	t.Fatalf("item %d not in iloc", id)
+	return nil
+}
+
+// TestHEIFExtentsResolve checks that every kept item's iloc extent points at its
+// own bytes in the file, not at a neighbour.
+func TestHEIFExtentsResolve(t *testing.T) {
+	res := cleanHEIFBytes(t, richHEIF().bytes())
+	if got := tExtent(t, res.Data, 6); !bytes.Equal(got, lenPrefixed(nal(19, []byte("ALPHADATA")))) {
+		t.Errorf("alpha extent = %x", got)
+	}
+	primary := tExtent(t, res.Data, 1)
+	if !bytes.Contains(primary, []byte("SLICEDATA")) || !bytes.Contains(primary, []byte("KEEPME_HASH")) {
+		t.Errorf("primary extent does not hold the primary picture: %x", primary)
+	}
+}
+
 func TestHEIFKeptPicturesAreByteIdentical(t *testing.T) {
 	res := cleanHEIFBytes(t, richHEIF().bytes())
 	mdat := tMdat(t, res.Data)
@@ -256,6 +313,47 @@ func TestHEIFHEVCSEIFilter(t *testing.T) {
 	}
 }
 
+func TestHEIFReservedNALDropped(t *testing.T) {
+	vps := nal(32, []byte("VPS"))
+	slice := nal(19, []byte("S"))
+	reserved := nal(41, []byte("CANARY_RESERVED"))
+	f := tFile{
+		items: []tItem{{id: 1, typ: "hvc1", data: lenPrefixed(vps, slice, reserved), props: []tAssoc{{prop: 1, essential: true}}}},
+		props: [][]byte{tHvcC(hvcArray(32, vps))},
+	}
+	res := cleanHEIFBytes(t, f.bytes())
+	if bytes.Contains(res.Data, []byte("CANARY_RESERVED")) {
+		t.Fatal("reserved NAL unit kept")
+	}
+	if want := lenPrefixed(vps, slice); !bytes.Equal(tMdat(t, res.Data), want) {
+		t.Errorf("item after reserved NAL drop = %x, want %x", tMdat(t, res.Data), want)
+	}
+}
+
+// TestHEIFColourProfileScrubbed checks that an ICC profile keeps its colour
+// data and loses the device field that holds the canary.
+func TestHEIFColourProfileScrubbed(t *testing.T) {
+	icc := make([]byte, 132)
+	binary.BigEndian.PutUint32(icc[0:], 132)
+	copy(icc[12:], "mntr")
+	copy(icc[16:], "RGB ")
+	copy(icc[20:], "XYZ ")
+	copy(icc[36:], "acsp")
+	copy(icc[48:], "CANARY_ICC")
+	colr := tBox("colr", append([]byte("prof"), icc...))
+	f := tFile{
+		items: []tItem{{id: 1, typ: "hvc1", data: lenPrefixed(nal(19, []byte("S"))), props: []tAssoc{{prop: 1, essential: true}, {prop: 2}}}},
+		props: [][]byte{tHvcC(hvcArray(32, nal(32, []byte("VPS")))), colr},
+	}
+	res := cleanHEIFBytes(t, f.bytes())
+	if bytes.Contains(res.Data, []byte("CANARY_ICC")) {
+		t.Fatal("ICC device field survived")
+	}
+	if _, ok := findKind(res.Report.Kept, KindColorProfile); !ok {
+		t.Error("colour profile kept but not reported")
+	}
+}
+
 func TestHEIFHvcCArraysFiltered(t *testing.T) {
 	vps := nal(32, []byte("VPS"))
 	f := tFile{
@@ -304,17 +402,18 @@ func TestHEIFAV1OBUFilter(t *testing.T) {
 }
 
 func TestHEIFExifOrientationBecomesTransform(t *testing.T) {
-	// Expected transforms, written out by hand from the Exif table: the
-	// property types listed in the order they must appear.
+	// Expected transforms, written out by hand from the Exif table. irot:n is
+	// n quarter turns counter-clockwise; imir:0 flips top to bottom. The
+	// semantics were checked against libheif (see the orientation gate).
 	want := map[uint16][]string{
 		1: nil,
-		2: {"irot", "imir"},
-		3: {"irot"},
-		4: {"imir"},
-		5: {"irot", "imir"},
-		6: {"irot"},
-		7: {"irot", "imir"},
-		8: {"irot"},
+		2: {"irot:2", "imir:0"},
+		3: {"irot:2"},
+		4: {"imir:0"},
+		5: {"irot:1", "imir:0"},
+		6: {"irot:3"},
+		7: {"irot:3", "imir:0"},
+		8: {"irot:1"},
 	}
 	for o := uint16(1); o <= 8; o++ {
 		f := tFile{
@@ -347,11 +446,19 @@ func TestHEIFExifOrientationKeepsExistingTransform(t *testing.T) {
 		refs:  []tRef{{typ: "cdsc", from: 2, to: []uint32{1}}},
 	}
 	res := cleanHEIFBytes(t, f.bytes())
-	if got := tPropTypes(t, res.Data, 1); fmt.Sprint(got) != "[hvcC irot]" {
+	if got := tPropTypes(t, res.Data, 1); fmt.Sprint(got) != "[hvcC irot:1]" {
 		t.Errorf("properties %v, want the existing irot only", got)
 	}
 	if _, ok := findKind(res.Report.Removed, KindOrientation); !ok {
 		t.Errorf("Exif orientation that differs from irot was not reported")
+	}
+}
+
+func TestHEIFThumbnailReported(t *testing.T) {
+	res := cleanHEIFBytes(t, richHEIF().bytes())
+	f, ok := findKind(res.Report.Removed, KindThumbnail)
+	if !ok || f.Count != 1 {
+		t.Errorf("thumbnail removal = %+v, %v; want one thumbnail finding", f, ok)
 	}
 }
 
