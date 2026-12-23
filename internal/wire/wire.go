@@ -107,3 +107,18 @@ func findings(r *record, fs []clean.Finding) {
 		r.str(f.Value)
 	}
 }
+
+// Meta returns the record for a successful clean without the cleaned bytes. The
+// in-process host reads the bytes from the address the module reports for them,
+// so they are not copied into the record. The record carries their length:
+//
+//	status u32 (0), format str, dataLen u32, removed findings, kept findings
+func Meta(res clean.Result) []byte {
+	var r record
+	r.u32(StatusOK)
+	r.str(string(res.Format))
+	r.u32(uint32(len(res.Data)))
+	findings(&r, res.Report.Removed)
+	findings(&r, res.Report.Kept)
+	return r.finish()
+}
