@@ -108,11 +108,12 @@ those frames were copied with only a finding. H.264 and H.265 in Matroska were a
 - Fuzz: see the fuzz section below.
 - Mutations: see the mutation section below.
 
-## Fuzz (fresh cache, three runs of 60 s per target)
+## Fuzz (coverage-guided, fresh cache, three runs of 60 s per target)
 
-Each run used a new, empty fuzz cache and a copy of the package. FuzzAVI: 2,177,215, 2,242,702 and
-2,676,756 executions. FuzzOgg: 3,714,459, 3,902,151 and 3,978,027. FuzzMatroska: 1,241,715,
-1,258,886 and 1,244,955. No failures, no regression seeds needed.
+Built with `go test -c -fuzz=Fuzz`, so the coverage guidance is on. Each run used a new, empty fuzz
+cache and a copy of the package. FuzzAVI: 334,461, 312,409 and 314,148 executions. No failures, no
+regression seeds needed. The earlier FuzzAVI counts (2.2 to 2.7 million) were built without coverage
+guidance and are not reported.
 
 ## Mutations
 

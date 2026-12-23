@@ -70,7 +70,10 @@ same reason.
   ASS header, Cues, trailing bytes); unknown-size Segment and Cluster; Cues before clusters; SeekHead
   and cue targets checked by byte offset; hostile inputs (every truncation length, 2000 random bit flips);
   idempotence; damaged Cluster and unreadable tail refused.
-- Fuzz (`go test ./clean -run '^$' -fuzz FuzzMatroska -fuzztime 60s`): 406,483 executions, no failure.
+- Fuzz (coverage-guided, built with `-fuzz=Fuzz`, fresh cache, 60 s per run): 182,909, 836 and 224,272
+  executions in the first three runs; 495,270 and 500,895 in two repeats. No failure. The 836-execution run
+  is the fuzzer minimising new inputs (default up to 60 s per input, during which the counter stands still);
+  the same target ran 500,895 executions in a repeat.
 - Content gate (`scripts/gates/matroska_check.py`): per kept stream, ffmpeg `-c copy -f framemd5` is
   identical (where packet bytes changed by SEI removal, the decoded frames are identical); the same from
   0.5 s (seek); mkvinfo reads the output; ffmpeg reports no new decoder errors; canary absent; cleaning
@@ -126,5 +129,5 @@ Motion JPEG (V_MJPEG, and VFW tracks with MJPG) frames are cleaned with the JPEG
 AVI1 segment; MPEG-4 Part 2 (V_MPEG4/ISO/ASP and VFW tracks with an MPEG-4 fourcc) frames lose user
 data, except the DivX, XviD and Lavc encoder names that decoders need. Unit test
 `TestMatroskaVideoFrameMetadataIsRemoved`; ffmpeg-generated MJPEG and MPEG-4 files pass the gate.
-These tracks were previously copied with a finding only. Fuzz: FuzzMatroska, fresh cache, three runs
-of 60 s, 1.24 to 1.26 million executions each, no failures.
+These tracks were previously copied with a finding only. Fuzz: FuzzMatroska, coverage-guided, fresh
+cache, three runs of 60 s (see the fuzz line above); no failures.
