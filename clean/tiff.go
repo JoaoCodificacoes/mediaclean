@@ -268,6 +268,16 @@ func (p *tiffParser) cover(from, n int) {
 	p.cov = append(p.cov, tiffSpan{from, from + n})
 }
 
+// coverPadded records a value or strip like cover, and also the one zero byte
+// that TIFF writers add after an odd-length block to keep the next offset even.
+// Only a zero byte counts: any other unused byte is still reported.
+func (p *tiffParser) coverPadded(from, n int) {
+	p.cover(from, n)
+	if n%2 == 1 && from+n < len(p.b) && p.b[from+n] == 0 {
+		p.cover(from+n, 1)
+	}
+}
+
 // tiffTypeSize is the size of one value of a TIFF type, 0 for unknown types.
 func tiffTypeSize(typ uint16) int {
 	switch typ {
@@ -336,7 +346,7 @@ func (p *tiffParser) readIFD(off int) ([]tiffRaw, uint64, error) {
 				return nil, 0, fmt.Errorf("%w: value of entry %d runs past the end of the file", ErrMalformed, tag)
 			}
 			val = p.b[voff : voff+uint64(total)]
-			p.cover(int(voff), total)
+			p.coverPadded(int(voff), total)
 		}
 		ents = append(ents, tiffRaw{tag: tag, typ: typ, count: cnt, val: val})
 	}
@@ -452,7 +462,7 @@ func (p *tiffParser) checkStrips(n *tiffIFD) error {
 		if offs[i] > uint64(len(p.b)) || counts[i] > uint64(len(p.b))-offs[i] {
 			return fmt.Errorf("%w: image data of %s runs past the end of the file", ErrMalformed, n.where)
 		}
-		p.cover(int(offs[i]), int(counts[i]))
+		p.coverPadded(int(offs[i]), int(counts[i]))
 	}
 	return nil
 }
@@ -632,7 +642,9 @@ type tiffRebuild struct {
 	blobs []tiffBlob
 	// blobIdx maps an image data range (offset, length) to its blob.
 	blobIdx map[[2]uint64]int
-	ifds    []*tiffOut
+	// copied is the number of bytes of image data written so far.
+	copied int
+	ifds   []*tiffOut
 }
 
 // tiffBlob is image data written to the output.
@@ -885,7 +897,10 @@ func (r *tiffRebuild) imageData(n *tiffIFD, out *tiffOut, compression uint64, ti
 			}
 			data = cleaned
 		}
-		idx := r.blob(offs[i], size, data)
+		idx, err := r.blob(offs[i], size, data)
+		if err != nil {
+			return err
+		}
 		offIdx = append(offIdx, idx)
 		cntIdx = append(cntIdx, idx)
 	}
@@ -901,15 +916,21 @@ func (r *tiffRebuild) imageData(n *tiffIFD, out *tiffOut, compression uint64, ti
 	return nil
 }
 
-// blob returns the index of the output data for one range, adding it once.
-func (r *tiffRebuild) blob(off, size uint64, data []byte) int {
+// blob returns the index of the output data for one range, adding it once. The
+// data copied in total may not exceed the input size: a file that makes many
+// overlapping references to its data would otherwise grow without bound.
+func (r *tiffRebuild) blob(off, size uint64, data []byte) (int, error) {
 	key := [2]uint64{off, size}
 	if i, ok := r.blobIdx[key]; ok {
-		return i
+		return i, nil
+	}
+	r.copied += len(data)
+	if r.copied > len(r.data) {
+		return 0, fmt.Errorf("%w: image data is referenced more than once beyond the size of the file", ErrLimit)
 	}
 	r.blobs = append(r.blobs, tiffBlob{data: data})
 	r.blobIdx[key] = len(r.blobs) - 1
-	return len(r.blobs) - 1
+	return len(r.blobs) - 1, nil
 }
 
 // tiffGeom is the picture geometry a strip size depends on.

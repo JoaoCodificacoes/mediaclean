@@ -141,6 +141,12 @@ func TestTIFFHiddenDataRemoved(t *testing.T) {
 					t.Errorf("no removed finding of kind %q", k)
 				}
 			}
+			// The Exif and GPS IFDs are dropped whole; the report must say so.
+			for _, where := range []string{"Exif IFD", "GPS IFD"} {
+				if !reportLocates(res.Report.Removed, where) {
+					t.Errorf("no removed finding names the %s", where)
+				}
+			}
 			if v.classicLen {
 				if !samePixels(decodeFirst(t, hiddenBaseline(v.bigEndian)), decodeFirst(t, res.Data)) {
 					t.Fatalf("pixels changed by cleaning")
@@ -148,6 +154,16 @@ func TestTIFFHiddenDataRemoved(t *testing.T) {
 			}
 		})
 	}
+}
+
+// reportLocates reports whether a removed finding names a location.
+func reportLocates(list []Finding, text string) bool {
+	for _, f := range list {
+		if strings.Contains(f.Location, text) {
+			return true
+		}
+	}
+	return false
 }
 
 // hiddenTIFF builds a one-page grey image with the canary in every place.
@@ -318,6 +334,11 @@ func TestTIFFOrientationAndProfileKept(t *testing.T) {
 	if bytes.Index(res.Data, []byte("wtpt")) < 0 {
 		t.Error("colour profile tag table missing from output")
 	}
+	// The creation date sits in the twelve bytes before the "acsp" signature.
+	at := bytes.Index(res.Data, []byte("acsp"))
+	if at < 12 || !bytes.Equal(res.Data[at-12:at], make([]byte, 12)) {
+		t.Error("profile creation date was not zeroed")
+	}
 	res2 := runTIFF(t, src, Options{DropColorProfile: true})
 	if bytes.Contains(res2.Data, []byte("wtpt")) {
 		t.Error("DropColorProfile kept the profile")
@@ -328,6 +349,9 @@ func TestTIFFOrientationAndProfileKept(t *testing.T) {
 func iccTestProfile() []byte {
 	p := make([]byte, 152)
 	binary.BigEndian.PutUint32(p[0:4], 152)
+	binary.BigEndian.PutUint16(p[24:26], 2026) // creation date, year
+	binary.BigEndian.PutUint16(p[26:28], 12)
+	binary.BigEndian.PutUint16(p[28:30], 23)
 	copy(p[36:40], "acsp")
 	binary.BigEndian.PutUint32(p[128:132], 1)
 	copy(p[132:136], "wtpt")
@@ -528,4 +552,122 @@ func jpegWithSegments(t *testing.T, data []byte) (strip, tables []byte) {
 	}
 	t.Fatal("JPEG has no scan")
 	return nil, nil
+}
+
+// TestTIFFOverlappingStripsBounded checks that a file whose strips all point at
+// the same small range cannot make the output larger than the input allows:
+// every distinct range is copied once, and the total copied is capped by the
+// input size. Compression 5 keeps the byte counts as written, so the
+// references are not cut to the rows they need.
+func TestTIFFOverlappingStripsBounded(t *testing.T) {
+	const n = 2000
+	le := binary.LittleEndian
+	// Layout: header (8), IFD0 at 8 with 9 entries, the offset array, the count
+	// array, then n+64 bytes of data the strips point into.
+	ifdAt := 8
+	entries := 9
+	offArr := ifdAt + 2 + entries*12 + 4
+	cntArr := offArr + 4*n
+	dataAt := cntArr + 4*n
+	buf := make([]byte, dataAt+n+64)
+	copy(buf, "II")
+	le.PutUint16(buf[2:], 42)
+	le.PutUint32(buf[4:], uint32(ifdAt))
+	le.PutUint16(buf[ifdAt:], uint16(entries))
+	type ent struct {
+		tag, typ uint16
+		count    uint32
+		val      uint32
+	}
+	ents := []ent{
+		{256, 4, 1, 1}, {257, 4, 1, n}, {258, 3, 1, 8}, {259, 3, 1, 5},
+		{262, 3, 1, 1}, {273, 4, n, uint32(offArr)}, {277, 3, 1, 1},
+		{278, 4, 1, 1}, {279, 4, n, uint32(cntArr)},
+	}
+	for i, e := range ents {
+		at := ifdAt + 2 + i*12
+		le.PutUint16(buf[at:], e.tag)
+		le.PutUint16(buf[at+2:], e.typ)
+		le.PutUint32(buf[at+4:], e.count)
+		if e.typ == 3 {
+			le.PutUint16(buf[at+8:], uint16(e.val))
+		} else {
+			le.PutUint32(buf[at+8:], e.val)
+		}
+	}
+	for i := 0; i < n; i++ {
+		le.PutUint32(buf[offArr+4*i:], uint32(dataAt))
+		le.PutUint32(buf[cntArr+4*i:], uint32(i+1))
+	}
+	_, err := Clean(context.Background(), buf, Options{})
+	if !errors.Is(err, ErrLimit) {
+		t.Fatalf("err = %v, want ErrLimit: overlapping references were copied", err)
+	}
+}
+
+// TestTIFFTrailingBytesReported appends bytes after the image data. They are
+// not part of the file's structure: they must be removed and reported.
+func TestTIFFTrailingBytesReported(t *testing.T) {
+	junk := []byte(strings.Repeat("J", 37))
+	pix := tifPixels(4, 4, 1)
+	data := tifFile(tifSpec{pages: []tifPage{{
+		w: 4, h: 4, spp: 1, bps: 8, compression: 1,
+		blobs: tifStrips(pix, 4, 4, 1, 4), rps: 4,
+	}}, trailing: junk})
+	res := runTIFF(t, data, Options{})
+	if bytes.Contains(res.Data, junk) {
+		t.Fatal("trailing bytes survive cleaning")
+	}
+	n := 0
+	for _, f := range res.Report.Removed {
+		if f.Kind == KindTrailing {
+			n += f.Count
+		}
+	}
+	if n < len(junk) {
+		t.Fatalf("trailing bytes reported as %d, want at least %d", n, len(junk))
+	}
+}
+
+// TestTIFFOddValueSecondCleanRemovesNothing writes an external value of odd
+// length, which the TIFF writer pads with one zero byte. A second clean must
+// keep that pad byte and report nothing removed.
+func TestTIFFOddValueSecondCleanRemovesNothing(t *testing.T) {
+	for _, v := range tiffVariants {
+		t.Run(v.name, func(t *testing.T) {
+			pix := tifPixels(4, 4, 1)
+			data := tifFile(tifSpec{bigEndian: v.bigEndian, bigTIFF: v.bigTIFF, pages: []tifPage{{
+				w: 4, h: 4, spp: 1, bps: 8, compression: 1,
+				blobs: tifStrips(pix, 4, 4, 1, 4), rps: 4,
+				extra: []tifEnt{tifASCII(270, "abcdefgh")},
+			}}})
+			once := runTIFF(t, data, Options{})
+			twice := runTIFF(t, once.Data, Options{})
+			if !bytes.Equal(once.Data, twice.Data) {
+				t.Fatal("second clean changed the file")
+			}
+			if len(twice.Report.Removed) != 0 {
+				t.Fatalf("second report removes %d items: %+v", len(twice.Report.Removed), twice.Report.Removed)
+			}
+		})
+	}
+}
+
+// TestTIFFOddStripSecondCleanRemovesNothing uses a compressed strip of odd
+// length. The writer pads it with one zero byte; a second clean must not report
+// that pad byte as unused.
+func TestTIFFOddStripSecondCleanRemovesNothing(t *testing.T) {
+	strip := []byte{0x6b, 0x60, 0x00, 0x11, 0x22}
+	data := tifFile(tifSpec{pages: []tifPage{{
+		w: 4, h: 4, spp: 1, bps: 8, compression: 32773,
+		blobs: [][]byte{strip, strip}, rps: 2,
+	}}})
+	once := runTIFF(t, data, Options{})
+	twice := runTIFF(t, once.Data, Options{})
+	if !bytes.Equal(once.Data, twice.Data) {
+		t.Fatal("second clean changed the file")
+	}
+	if len(twice.Report.Removed) != 0 {
+		t.Fatalf("second report removes %d items: %+v", len(twice.Report.Removed), twice.Report.Removed)
+	}
 }
