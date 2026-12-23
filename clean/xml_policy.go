@@ -38,6 +38,7 @@ var xmlAllowedNS = map[string]bool{
 	nsDC:         true,
 	nsScript:     true,
 	nsLOExt:      true,
+	nsCalcExt:    true,
 	nsOOo2009:    true,
 	nsOOo2004:    true,
 	// EPUB and XHTML.
@@ -169,14 +170,89 @@ func xmlLinkPolicy(j *job, part string, root *xnode, lr linkRules) {
 	root.kids = kids
 }
 
+// odfSchemaElementNames and odfSchemaAttributeNames are the names the ODF 1.2
+// schema defines, by namespace (generated from the schema, see
+// scripts/gates/gen_odf_names.py).
+var (
+	odfSchemaElementNames   = nameSets(odfSchemaElements)
+	odfSchemaAttributeNames = nameSets(odfSchemaAttributes)
+)
+
+// nameSets turns the generated space-separated name lists into sets.
+func nameSets(lists map[string]string) map[string]map[string]bool {
+	out := make(map[string]map[string]bool, len(lists))
+	for ns, list := range lists {
+		set := map[string]bool{}
+		for _, name := range strings.Fields(list) {
+			set[name] = true
+		}
+		out[ns] = set
+	}
+	return out
+}
+
+// odfNSPrefix is the prefix of the OpenDocument namespaces. Only those are
+// checked name by name against the schema; the others are checked by namespace.
+const odfNSPrefix = "urn:oasis:names:tc:opendocument:xmlns:"
+
+// odfSchemaExtras are standard OpenDocument names that the 1.2 schema table
+// does not list but that real files use: a page-number field, and the
+// contextual-spacing paragraph property. Removing either would change how the
+// document reads, so they are kept and the removal is not made.
+var odfSchemaExtras = map[string]bool{
+	nsText + " page-count":          true,
+	nsStyle + " contextual-spacing": true,
+}
+
+// schemaRemovesElement reports whether the ODF schema does not define the
+// element e, in a namespace the schema covers.
+func schemaRemovesElement(e *xnode) bool {
+	if !strings.HasPrefix(e.ns, odfNSPrefix) {
+		return false
+	}
+	if odfSchemaExtras[e.ns+" "+e.local] {
+		return false
+	}
+	names, covered := odfSchemaElementNames[e.ns]
+	return covered && !names[e.local]
+}
+
+// schemaRemovesAttr reports whether the ODF schema does not define the attribute
+// a of element e. An unqualified attribute is checked only on an ODF element.
+func schemaRemovesAttr(e *xnode, a xattr) bool {
+	switch {
+	case a.ns == "":
+		if !strings.HasPrefix(e.ns, odfNSPrefix) {
+			return false
+		}
+		names, covered := odfSchemaAttributeNames[""]
+		return covered && !names[a.local] && !odfSchemaExtras[a.ns+" "+a.local]
+	case strings.HasPrefix(a.ns, odfNSPrefix):
+		if odfSchemaExtras[a.ns+" "+a.local] {
+			return false
+		}
+		names, covered := odfSchemaAttributeNames[a.ns]
+		return covered && !names[a.local]
+	}
+	return false
+}
+
 // xmlNamespacePolicy removes elements and attributes in namespaces that are not
-// in xmlAllowedNS, and the namespace declarations of such namespaces. It also
-// removes data-* attributes, which carry application data. Each removal is
-// reported under part.
+// in xmlAllowedNS, and the namespace declarations of such namespaces. In the
+// OpenDocument namespaces it also removes every element and attribute the ODF
+// schema does not define. It removes data-* attributes, which carry application
+// data. Each removal is reported under part.
 func xmlNamespacePolicy(j *job, part string, root *xnode) {
 	root.prune(func(c *xnode) bool {
-		if c.kind == xElem && c.ns != "" && !xmlAllowedNS[c.ns] {
+		if c.kind != xElem {
+			return false
+		}
+		if c.ns != "" && !xmlAllowedNS[c.ns] {
 			j.remove(KindStructure, part+": element "+c.name+" in an unknown namespace", 1)
+			return true
+		}
+		if schemaRemovesElement(c) {
+			j.remove(KindStructure, part+": element "+c.name+" not defined by the ODF schema", 1)
 			return true
 		}
 		return false
@@ -187,18 +263,21 @@ func xmlNamespacePolicy(j *job, part string, root *xnode) {
 			case a.ns == nsXMLNS:
 				return a.value != "" && !xmlAllowedNS[a.value]
 			case a.ns == "":
-				return strings.HasPrefix(a.local, "data-")
+				return strings.HasPrefix(a.local, "data-") || schemaRemovesAttr(e, a)
 			case a.ns == nsXML:
 				return false
 			}
-			return !xmlAllowedNS[a.ns]
+			return !xmlAllowedNS[a.ns] || schemaRemovesAttr(e, a)
 		}, func(a xattr) {
-			if a.ns == "" {
+			switch {
+			case a.ns == "" && strings.HasPrefix(a.local, "data-"):
 				j.remove(KindUserData, part+": data attribute "+a.name, 1)
-				return
-			}
-			if a.ns != nsXMLNS {
+			case a.ns == "":
+				j.remove(KindStructure, part+": attribute "+a.name+" not defined by the ODF schema", 1)
+			case a.ns != nsXMLNS && !xmlAllowedNS[a.ns]:
 				j.remove(KindStructure, part+": attribute "+a.name+" in an unknown namespace", 1)
+			case a.ns != nsXMLNS:
+				j.remove(KindStructure, part+": attribute "+a.name+" not defined by the ODF schema", 1)
 			}
 		})
 	})

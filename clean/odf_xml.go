@@ -47,6 +47,7 @@ const (
 	nsFO         = "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
 	nsDB         = "urn:oasis:names:tc:opendocument:xmlns:database:1.0"
 	nsLOExt      = "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"
+	nsCalcExt    = "urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0"
 	nsOOo2009    = "http://openoffice.org/2009/office"
 	nsOOo2004    = "http://openoffice.org/2004/office"
 	nsOPS        = "http://www.idpf.org/2007/ops"
