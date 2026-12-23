@@ -86,7 +86,7 @@ Self-test: `python3 -I scripts/gates/pdf_corpus.py --selftest` (run by `scripts/
 - `FuzzPDF` seeds include the all-types document and the image documents.
 - Mutations (`MUTATE_ONLY=PDF python3 -I scripts/gates/mutate.py`): 13 of 13 CAUGHT. The list covers the allow-list accepting every key, map value types, earlier revisions, content property-list counting, local URIs, the decompression budget, comment removal, EXIF orientation kept, the image filter rewritten as Flate, ColorTransform dropped, inline JPEG not refused, ICC fallback disabled, and a JavaScript key kept inside an action. One further mutation on the annotation author rule was removed: the rule is in two layers (an explicit drop and the allow-list), so breaking one layer is not caught by any test. Both layers are kept.
 - `FuzzPDF` for 60 s with GOMAXPROCS=2 and seeds with every dictionary type: 10,861 executions, no crash, no failing input.
-- `scripts/verify.sh quick`: see the final report.
+- `scripts/verify.sh quick`: exit 0 (gofmt, go vet, race tests for all three packages, the gate self-test and the PDF self-test at 6 of 6).
 
 ## Decisions
 
