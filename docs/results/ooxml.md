@@ -172,7 +172,7 @@ Rules at clean time (`clean/ooxml_names.go`, `clean/ooxml_vocab.go`,
   formula, or space-separated tokens that are all listed. Otherwise it is
   dropped and its name is reported.
 - Free-text attributes are decided one row each in
-  `clean/ooxml_text_review.tsv` (kept, neutralised or removed, with a reason).
+  `clean/ooxml_text_review.txt` (kept, neutralised or removed, with a reason).
 
 Element names that the lists do not contain (found by the checks below):
 `is` (inline string cell), `sectionLst` (PowerPoint sections, p14),
@@ -236,7 +236,7 @@ Checks on the final code:
 
 ### Free text review
 
-`clean/ooxml_text_review.tsv` has one row for each of the 228 (element,
+`clean/ooxml_text_review.txt` has one row for each of the 228 (element,
 attribute) pairs whose value fails the grammar on the real files. Counts: 175
 kept and listed, 16 neutralised (a later rule rewrites the value), 37 removed.
 Each row has a reason. Kept rows include alt text and descriptions, sheet,
@@ -294,7 +294,7 @@ The rendering check found one wrong removal: `signatureline@suggestedsigner2`
 ## Free text
 
 The free-text review is recorded in the table above and in
-`clean/ooxml_text_review.tsv`. The older sample review of 96 attributes is
+`clean/ooxml_text_review.txt`. The older sample review of 96 attributes is
 superseded by it.
 
 ## Known limits

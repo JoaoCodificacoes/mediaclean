@@ -9,7 +9,7 @@ import (
 // colour or id, a boolean, a GUID, a relationship id, a cell reference or
 // range, a declared namespace prefix (mc:Requires), or an enumeration token
 // from the name lists. Values that fail the grammar stay only if the reviewed
-// text table (ooxml_text_review.tsv) says so; otherwise the attribute is
+// text table (ooxml_text_review.txt) says so; otherwise the attribute is
 // dropped and its name reported.
 
 // ooxNumberish reports a plain or signed decimal, optionally with a percent

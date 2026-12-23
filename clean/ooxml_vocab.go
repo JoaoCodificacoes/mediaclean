@@ -12,7 +12,7 @@ import (
 // is in ooxAttrAllowed. The reviewed text table gives one decision per
 // (element, attribute) pair whose values are free text in real files.
 
-//go:embed ooxml_text_review.tsv
+//go:embed ooxml_text_review.txt
 var ooxTextReviewText string
 
 var (
