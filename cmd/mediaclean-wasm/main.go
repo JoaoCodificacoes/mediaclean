@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	"runtime/debug"
 	"unsafe"
 
 	"github.com/JoaoCodificacoes/mediaclean/clean"
@@ -49,9 +50,17 @@ func mcAlloc(n uint32) uint32 {
 
 // mc_run cleans the first n bytes of the input buffer and returns the address of
 // the record. Limits of zero mean the library default.
-//
+var gcTuned bool
+
 //go:wasmexport mc_run
 func mcRun(n, flags uint32, maxInput, maxDecompressed int64, maxEntries, maxDepth uint32, maxPixels int64) uint32 {
+	if !gcTuned {
+		// Cleaning allocates a few copies of the file per call. The default
+		// threshold collects several times per photo; 400 keeps the heap
+		// within a small multiple of the file and removes most of that work.
+		debug.SetGCPercent(400)
+		gcTuned = true
+	}
 	if int(n) > len(in) {
 		n = uint32(len(in))
 	}
