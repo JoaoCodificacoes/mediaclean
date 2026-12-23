@@ -155,7 +155,9 @@ and every byte that no box or table refers to.
 Refused, not cleaned: big-endian TIFF blocks, a model not on the tested list, any track
 layout other than one sample in one chunk, a fourth track that is not CTMD, a fifth or later
 track, a box size that runs past its parent, a TIFF value that points into its header or
-entry table, and a sample that overlaps a region the cleaner changes.
+entry table, an IFD table that overlaps another TIFF header, a result that would create a
+TIFF header, a model name that runs past its block, and a sample that overlaps a region the
+cleaner changes.
 
 Found on the way: in the first colour record, the bytes after IFD0 hold a next-IFD pointer
 and a further value. Clearing them changed the white balance (the gate failed on the M200).
