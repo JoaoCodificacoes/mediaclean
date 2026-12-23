@@ -99,8 +99,8 @@ func buildPSD(s psdSpec) []byte {
 	return b
 }
 
-// rawMerged is a 2x2, 8-bit, 3-channel raw merged image with known pixels.
-func rawMerged() []byte {
+// psdRawMerged is a 2x2, 8-bit, 3-channel raw merged image with known pixels.
+func psdRawMerged() []byte {
 	px := make([]byte, 0, 2+12)
 	px = append(px, 0, 0) // raw
 	for c := 0; c < 3; c++ {
@@ -125,7 +125,7 @@ func psdCanaryFile(big bool) []byte {
 			{key: "shmd", data: append([]byte("timeline "), c...)},
 			{key: "lnk2", data: append([]byte("/Users/"), c...)},
 		},
-		merged: rawMerged(),
+		merged: psdRawMerged(),
 	})
 }
 
@@ -143,9 +143,9 @@ func TestPSDCanaryRemoved(t *testing.T) {
 }
 
 func TestPSDMergedImageUnchanged(t *testing.T) {
-	data := buildPSD(psdSpec{merged: rawMerged()})
+	data := buildPSD(psdSpec{merged: psdRawMerged()})
 	res := mustClean(t, data, Options{})
-	if !bytes.HasSuffix(res.Data, rawMerged()) {
+	if !bytes.HasSuffix(res.Data, psdRawMerged()) {
 		t.Fatalf("merged image changed: got tail %x", res.Data[len(res.Data)-14:])
 	}
 }
@@ -154,7 +154,7 @@ func TestPSDUnknownResourceAndBlockRemoved(t *testing.T) {
 	data := buildPSD(psdSpec{
 		res:    []psdRes{{id: 9999, data: []byte("secret " + canary)}},
 		blocks: []psdBlock{{key: "zzzz", data: []byte("secret " + canary)}},
-		merged: rawMerged(),
+		merged: psdRawMerged(),
 	})
 	res := mustClean(t, data, Options{})
 	if bytes.Contains(res.Data, []byte(canary)) {
@@ -168,7 +168,7 @@ func TestPSDUnknownResourceAndBlockRemoved(t *testing.T) {
 func TestPSDSmartObjectRefused(t *testing.T) {
 	data := buildPSD(psdSpec{
 		blocks: []psdBlock{{key: "SoLd", data: []byte("embedded")}},
-		merged: rawMerged(),
+		merged: psdRawMerged(),
 	})
 	_, err := Clean(context.Background(), data, Options{})
 	if !errors.Is(err, ErrUnsupported) {
@@ -217,7 +217,7 @@ func TestPSDVersionFlagKept(t *testing.T) {
 	}
 	v = binary.BigEndian.AppendUint32(v, 0) // reader name: empty
 	v = binary.BigEndian.AppendUint32(v, 1) // file version
-	data := buildPSD(psdSpec{res: []psdRes{{id: 1057, data: v}}, merged: rawMerged()})
+	data := buildPSD(psdSpec{res: []psdRes{{id: 1057, data: v}}, merged: psdRawMerged()})
 	res := mustClean(t, data, Options{})
 	if bytes.Contains(res.Data, []byte("Photoshop")) {
 		t.Fatal("writer name survives")
@@ -237,7 +237,7 @@ func TestPSDVersionFlagKept(t *testing.T) {
 // are not part of the file and must be removed and reported.
 func TestPSDTrailingAfterMergedReported(t *testing.T) {
 	junk := []byte(strings.Repeat("J", 20))
-	data := buildPSD(psdSpec{merged: append(rawMerged(), junk...)})
+	data := buildPSD(psdSpec{merged: append(psdRawMerged(), junk...)})
 	res := mustClean(t, data, Options{})
 	if bytes.Contains(res.Data, junk) {
 		t.Fatal("trailing bytes survive cleaning")
@@ -252,7 +252,7 @@ func TestPSDTrailingAfterMergedReported(t *testing.T) {
 func TestPSDZeroPaddingReported(t *testing.T) {
 	// The layer and mask section holds a zero layer-info length (4 bytes) and two
 	// zero padding bytes after it.
-	base := buildPSD(psdSpec{merged: rawMerged()})
+	base := buildPSD(psdSpec{merged: psdRawMerged()})
 	lmAt := 26 + 4 + 4 // header, colour mode data, empty resources
 	patched := append([]byte(nil), base[:lmAt]...)
 	patched = binary.BigEndian.AppendUint32(patched, 6)
@@ -295,7 +295,7 @@ func TestPSDAdjustmentParametersKept(t *testing.T) {
 	extra = append(extra, "clrL"...)
 	extra = binary.BigEndian.AppendUint32(extra, 4)
 	extra = append(extra, "LUT!"...)
-	data := buildPSD(psdSpec{layerInfo: psdLayerInfo(extra), merged: rawMerged()})
+	data := buildPSD(psdSpec{layerInfo: psdLayerInfo(extra), merged: psdRawMerged()})
 	res := mustClean(t, data, Options{})
 	if !bytes.Contains(res.Data, []byte("clrL\x00\x00\x00\x04LUT!")) {
 		t.Fatal("colour lookup block is not kept with its data")
@@ -327,5 +327,63 @@ func TestPSDBitFlipsNoPanic(t *testing.T) {
 				t.Fatalf("flip at %d: result does not clean to itself (%v)", pos, err)
 			}
 		}
+	}
+}
+
+// TestPSDFixedResourceLengthChecked checks that a fixed-size resource with extra
+// bytes does not carry them through: resolution info is 16 bytes.
+func TestPSDFixedResourceLengthChecked(t *testing.T) {
+	resInfo := make([]byte, 16)
+	binary.BigEndian.PutUint32(resInfo[0:4], 72<<16) // horizontal resolution
+	data := buildPSD(psdSpec{
+		res:    []psdRes{{id: 1005, data: append(resInfo, []byte(canary)...)}},
+		merged: psdRawMerged(),
+	})
+	res := mustClean(t, data, Options{})
+	if bytes.Contains(res.Data, []byte(canary)) {
+		t.Fatal("extra bytes of a fixed-size resource survive")
+	}
+	if countKind(res.Report.Removed, KindTrailing) < 1 {
+		t.Fatalf("extra bytes not reported: %+v", res.Report.Removed)
+	}
+}
+
+// TestPSDResourceNamesEmptied checks that the Pascal name in a resource header is
+// removed, and that clipping path text is kept and listed as user text.
+func TestPSDResourceNamesEmptied(t *testing.T) {
+	// Build the image resource section by hand: a header name with the canary.
+	var res []byte
+	name := append([]byte{byte(len(canary))}, canary...)
+	if len(name)%2 == 1 {
+		name = append(name, 0) // Pascal string padded to an even length
+	}
+	res = append(res, "8BIM"...)
+	res = binary.BigEndian.AppendUint16(res, 1028)
+	res = append(res, name...)
+	res = binary.BigEndian.AppendUint32(res, 0)
+	clip := append([]byte{5}, []byte("clip1")...) // Pascal name, length 6 (even)
+	res = append(res, "8BIM"...)
+	res = binary.BigEndian.AppendUint16(res, 2999)
+	res = append(res, 0, 0)
+	res = binary.BigEndian.AppendUint32(res, uint32(len(clip)))
+	res = append(res, clip...)
+	data := buildPSD(psdSpec{merged: psdRawMerged()})
+	// Splice the section in place of the empty one: the resource length is at offset 30.
+	out := append([]byte(nil), data[:30]...)
+	out = binary.BigEndian.AppendUint32(out, uint32(len(res)))
+	out = append(out, res...)
+	out = append(out, data[34:]...)
+	cleaned := mustClean(t, out, Options{IncludeValues: true})
+	if bytes.Contains(cleaned.Data, []byte(canary)) {
+		t.Fatal("resource header name survives")
+	}
+	found := false
+	for _, f := range cleaned.Report.Kept {
+		if f.Kind == KindUserData && f.Value == "clip1" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("clipping path text not listed as kept: %+v", cleaned.Report.Kept)
 	}
 }

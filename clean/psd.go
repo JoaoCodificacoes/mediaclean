@@ -266,7 +266,16 @@ func cleanPSDResources(j *job, body []byte) ([]byte, error) {
 		}
 		out = append(out, "8BIM"...)
 		out = binary.BigEndian.AppendUint16(out, id)
-		out = append(out, body[namePos:next]...)
+		// The resource's own name is emptied, except for saved paths, whose name is the path name.
+		if id >= 2000 && id <= 2997 {
+			out = append(out, body[namePos:next]...)
+			j.keepText(KindUserData, where+" saved path name", psdPascalText(body[namePos:next]))
+		} else {
+			if next-namePos > 2 {
+				j.remove(KindUserData, where+" resource name", 1)
+			}
+			out = append(out, 0, 0)
+		}
 		out = binary.BigEndian.AppendUint32(out, uint32(len(kept)))
 		out = append(out, kept...)
 		if len(kept)%2 == 1 {
@@ -279,6 +288,15 @@ func cleanPSDResources(j *job, body []byte) ([]byte, error) {
 // psdResource decides one image resource. It returns the bytes to keep, or nil
 // when the block is removed (and the removal is reported).
 func psdResource(j *job, id uint16, data []byte, where string) ([]byte, error) {
+	if want, ok := psdFixedSize[id]; ok {
+		if len(data) < want {
+			return nil, fmt.Errorf("%w: %s is shorter than its %d bytes", ErrMalformed, where, want)
+		}
+		if extra := len(data) - want; extra > 0 {
+			j.remove(KindTrailing, where+" bytes past its fixed size", extra)
+			data = data[:want]
+		}
+	}
 	switch {
 	case id == 1039: // ICC profile
 		if j.opts.DropColorProfile {
@@ -340,7 +358,12 @@ func psdResource(j *job, id uint16, data []byte, where string) ([]byte, error) {
 	case id == 1011 || id == 1013 || id == 1016 || id == 1080 || id == 1083:
 		j.remove(KindStructure, where+" print or count information", 1)
 		return nil, nil
-	case id == 1005 || id == 1006 || id == 1007 || id == 1024 || id == 1026 ||
+	case id == 2999 || id == 1006 || id == 1045:
+		// Clipping path name (2999), alpha channel names (1006) and identifiers (1045):
+		// user text, kept and listed.
+		j.keepText(KindUserData, where+" name text", psdPascalText(data))
+		return data, nil
+	case id == 1005 || id == 1007 || id == 1024 || id == 1026 ||
 		id == 1032 || id == 1037 || id == 1038 || id == 1041 || id == 1042 ||
 		id == 1043 || id == 1045 || id == 1046 || id == 1047 || id == 1049 ||
 		id == 1053 || id == 1062 || id == 1064 || id == 1069 || id == 1077 ||
@@ -725,4 +748,35 @@ func psdVersionInfo(data []byte) ([]byte, bool) {
 	out = binary.BigEndian.AppendUint32(out, 0)
 	out = binary.BigEndian.AppendUint32(out, 0)
 	return append(out, data[pos:pos+4]...), true
+}
+
+// psdFixedSize lists image resources whose length is fixed by the specification.
+// Extra bytes past the fixed size are removed and reported.
+var psdFixedSize = map[uint16]int{
+	1005: 16, // resolution info
+	1024: 2,  // layer state
+	1037: 4,  // global angle
+	1049: 4,  // global altitude
+}
+
+// keepText records a kept item that holds user text. The text is in the report
+// only when Options.IncludeValues is set, as for layer names.
+func (j *job) keepText(kind Kind, location string, text string) {
+	f := Finding{Kind: kind, Location: location, Count: 1}
+	if j.opts.IncludeValues {
+		f.Value = text
+	}
+	j.kept = addFinding(j.kept, f)
+}
+
+// psdPascalText returns the text of a Pascal string field, for the report.
+func psdPascalText(field []byte) string {
+	if len(field) == 0 {
+		return ""
+	}
+	n := int(field[0])
+	if n > len(field)-1 {
+		n = len(field) - 1
+	}
+	return string(field[1 : 1+n])
 }
