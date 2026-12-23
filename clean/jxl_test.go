@@ -380,3 +380,26 @@ func TestJXLTOCEntriesDCLevel(t *testing.T) {
 		t.Errorf("full frame entries = %d (%v), want 15", n, err)
 	}
 }
+
+// TestJXLAnimationWalked checks animated codestreams. anim_partial has five
+// frames, the last four are 200x19 partial frames; each partial frame stores a
+// blend source even in replace mode. The walk must end at the file length, a
+// one-byte cut must be refused, and the file must be accepted unchanged.
+func TestJXLAnimationWalked(t *testing.T) {
+	for _, name := range []string{"anim_partial.jxl", "anim_alpha.jxl"} {
+		cs := jxlCodestream(t, name)
+		if end, err := jxlWalk(cs); err != nil || end != len(cs) {
+			t.Fatalf("%s: walk ends at %d of %d: %v", name, end, len(cs), err)
+		}
+		res, err := Clean(context.Background(), cs, Options{})
+		if err != nil {
+			t.Fatalf("%s: not accepted: %v", name, err)
+		}
+		if !bytes.Equal(res.Data, cs) {
+			t.Errorf("%s: codestream changed", name)
+		}
+		if _, err := Clean(context.Background(), cs[:len(cs)-1], Options{}); err == nil {
+			t.Errorf("%s: one-byte cut not refused", name)
+		}
+	}
+}

@@ -40,8 +40,9 @@ A header that carries metadata the cleaner cannot remove is refused:
 | permuted TOC (entropy-coded permutation) | refused, message names the permutation |
 | extra channels other than Alpha, Depth, SelectionMask, Black and Thermal (SpotColor, CFA, reserved) | refused |
 | a frame layout that does not reach the end of the codestream | refused (unsupported, message says so) |
+| animation frame with a name | refused (frame name) |
 
-Accepted and walked: animations (the animation bundle and per-frame durations are parsed), cropped and offset frames, progressive DC frames, reference-only frames, skip-progressive frames, and orientation (the frame size is the raw size; orientation is kept in the codestream).
+Accepted and walked: animations (the animation bundle and per-frame durations are parsed; partial frames store a blend source even in replace mode, which is read), cropped and offset frames, progressive DC frames, reference-only frames, skip-progressive frames, and orientation (the frame size is the raw size; orientation is kept in the codestream).
 
 Two layout facts were found by walking the cjxl outputs and checked against libjxl's source: the loop filter bundle ends with its own extension selector (`BeginExtensions` in `LoopFilter::VisitFields`), which must be read for every non-default loop filter, and the image header is followed by a transform data bundle (opsin matrix and custom weights) before the byte alignment. Without the first, the parser ends 2 bits early in every non-default loop filter; without the second, the first frame starts at the wrong byte. While the walk was being built, the missing loop filter extension made lossy 40x24 files end after 14 of 379 bytes, and the walk was accepting them. That is the case the exact-end check exists for: a walk that ends before the file end is a misparse, and the cleaner now refuses it or ends exactly.
 
@@ -52,6 +53,7 @@ Gate (`python3 -I scripts/gates/jxl_pixels.py BINARY FILE...`): djxl decodes the
 | Set | Files | Result |
 |---|---|---|
 | cjxl outputs from generated PNG and JPEG sources, sizes 1x1 to 1000x750, plus one 5000x4000 lossy file: lossless, lossy (`-d 1`), `-d 0.5`, `-e 1` to `-e 9`, progressive, alpha, gray, patches, JPEG transcode | 125 | 124 PASS, 1 REFUSED (animation, below), walk end equals file length on all 125 accepted files, a one-byte cut is refused on all 125, appended bytes after the codestream are listed as trailing on 124; on the one JPEG transcode container they are refused as a malformed box |
+| animations: cjxl from PIL-generated APNG (5 frames 200x150 with partial 200x19 frames; RGBA; 320x240 gradient), lossless, lossy `-d 1`, `-e 9`, progressive, `--resampling=1` | 16 | 16 PASS (first frame compared by djxl), walk end equals file length on all 16, a one-byte cut refused |
 | progressive DC encodings (`-d 1 --progressive_dc=1/2`, `-p`), sizes 40x24 to 1000x750, RGB, RGBA and gray | 10 | 10 PASS, walk end equals file length on all 10 |
 | coordinator samples (`ph85`, `prog`, `q90`, `al`, `ll`, `ex`, `jpg`, `tail-q90` with 16 trailing bytes, `perm`) and fixtures | 20 | 17 PASS, 3 REFUSED (permuted TOC, frame name, extra channel name), `tail-q90` trailing bytes listed |
 
@@ -70,7 +72,8 @@ Mutations (`MUTATE_ONLY="JPEG XL"`): all CAUGHT, including the walk entries: TOC
 ## Known limits
 - Trailing bytes after the last frame are dropped and listed (`KindTrailing`); this is the walk, not a guess. A codestream that the walk cannot reach to its end is refused.
 - Permuted TOCs are refused. The permutation is entropy coded and was not decoded.
-- APNG animations are refused: their frames carry names. GIF input could not be generated here (the cjxl build reads no GIF), so GIF-sourced animations are not tested.
+- Animations whose frames carry a name are refused (the name cannot be removed). Animations without names are accepted. GIF input could not be generated here (the cjxl build reads no GIF), so GIF-sourced animations are not tested.
+- `--resampling` values 2, 4 and 8 are rejected by this cjxl build (v0.7.0), so only `--resampling=1` was tested. The `--photon_noise` option is not in this build, so photon-noise files could not be made.
 - The header end (where the TOC starts) is checked against the fixtures, against the loop filter layout test and against djxl decoding each fixture. It is not checked against an independent parser for every layout. A header-extension bit read in the wrong place could be missed. The current fixtures have none.
 - Frame names and extra channel names are read after the frame's `is_last` flag, with no CanBeReferenced bit for a last frame. This follows libjxl's `frame_header.cc`. Names were confirmed against the encoder's output (refusal at the right place), not against every encoder.
 - Insertion of a name into an existing codestream by bit copying was attempted and does not decode: the TOC starts directly after the frame header (`dec_frame_read.cc`), unaligned, so a rewrite must re-place the TOC bits. That is not implemented; the encoder-written fixtures are used instead.

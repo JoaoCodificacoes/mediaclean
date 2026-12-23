@@ -413,6 +413,8 @@ MUTATIONS = [
      'if f.isLast {', 'if false && f.isLast {'),
     ("JPEG XL DC frame table of contents not counted", "clean/jxl_walk.go",
      'if f.dcLevel != 0 {', 'if false && f.dcLevel != 0 {'),
+    ("JPEG XL partial frame blend source not read", "clean/jxl_header.go",
+     'if mode != jxlBlendReplace || partial {', 'if mode != jxlBlendReplace {'),
     ("JPEG XL loop filter extension not read", "clean/jxl_header.go",
      '\tif epfIters > 0 {', '\tif false && epfIters > 0 {'),
     ("AVI strn stream name kept", "clean/avi.go",
