@@ -322,10 +322,10 @@ func cssOneDeclaration(piece string, env *cssEnv) (string, *cssDrop) {
 		}
 		return name + ":" + value, nil
 	}
-	if strings.HasPrefix(dn, "-") {
+	if strings.HasPrefix(dn, "-") && !env.standalone {
 		return "", &cssDrop{KindStructure, "vendor or editor CSS property " + dn}
 	}
-	if !svgCSSProperty[dn] {
+	if !env.standalone && !svgCSSProperty[dn] {
 		return "", &cssDrop{KindUnknownBlock, "CSS property " + dn + " is not in the allow-list"}
 	}
 	if !cssValueLocal(value) {

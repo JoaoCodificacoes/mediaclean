@@ -40,6 +40,10 @@ func runFormat(j *job, data []byte) ([]byte, error) {
 		return cleanTorrent(j, data)
 	case FormatTAR:
 		return cleanTAR(j, data)
+	case FormatXML:
+		return cleanXML(j, data)
+	case FormatCSS:
+		return cleanCSS(j, data)
 	}
 	return nil, fmt.Errorf("%w: no cleaner for %q", ErrUnsupported, j.format)
 }

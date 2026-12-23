@@ -15,6 +15,10 @@ type cssEnv struct {
 	// vars is the set of custom property names read by a var() in the output.
 	// It is used when allVars is false.
 	vars map[string]bool
+	// standalone is set for a style sheet that is a file of its own. Its
+	// selectors name elements of any vocabulary, so the SVG element and attribute
+	// checks do not apply; external references are still refused.
+	standalone bool
 	// drops and keeps are the findings for the report.
 	drops []cssDrop
 	keeps []string
@@ -65,6 +69,9 @@ var svgElementNames = map[string]bool{
 func (e *cssEnv) selectorDrop(sel string) *cssDrop {
 	if !cssValueLocal(sel) {
 		return &cssDrop{KindProvenance, "CSS rule with an external reference"}
+	}
+	if e.standalone {
+		return nil
 	}
 	if reason := e.checkSelector(cssDecode(sel)); reason != "" {
 		return &cssDrop{KindUnknownBlock, reason}

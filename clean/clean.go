@@ -48,6 +48,8 @@ const (
 	FormatZIP     Format = "ZIP"
 	FormatTorrent Format = "TORRENT"
 	FormatTAR     Format = "TAR"
+	FormatXML     Format = "XML"
+	FormatCSS     Format = "CSS"
 )
 
 // Kind says what a removed or kept item is. The values are stable: callers may

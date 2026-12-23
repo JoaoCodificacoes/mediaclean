@@ -38,6 +38,8 @@ func detect(data []byte, o Options) (Format, error) {
 		return detectAfterID3(data)
 	case isSVGText(data):
 		return FormatSVG, nil
+	case detectXML(data):
+		return FormatXML, nil
 	case detectTorrent(data):
 		return FormatTorrent, nil
 	case detectTAR(data):
@@ -49,6 +51,9 @@ func detect(data []byte, o Options) (Format, error) {
 	}
 	if f, ok := detectAudioFrame(data); ok {
 		return f, nil
+	}
+	if detectCSS(data) {
+		return FormatCSS, nil
 	}
 	return "", fmt.Errorf("%w: no known signature", ErrUnsupported)
 }
