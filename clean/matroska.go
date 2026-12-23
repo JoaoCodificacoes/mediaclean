@@ -356,6 +356,9 @@ func (st *mkvState) block(j *job, body []byte, where string) ([]byte, error) {
 		return nil, err
 	}
 	if c == codecNone {
+		if kind := mkvFrameKind(t); kind != "" {
+			return mkvCleanFrameBlock(st.j, body, n, kind)
+		}
 		st.noteUninspectedFrames(t)
 		return body, nil
 	}
@@ -382,6 +385,51 @@ func (st *mkvState) noteUninspectedFrames(t mkvTrack) {
 	}
 	st.noted[t.number] = true
 	st.j.keep(KindStructure, fmt.Sprintf("Matroska video track %d (%s) frames copied; in-stream metadata not inspected", t.number, t.codec), 1)
+}
+
+// mkvFrameKind names the frame format of a video track whose frames the cleaner
+// handles without NAL units: "jpeg" for Motion JPEG, "mpeg4" for MPEG-4 Part 2.
+// VFW tracks name their format by the compression field of the
+// BITMAPINFOHEADER in CodecPrivate. Other tracks return "".
+func mkvFrameKind(t mkvTrack) string {
+	if t.typ != 1 {
+		return ""
+	}
+	codec := t.codec
+	if codec == "V_MS/VFW/FOURCC" {
+		if len(t.priv) < 20 {
+			return ""
+		}
+		codec = upperASCII(string(t.priv[16:20]))
+	}
+	switch {
+	case codec == "V_MJPEG" || aviIsJPEG(upperASCII(codec)):
+		return "jpeg"
+	case codec == "V_MPEG4/ISO/ASP" || aviIsMPEG4(upperASCII(codec)):
+		return "mpeg4"
+	}
+	return ""
+}
+
+// mkvCleanFrameBlock cleans a block of a Motion JPEG or MPEG-4 track: the block
+// header is kept and the frame is cleaned with the AVI frame rules. The frame
+// can change size; the block's element size follows its body.
+func mkvCleanFrameBlock(j *job, body []byte, n int, kind string) ([]byte, error) {
+	if body[n+2]&0x06 != 0 {
+		return nil, fmt.Errorf("%w: laced video block", ErrUnsupported)
+	}
+	frame := append([]byte(nil), body[n+3:]...)
+	var out []byte
+	var err error
+	if kind == "jpeg" {
+		out, err = cleanJPEGFrame(j, frame)
+	} else {
+		out = mpeg4StripUserData(j, frame)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return append(append([]byte(nil), body[:n+3]...), out...), nil
 }
 
 // mkvVideoNAL returns the NAL codec of a video track and the length of the NAL

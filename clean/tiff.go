@@ -162,10 +162,15 @@ type tiffParser struct {
 	seen   map[int]bool
 	// camera is set when a tag or the Make shows a camera raw file.
 	camera string
+	// dng is set when a page has DNGVersion; the file is then cleaned by the DNG keep list.
+	dng bool
 }
 
 // cleanTIFF checks the TIFF, rebuilds it from the allow-list and returns it.
 func cleanTIFF(j *job, data []byte) ([]byte, error) {
+	if len(data) >= 10 && string(data[8:10]) == "CR" && string(data[0:4]) == "II*\x00" {
+		return cleanCR2(j, data) // Canon CR2: cleaned in place, see cr2.go
+	}
 	p, err := newTIFFParser(j, data)
 	if err != nil {
 		return nil, err
@@ -174,13 +179,16 @@ func cleanTIFF(j *job, data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p.dng && p.camera == "sensor (CFA)" {
+		p.camera = "" // a DNG has CFA tags by design; it is cleaned by the DNG keep list
+	}
 	if p.camera != "" {
 		return nil, fmt.Errorf("%w: %s camera raw file (TIFF based); it is not cleaned as a plain TIFF", ErrUnsupported, p.camera)
 	}
 	if err := p.reportUnusedBytes(); err != nil {
 		return nil, err
 	}
-	r := &tiffRebuild{j: j, data: data, bo: p.bo, big: p.big}
+	r := &tiffRebuild{j: j, data: data, bo: p.bo, big: p.big, dng: p.dng}
 	return r.rebuild(top)
 }
 
@@ -487,7 +495,7 @@ func (p *tiffParser) stripRefs(n *tiffIFD) ([]uint64, []uint64, error) {
 // checkCamera looks at the tags of a page for the signs of a camera raw file.
 func (p *tiffParser) checkCamera(n *tiffIFD, depth, idx int) error {
 	if _, ok := n.get(tiffTagDNGVersion); ok {
-		p.setCamera("DNG")
+		p.dng = true
 	}
 	if _, ok := n.get(tiffTagCFAPattern); ok {
 		p.setCamera("sensor (CFA)")
@@ -629,6 +637,7 @@ func cleanJPEGTables(j *job, data []byte) ([]byte, error) {
 
 // tiffRebuild writes the cleaned file.
 type tiffRebuild struct {
+	dng   bool
 	j     *job
 	data  []byte
 	bo    binary.ByteOrder
@@ -775,6 +784,8 @@ func (r *tiffRebuild) buildIFD(n *tiffIFD, primary bool) (*tiffOut, error) {
 			continue
 		case e.tag == tiffTagExifIFD || e.tag == tiffTagGPSIFD || e.tag == tiffTagInterop:
 			continue // reported with the private IFD below
+		case r.dng && r.dngEntry(n, e, out):
+			continue
 		case tiffKeepTags[e.tag]:
 			out.ents = append(out.ents, rawOut(e))
 			continue

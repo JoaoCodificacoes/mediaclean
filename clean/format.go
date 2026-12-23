@@ -36,6 +36,8 @@ func runFormat(j *job, data []byte) ([]byte, error) {
 		return cleanADTS(j, data)
 	case FormatWAV:
 		return cleanWAV(j, data)
+	case FormatAVI:
+		return cleanAVI(j, data)
 	case FormatAIFF:
 		return cleanAIFF(j, data)
 	case FormatFLAC:

@@ -16,15 +16,16 @@ const canary = "CANARY7731"
 
 // mkvSpec chooses the shape of a generated file.
 type mkvSpec struct {
-	unknownSegment bool // Segment size is "unknown"
-	unknownCluster bool // the second Cluster has no size
-	cuesFirst      bool // Cues sit before the clusters
-	ass            bool // an ASS subtitle track and a font attachment
-	font           bool // a font attachment without subtitles that use it
-	avc            bool // the video track is H.264, its first frame has an SEI with the canary
-	trailing       bool // bytes after the Segment
-	junkTail       bool // unreadable bytes at the end of the Segment, after Cues
-	junkBadID      bool // the unreadable bytes start with an invalid element ID
+	unknownSegment bool   // Segment size is "unknown"
+	unknownCluster bool   // the second Cluster has no size
+	cuesFirst      bool   // Cues sit before the clusters
+	ass            bool   // an ASS subtitle track and a font attachment
+	font           bool   // a font attachment without subtitles that use it
+	avc            bool   // the video track is H.264, its first frame has an SEI with the canary
+	video          string // "mjpeg" or "mpeg4": the video track's frames carry the canary as metadata
+	trailing       bool   // bytes after the Segment
+	junkTail       bool   // unreadable bytes at the end of the Segment, after Cues
+	junkBadID      bool   // the unreadable bytes start with an invalid element ID
 }
 
 // mkvEl writes one element with a minimal size.
@@ -63,6 +64,24 @@ func mkvSEIFrame() []byte {
 	return out
 }
 
+// mkvMJPEGFrame is a Motion JPEG frame with the canary in a comment and in an
+// Exif segment.
+func mkvMJPEGFrame() []byte {
+	f := []byte{0xFF, 0xD8}
+	f = append(f, jpegSeg(0xFE, []byte("COM "+canary))...)
+	f = append(f, jpegSeg(0xE1, append([]byte("Exif\x00\x00"), canary...))...)
+	f = append(f, jpegSeg(0xC0, []byte{8, 0, 8, 0, 8, 1, 1, 0x11, 0})...)
+	f = append(f, jpegSeg(0xDA, []byte{1, 1, 0, 0, 63, 0})...)
+	return append(f, 0x12, 0x34, 0xFF, 0xD9)
+}
+
+// mkvMPEG4Frame is an MPEG-4 Part 2 frame whose user data carries the canary.
+func mkvMPEG4Frame() []byte {
+	f := []byte{0, 0, 1, 0xB0, 1, 0, 0, 1, 0xB2}
+	f = append(f, canary...)
+	return append(f, 0, 0, 1, 0xB6, 0x12)
+}
+
 // mkvAVCPrivate is an avcC record with no SPS and one SEI unit in its PPS list
 // (the box layout the MP4 code reads), carrying the canary.
 func mkvAVCPrivate() []byte {
@@ -89,6 +108,12 @@ func mkvBuild(spec mkvSpec) []byte {
 	codec := "V_VP8"
 	if spec.avc {
 		codec = "V_MPEG4/ISO/AVC"
+	}
+	switch spec.video {
+	case "mjpeg":
+		codec = "V_MJPEG"
+	case "mpeg4":
+		codec = "V_MPEG4/ISO/ASP"
 	}
 	videoPriv := []byte(nil)
 	if spec.avc {
@@ -129,10 +154,19 @@ func mkvBuild(spec mkvSpec) []byte {
 	if spec.avc {
 		frame = mkvSEIFrame()
 	}
+	if spec.video == "mjpeg" {
+		frame = mkvMJPEGFrame()
+	}
+	if spec.video == "mpeg4" {
+		frame = mkvMPEG4Frame()
+	}
 	blockHdr := []byte{0x81, 0x00, 0x00, 0x80}
 	groupFrame := []byte("grp-frame")
 	if spec.avc {
 		groupFrame = mkvSEIFrame()
+	}
+	if spec.video != "" {
+		groupFrame = frame
 	}
 	blockGroup := mkvEl(mkvBlockGroup, mkvCat(
 		mkvEl(mkvBlock, append(append([]byte(nil), blockHdr...), groupFrame...)),
@@ -405,6 +439,21 @@ func TestMatroskaSEIIsNeutralisedInBlocksAndParameterSets(t *testing.T) {
 	}
 	if _, ok := findKind(res.Report.Removed, KindEncoder); !ok {
 		t.Error("SEI removal is not reported")
+	}
+}
+
+// TestMatroskaVideoFrameMetadataIsRemoved checks that Motion JPEG and MPEG-4
+// frames lose the canary carried as frame metadata, and keep their frame count.
+func TestMatroskaVideoFrameMetadataIsRemoved(t *testing.T) {
+	for _, kind := range []string{"mjpeg", "mpeg4"} {
+		in := mkvBuild(mkvSpec{video: kind})
+		res := cleanMKV(t, in)
+		if bytes.Contains(res.Data, []byte(canary)) {
+			t.Fatalf("%s: canary in frame metadata survived", kind)
+		}
+		if mkvFrameCount(res.Data) != mkvFrameCount(in) {
+			t.Fatalf("%s: frame count changed", kind)
+		}
 	}
 }
 
