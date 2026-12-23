@@ -10,7 +10,7 @@ import (
 // FuzzPSD feeds mutated PSD and PSB files to Clean. Every call must return a
 // result or a typed error, never panic, and a result must clean again to itself.
 func FuzzPSD(f *testing.F) {
-	f.Add(buildPSD(psdSpec{merged: rawMerged()}))
+	f.Add(buildPSD(psdSpec{merged: psdRawMerged()}))
 	f.Add(psdCanaryFile(false))
 	f.Add(psdCanaryFile(true))
 	f.Fuzz(func(t *testing.T, data []byte) {

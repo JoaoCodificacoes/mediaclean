@@ -52,76 +52,75 @@ const (
 // tiffKeepTags are copied unchanged. They describe how to decode and display
 // the picture (layout, sample format, colour interpretation, transparency,
 // resolution, clip path). None names a person, a device or a time.
-var tiffKeepTags = map[uint16]bool{
-	254: true, 256: true, 257: true, 258: true, 259: true, 262: true, 263: true,
-	264: true, 265: true, 266: true, 277: true, 278: true, 280: true, 281: true,
-	282: true, 283: true, 284: true, 290: true, 291: true, 292: true, 293: true,
-	296: true, 297: true, 301: true, 317: true, 318: true, 319: true, 320: true,
-	321: true, 322: true, 323: true, 332: true, 334: true, 336: true, 338: true,
-	339: true, 340: true, 341: true, 342: true, 343: true, 344: true, 345: true,
-	346: true, 529: true, 530: true, 531: true, 532: true, 42113: true,
-}
+var tiffKeepTags = keySet([]uint16{254, 256, 257, 258, 259, 262, 263, 264, 265, 266, 277, 278, 280, 281, 282, 283, 284, 290, 291, 292, 293, 296, 297, 301, 317, 318, 319, 320, 321, 322, 323, 332, 334, 336, 338, 339, 340, 341, 342, 343, 344, 345, 346, 529, 530, 531, 532, 42113})
 
 // tiffDropKinds names each tag that is dropped, and why. Tags not listed here
 // or in tiffKeepTags are unknown or private and are dropped as unknown blocks.
-var tiffDropKinds = map[uint16]struct {
+// tiffDropRow names a dropped tag, its report kind and its name.
+type tiffDropRow struct {
+	tag  uint16
 	kind Kind
 	name string
-}{
-	255:   {KindStructure, "SubfileType"},
-	269:   {KindComment, "DocumentName"},
-	270:   {KindComment, "ImageDescription"},
-	271:   {KindDevice, "Make"},
-	272:   {KindDevice, "Model"},
-	285:   {KindComment, "PageName"},
-	286:   {KindStructure, "XPosition"},
-	287:   {KindStructure, "YPosition"},
-	288:   {KindStructure, "FreeOffsets"},
-	289:   {KindStructure, "FreeByteCounts"},
-	305:   {KindSoftware, "Software"},
-	306:   {KindDates, "DateTime"},
-	315:   {KindAuthor, "Artist"},
-	316:   {KindDevice, "HostComputer"},
-	327:   {KindComment, "CleanFaxData"},
-	333:   {KindComment, "InkNames"},
-	337:   {KindComment, "TargetPrinter"},
-	513:   {KindThumbnail, "JPEGInterchangeFormat (embedded thumbnail)"},
-	514:   {KindThumbnail, "JPEGInterchangeFormatLength (embedded thumbnail)"},
-	512:   {KindStructure, "JPEGProc"},
-	515:   {KindStructure, "JPEGQTables"},
-	516:   {KindStructure, "JPEGDCTables"},
-	517:   {KindStructure, "JPEGACTables"},
-	518:   {KindStructure, "JPEGLosslessPredictors"},
-	519:   {KindStructure, "JPEGPointTransforms"},
-	520:   {KindStructure, "JPEGRestartInterval"},
-	700:   {KindXMP, "XMP packet"},
-	33432: {KindAuthor, "Copyright"},
-	32781: {KindProvenance, "ImageID"},
-	33723: {KindIPTC, "IPTC data"},
-	34377: {KindUserData, "Photoshop image resources"},
-	37724: {KindUserData, "ImageSourceData"},
-	42016: {KindProvenance, "ImageUniqueID"},
-	42112: {KindTags, "GDAL metadata"},
-	50341: {KindDevice, "PrintImageMatching"},
-	40091: {KindComment, "Windows XP title"},
-	40092: {KindComment, "Windows XP comment"},
-	40093: {KindAuthor, "Windows XP author"},
-	40094: {KindTags, "Windows XP keywords"},
-	40095: {KindComment, "Windows XP subject"},
-	33550: {KindGPS, "GeoTIFF ModelPixelScale"},
-	33922: {KindGPS, "GeoTIFF ModelTiepoint"},
-	34264: {KindGPS, "GeoTIFF ModelTransformation"},
-	34735: {KindGPS, "GeoTIFF GeoKeyDirectory"},
-	34736: {KindGPS, "GeoTIFF GeoDoubleParams"},
-	34737: {KindGPS, "GeoTIFF GeoAsciiParams"},
 }
 
-// tiffVendors are camera makers. A file whose Make starts with one of these is
-// treated as a camera raw file. Scanners and other producers are not on the list.
-var tiffVendors = []string{
-	"NIKON", "SONY", "CANON", "OLYMPUS", "OM DIGITAL", "PANASONIC", "PENTAX",
-	"RICOH", "SAMSUNG", "FUJIFILM", "LEICA", "HASSELBLAD", "PHASE ONE",
+// tiffDropRows is the table of dropped tags. tiffDropKinds is built from it.
+var tiffDropRows = []tiffDropRow{
+	{255, KindStructure, "SubfileType"},
+	{269, KindComment, "DocumentName"},
+	{270, KindComment, "ImageDescription"},
+	{271, KindDevice, "Make"},
+	{272, KindDevice, "Model"},
+	{285, KindComment, "PageName"},
+	{286, KindStructure, "XPosition"},
+	{287, KindStructure, "YPosition"},
+	{288, KindStructure, "FreeOffsets"},
+	{289, KindStructure, "FreeByteCounts"},
+	{305, KindSoftware, "Software"},
+	{306, KindDates, "DateTime"},
+	{315, KindAuthor, "Artist"},
+	{316, KindDevice, "HostComputer"},
+	{327, KindComment, "CleanFaxData"},
+	{333, KindComment, "InkNames"},
+	{337, KindComment, "TargetPrinter"},
+	{513, KindThumbnail, "JPEGInterchangeFormat (embedded thumbnail)"},
+	{514, KindThumbnail, "JPEGInterchangeFormatLength (embedded thumbnail)"},
+	{512, KindStructure, "JPEGProc"},
+	{515, KindStructure, "JPEGQTables"},
+	{516, KindStructure, "JPEGDCTables"},
+	{517, KindStructure, "JPEGACTables"},
+	{518, KindStructure, "JPEGLosslessPredictors"},
+	{519, KindStructure, "JPEGPointTransforms"},
+	{520, KindStructure, "JPEGRestartInterval"},
+	{700, KindXMP, "XMP packet"},
+	{33432, KindAuthor, "Copyright"},
+	{32781, KindProvenance, "ImageID"},
+	{33723, KindIPTC, "IPTC data"},
+	{34377, KindUserData, "Photoshop image resources"},
+	{37724, KindUserData, "ImageSourceData"},
+	{42016, KindProvenance, "ImageUniqueID"},
+	{42112, KindTags, "GDAL metadata"},
+	{50341, KindDevice, "PrintImageMatching"},
+	{40091, KindComment, "Windows XP title"},
+	{40092, KindComment, "Windows XP comment"},
+	{40093, KindAuthor, "Windows XP author"},
+	{40094, KindTags, "Windows XP keywords"},
+	{40095, KindComment, "Windows XP subject"},
+	{33550, KindGPS, "GeoTIFF ModelPixelScale"},
+	{33922, KindGPS, "GeoTIFF ModelTiepoint"},
+	{34264, KindGPS, "GeoTIFF ModelTransformation"},
+	{34735, KindGPS, "GeoTIFF GeoKeyDirectory"},
+	{34736, KindGPS, "GeoTIFF GeoDoubleParams"},
+	{34737, KindGPS, "GeoTIFF GeoAsciiParams"},
 }
+
+// tiffDropKinds maps each dropped tag to its kind and name.
+var tiffDropKinds = func() map[uint16]tiffDropRow {
+	m := make(map[uint16]tiffDropRow, len(tiffDropRows))
+	for _, r := range tiffDropRows {
+		m[r.tag] = r
+	}
+	return m
+}()
 
 // tiffRaw is one IFD entry as read from the file. val is the value bytes, a view
 // into the input, in the file's byte order.
@@ -163,10 +162,15 @@ type tiffParser struct {
 	seen   map[int]bool
 	// camera is set when a tag or the Make shows a camera raw file.
 	camera string
+	// dng is set when a page has DNGVersion; the file is then cleaned by the DNG keep list.
+	dng bool
 }
 
 // cleanTIFF checks the TIFF, rebuilds it from the allow-list and returns it.
 func cleanTIFF(j *job, data []byte) ([]byte, error) {
+	if len(data) >= 10 && string(data[8:10]) == "CR" && string(data[0:4]) == "II*\x00" {
+		return cleanCR2(j, data) // Canon CR2: cleaned in place, see cr2.go
+	}
 	p, err := newTIFFParser(j, data)
 	if err != nil {
 		return nil, err
@@ -175,13 +179,16 @@ func cleanTIFF(j *job, data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p.dng && p.camera == "sensor (CFA)" {
+		p.camera = "" // a DNG has CFA tags by design; it is cleaned by the DNG keep list
+	}
 	if p.camera != "" {
 		return nil, fmt.Errorf("%w: %s camera raw file (TIFF based); it is not cleaned as a plain TIFF", ErrUnsupported, p.camera)
 	}
 	if err := p.reportUnusedBytes(); err != nil {
 		return nil, err
 	}
-	r := &tiffRebuild{j: j, data: data, bo: p.bo, big: p.big}
+	r := &tiffRebuild{j: j, data: data, bo: p.bo, big: p.big, dng: p.dng}
 	return r.rebuild(top)
 }
 
@@ -200,7 +207,7 @@ func newTIFFParser(j *job, data []byte) (*tiffParser, error) {
 	default:
 		return nil, fmt.Errorf("%w: TIFF byte-order mark is not II or MM", ErrMalformed)
 	}
-	if string(data[0:4]) == "IIRO" || string(data[0:4]) == "IIRS" {
+	if m := string(data[0:4]); m == "IIRO" || m == "IIRS" || m == "MMOR" {
 		return nil, fmt.Errorf("%w: Olympus ORF camera raw file", ErrUnsupported)
 	}
 	if string(data[0:4]) == "IIU\x00" {
@@ -375,10 +382,12 @@ func (p *tiffParser) parseChain(off int, where string, depth int) (*tiffIFD, err
 		if err := p.parseChildren(n, depth); err != nil {
 			return nil, err
 		}
-		if err := p.checkStrips(n); err != nil {
+		// The camera check comes first: a raw file names its sensor before any
+		// strip reason, so a CFA file with old-style JPEG strips is refused as raw.
+		if err := p.checkCamera(n, depth, idx); err != nil {
 			return nil, err
 		}
-		if err := p.checkCamera(n, depth, idx); err != nil {
+		if err := p.checkStrips(n); err != nil {
 			return nil, err
 		}
 		if head == nil {
@@ -488,7 +497,7 @@ func (p *tiffParser) stripRefs(n *tiffIFD) ([]uint64, []uint64, error) {
 // checkCamera looks at the tags of a page for the signs of a camera raw file.
 func (p *tiffParser) checkCamera(n *tiffIFD, depth, idx int) error {
 	if _, ok := n.get(tiffTagDNGVersion); ok {
-		p.setCamera("DNG")
+		p.dng = true
 	}
 	if _, ok := n.get(tiffTagCFAPattern); ok {
 		p.setCamera("sensor (CFA)")
@@ -496,14 +505,9 @@ func (p *tiffParser) checkCamera(n *tiffIFD, depth, idx int) error {
 	if _, ok := n.get(tiffTagCFARepeat); ok {
 		p.setCamera("sensor (CFA)")
 	}
-	if e, ok := n.get(tiffTagMake); ok && depth == 0 && idx == 1 {
-		maker := strings.ToUpper(strings.TrimRight(string(e.val), "\x00 "))
-		for _, v := range tiffVendors {
-			if strings.HasPrefix(maker, v) {
-				p.setCamera("vendor " + v)
-			}
-		}
-	}
+	// The maker is not a reason: an ordinary TIFF made by a camera maker's software
+	// has no sensor data and is cleaned. Vendor raw formats with a TIFF structure
+	// carry the DNG or CFA tags above, or a magic that the parser checks.
 	return nil
 }
 
@@ -635,6 +639,7 @@ func cleanJPEGTables(j *job, data []byte) ([]byte, error) {
 
 // tiffRebuild writes the cleaned file.
 type tiffRebuild struct {
+	dng   bool
 	j     *job
 	data  []byte
 	bo    binary.ByteOrder
@@ -781,6 +786,8 @@ func (r *tiffRebuild) buildIFD(n *tiffIFD, primary bool) (*tiffOut, error) {
 			continue
 		case e.tag == tiffTagExifIFD || e.tag == tiffTagGPSIFD || e.tag == tiffTagInterop:
 			continue // reported with the private IFD below
+		case r.dng && r.dngEntry(n, e, out):
+			continue
 		case tiffKeepTags[e.tag]:
 			out.ents = append(out.ents, rawOut(e))
 			continue

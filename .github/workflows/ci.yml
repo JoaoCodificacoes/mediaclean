@@ -23,30 +23,40 @@ jobs:
         run: go vet ./...
       - name: test with race detector
         run: go test -race -count=1 ./...
-      - name: fuzz each target briefly
-        run: |
-          for target in FuzzPhoto FuzzGIF FuzzClip; do
-            go test -run='^$' -fuzz="^${target}\$" -fuzztime=30s .
-          done
-          for target in $(go test ./clean -list '^Fuzz' | grep '^Fuzz'); do
-            go test -run='^$' -fuzz="^${target}\$" -fuzztime=30s ./clean
-          done
       - name: gate self-test (bad outputs must fail)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg qpdf poppler-utils
+          sudo apt-get install -y -qq ffmpeg qpdf poppler-utils libimage-exiftool-perl
           python3 -m venv "$RUNNER_TEMP/gates"
           "$RUNNER_TEMP/gates/bin/pip" install pillow
           "$RUNNER_TEMP/gates/bin/python" -I scripts/gates/selftest.py
           "$RUNNER_TEMP/gates/bin/python" -I scripts/gates/pdf_corpus.py --selftest
       - name: planted canaries and SVG rendering (generated files with a canary in every field)
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg libimage-exiftool-perl
           npm install --prefix "$RUNNER_TEMP/render" playwright@1
           "$RUNNER_TEMP/render/node_modules/.bin/playwright" install --with-deps chromium
           go build -o "$RUNNER_TEMP/mediaclean" ./cmd/mediaclean
           NODE_PATH="$RUNNER_TEMP/render/node_modules" "$RUNNER_TEMP/gates/bin/python" -I scripts/gates/planted.py "$RUNNER_TEMP/mediaclean"
+
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - name: fuzz each target briefly
+        run: |
+          # A count, not a time: when the time runs out during an execution, Go can
+          # report "context deadline exceeded" as a failure without a failing input.
+          # Minimising is off because it stalls the run; a failing input is still saved.
+          for target in FuzzPhoto FuzzGIF FuzzClip; do
+            go test -run='^$' -fuzz="^${target}\$" -fuzztime=100000x -fuzzminimizetime=0x .
+          done
+          for target in $(go test ./clean -list '^Fuzz' | grep '^Fuzz'); do
+            go test -run='^$' -fuzz="^${target}\$" -fuzztime=500000x -fuzzminimizetime=0x ./clean
+          done
 
   java:
     runs-on: ubuntu-latest
@@ -55,7 +65,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: go.mod
+          # Go 1.26 gives the WebAssembly module 37 MB of initial memory; 1.27 gives 3.5 MB.
+          go-version: 1.27.5
       - name: build and test the in-process library
         working-directory: java
         run: |

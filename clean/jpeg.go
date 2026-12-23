@@ -235,7 +235,7 @@ func (st *jpegState) appSegmentICC(j *job, out []byte, marker byte, body []byte)
 func jpegScanEnd(data []byte, start int) int {
 	i := start
 	for i < len(data) {
-		i = nextFF(data, i)
+		i = nextScanCandidate(data, i)
 		if i+1 >= len(data) {
 			return len(data)
 		}

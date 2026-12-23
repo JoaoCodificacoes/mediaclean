@@ -23,38 +23,44 @@ type Format string
 
 // The formats handled in v0.2.0.
 const (
-	FormatJPEG Format = "JPEG"
-	FormatPNG  Format = "PNG"
-	FormatGIF  Format = "GIF"
-	FormatWebP Format = "WEBP"
-	FormatBMP  Format = "BMP"
-	FormatPNM  Format = "PNM"
-	FormatSVG  Format = "SVG"
-	FormatSVGZ Format = "SVGZ"
-	FormatMP4  Format = "MP4"
-	FormatMOV  Format = "MOV"
-	FormatM4A  Format = "M4A"
-	FormatM4V  Format = "M4V"
-	FormatM4B  Format = "M4B"
-	Format3GP  Format = "3GP"
-	FormatF4V  Format = "F4V"
-	FormatMP3  Format = "MP3"
-	FormatAAC  Format = "AAC"
-	FormatWAV  Format = "WAV"
-	FormatAVI  Format = "AVI"
-	FormatASF  Format = "ASF"
-	FormatAIFF Format = "AIFF"
-	FormatFLAC Format = "FLAC"
-	FormatZIP  Format = "ZIP"
-	FormatPDF  Format = "PDF"
-	FormatMKV  Format = "MKV"
-	FormatMKA  Format = "MKA"
-	FormatWebM Format = "WEBM"
-	FormatOGG  Format = "OGG"
-	FormatTIFF Format = "TIFF"
-	FormatPSD  Format = "PSD"
-	FormatHEIC Format = "HEIC"
-	FormatAVIF Format = "AVIF"
+	FormatJPEG    Format = "JPEG"
+	FormatPNG     Format = "PNG"
+	FormatGIF     Format = "GIF"
+	FormatWebP    Format = "WEBP"
+	FormatBMP     Format = "BMP"
+	FormatPNM     Format = "PNM"
+	FormatSVG     Format = "SVG"
+	FormatSVGZ    Format = "SVGZ"
+	FormatGZIP    Format = "GZIP"
+	FormatTARGZ   Format = "TAR.GZ"
+	FormatMP4     Format = "MP4"
+	FormatMOV     Format = "MOV"
+	FormatM4A     Format = "M4A"
+	FormatM4V     Format = "M4V"
+	FormatM4B     Format = "M4B"
+	Format3GP     Format = "3GP"
+	FormatF4V     Format = "F4V"
+	FormatMP3     Format = "MP3"
+	FormatAAC     Format = "AAC"
+	FormatWAV     Format = "WAV"
+	FormatAVI     Format = "AVI"
+	FormatASF     Format = "ASF"
+	FormatAIFF    Format = "AIFF"
+	FormatFLAC    Format = "FLAC"
+	FormatZIP     Format = "ZIP"
+	FormatTorrent Format = "TORRENT"
+	FormatTAR     Format = "TAR"
+	FormatXML     Format = "XML"
+	FormatCSS     Format = "CSS"
+	FormatPDF     Format = "PDF"
+	FormatMKV     Format = "MKV"
+	FormatMKA     Format = "MKA"
+	FormatWebM    Format = "WEBM"
+	FormatOGG     Format = "OGG"
+	FormatTIFF    Format = "TIFF"
+	FormatPSD     Format = "PSD"
+	FormatHEIC    Format = "HEIC"
+	FormatAVIF    Format = "AVIF"
 )
 
 // Kind says what a removed or kept item is. The values are stable: callers may
@@ -166,11 +172,15 @@ func Clean(ctx context.Context, data []byte, opts Options) (Result, error) {
 	if int64(len(data)) > o.MaxInputBytes {
 		return Result{}, fmt.Errorf("%w: input is %d bytes, limit is %d", ErrLimit, len(data), o.MaxInputBytes)
 	}
+	data, converted := decodeUTF16Text(data)
 	format, err := detect(data, o)
 	if err != nil {
 		return Result{}, err
 	}
 	j := newJob(ctx, o, format)
+	if converted {
+		j.keep(KindStructure, "UTF-16 text converted to UTF-8 (the encoding declaration is rewritten)", 1)
+	}
 	out, err := runFormat(j, data)
 	if err != nil {
 		return Result{}, err

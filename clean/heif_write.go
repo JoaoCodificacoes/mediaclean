@@ -140,7 +140,7 @@ func pitmBox(id uint32) []byte {
 	return fullBoxBytes("pitm", 1, 0, binary.BigEndian.AppendUint32(nil, id))
 }
 
-// ilocBox writes one extent per item. Version 0 is used when every item is in
+// ilocBox writes one extent per item that has data. Version 0 is used when every item is in
 // the file and ids fit 16 bits; version 1 adds construction methods; version 2
 // adds 32-bit ids.
 func (o *heifOut) ilocBox(offs map[uint32]uint64, offSize, lenSize int) ([]byte, error) {
@@ -171,6 +171,10 @@ func (o *heifOut) ilocBox(offs map[uint32]uint64, offSize, lenSize int) ([]byte,
 			b = binary.BigEndian.AppendUint16(b, uint16(it.it.method))
 		}
 		b = binary.BigEndian.AppendUint16(b, 0) // data reference index
+		if len(it.payload) == 0 {
+			b = binary.BigEndian.AppendUint16(b, 0) // identity item: no extent
+			continue
+		}
 		b = binary.BigEndian.AppendUint16(b, 1) // one extent
 		off := offs[id]
 		length := uint64(len(it.payload))

@@ -2,7 +2,6 @@ package clean
 
 import (
 	"bytes"
-	"compress/gzip"
 	"encoding/base64"
 	"encoding/xml"
 	"fmt"
@@ -54,6 +53,8 @@ var svgElementsRemoved = map[string]Kind{
 // cleaned with this package. Input that uses DTD entities or a non-UTF-8
 // encoding is refused.
 func cleanSVG(j *job, data []byte) ([]byte, error) {
+	// A UTF-8 byte order mark is not part of the document (see cleanXML).
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	// A custom property is written only when the output reads it with var().
 	// Dropping one can leave another unread, so the pass is repeated with the
 	// names the last output reads until that set stops changing. The first pass
@@ -96,35 +97,6 @@ func sameNames(a, b map[string]bool) bool {
 	return true
 }
 
-// cleanSVGZ decompresses, cleans and recompresses an SVGZ file. The gzip header
-// carries no name or time, so the output is the same for the same input.
-func cleanSVGZ(j *job, data []byte) ([]byte, error) {
-	zr, err := gzip.NewReader(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("%w: bad gzip header", ErrMalformed)
-	}
-	inner, err := io.ReadAll(io.LimitReader(zr, j.opts.MaxDecompressedBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("%w: bad gzip stream", ErrMalformed)
-	}
-	if int64(len(inner)) > j.opts.MaxDecompressedBytes {
-		return nil, fmt.Errorf("%w: decompressed size exceeds %d bytes", ErrLimit, j.opts.MaxDecompressedBytes)
-	}
-	clean, err := cleanSVG(j, inner)
-	if err != nil {
-		return nil, err
-	}
-	var buf bytes.Buffer
-	zw := gzip.NewWriter(&buf)
-	if _, err := zw.Write(clean); err != nil {
-		return nil, fmt.Errorf("%w: gzip write failed", ErrMalformed)
-	}
-	if err := zw.Close(); err != nil {
-		return nil, fmt.Errorf("%w: gzip write failed", ErrMalformed)
-	}
-	return buf.Bytes(), nil
-}
-
 // svgMark is an open element that was written. For a style element it keeps
 // the position where the element starts and its text, so the whole element can
 // be removed when the text holds an external reference.
@@ -137,14 +109,17 @@ type svgMark struct {
 // svgWriter holds the state of one SVG rewrite: the decoder, the output, the
 // namespace prefixes in scope and how deep the walk is.
 type svgWriter struct {
-	j      *job
-	dec    *xml.Decoder
-	out    bytes.Buffer
-	ns     []map[string]string // prefix to URL per open element
-	skip   int                 // depth inside a removed subtree; 0 when writing
-	depth  int
-	sawSVG bool
-	marks  []svgMark // one per written open element
+	j   *job
+	dec *xml.Decoder
+	out bytes.Buffer
+	// undeclared is set when a name uses a prefix that no open element declares
+	// (see xmlWriter.undeclared).
+	undeclared bool
+	ns         []map[string]string // prefix to URL per open element
+	skip       int                 // depth inside a removed subtree; 0 when writing
+	depth      int
+	sawSVG     bool
+	marks      []svgMark // one per written open element
 	// allVars and vars say which custom properties the CSS filter may keep
 	// (see cleanSVG).
 	allVars bool
@@ -188,6 +163,9 @@ func (w *svgWriter) run(data []byte) ([]byte, error) {
 	}
 	if !w.sawSVG {
 		return nil, fmt.Errorf("%w: SVG has no svg root element", ErrUnsupported)
+	}
+	if w.undeclared {
+		return nil, fmt.Errorf("%w: SVG uses a namespace prefix that no element declares", ErrMalformed)
 	}
 	return w.out.Bytes(), nil
 }
@@ -246,6 +224,9 @@ func (w *svgWriter) token(tok xml.Token) error {
 	case xml.ProcInst:
 		w.procInst(t)
 	case xml.Directive:
+		if err := checkDirective(string(t)); err != nil {
+			return err
+		}
 		if w.skip == 0 {
 			w.j.remove(KindStructure, "SVG DOCTYPE or directive", 1)
 		}
@@ -642,5 +623,6 @@ func (w *svgWriter) qname(n xml.Name) string {
 			}
 		}
 	}
+	w.undeclared = true
 	return n.Local
 }
