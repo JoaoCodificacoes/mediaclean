@@ -209,3 +209,61 @@ func TestEPUBGuideAndPageMapLinksCleaned(t *testing.T) {
 		t.Errorf("a relative guide reference was lost")
 	}
 }
+
+// Comments are removed from a JavaScript member and from an inline script of a
+// content document, and the code stays. A caption track would be kept as it is.
+func TestEPUBScriptCommentsRemoved(t *testing.T) {
+	files, order := epubTestFiles(t)
+	files["OEBPS/js/app.js"] = []byte("// " + canary + "-line\nvar a = 1; /* " + canary + "-block */ var s = \"// kept\";\n")
+	order = append(order, "OEBPS/js/app.js")
+	opf := string(files["OEBPS/content.opf"])
+	if !strings.Contains(opf, "</manifest>") {
+		t.Fatal("fixture OPF has no manifest end")
+	}
+	opf = strings.Replace(opf, "</manifest>", `<item id="js" href="js/app.js" media-type="text/javascript"/></manifest>`, 1)
+	files["OEBPS/content.opf"] = []byte(opf)
+	chap := strings.Replace(string(files["OEBPS/text/chap1.xhtml"]), "</body>",
+		"<script>// "+canary+"-inline\nvar b = 2;</script></body>", 1)
+	files["OEBPS/text/chap1.xhtml"] = []byte(chap)
+
+	members := unzipAll(t, mustClean(t, epubPackage(t, files, order), Options{}).Data)
+	js := string(members["OEBPS/js/app.js"])
+	if strings.Contains(js, canary) || !strings.Contains(js, "var a = 1") || !strings.Contains(js, `"// kept"`) {
+		t.Errorf("script member: comments not removed or code lost: %q", js)
+	}
+	out := string(members["OEBPS/text/chap1.xhtml"])
+	if strings.Contains(out, canary+"-inline") || !strings.Contains(out, "var b = 2") {
+		t.Errorf("inline script: comment not removed or code lost")
+	}
+}
+
+// The creator initials of an annotation are removed with the author, and an
+// element in an ODF namespace that the ODF schema does not define is removed
+// and reported, with its text.
+func TestODFAnnotationInitialsAndUndefinedElement(t *testing.T) {
+	files, order := odfTestFiles(t, odtMIME)
+	content := string(files["content.xml"])
+	const body = "Visible body text two."
+	if !strings.Contains(content, body) {
+		t.Fatal("fixture body changed")
+	}
+	content = strings.Replace(content, body,
+		body+"<text:nonexistent-element>"+canary+"-undef</text:nonexistent-element>", 1)
+	files["content.xml"] = []byte(content)
+
+	res := mustClean(t, odfPackage(t, files, order, false), Options{})
+	out := string(unzipAll(t, res.Data)["content.xml"])
+	if strings.Contains(out, "creator-initials") || strings.Contains(out, canary+"-init") {
+		t.Errorf("annotation initials were kept")
+	}
+	if strings.Contains(out, canary+"-undef") || strings.Contains(out, "nonexistent-element") {
+		t.Errorf("element not defined by the ODF schema was kept")
+	}
+	reported := false
+	for _, f := range res.Report.Removed {
+		reported = reported || strings.Contains(f.Location, "not defined by the ODF schema")
+	}
+	if !reported {
+		t.Errorf("undefined element not reported")
+	}
+}

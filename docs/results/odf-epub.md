@@ -19,7 +19,7 @@ content is real and the container is generated.
 | Format | Inputs | Cleaned | Refused | Content gate |
 |---|---|---|---|---|
 | ODF (ODT, ODS, ODP, ODG, OTT, OTS, OTP, OTG) | 35 | 32 | 3 | 32 PASS, 0 FAIL, 0 NOT CHECKED |
-| EPUB 2 and 3 | 49 | 47 | 2 | 47 PASS, 0 FAIL, 0 NOT CHECKED |
+| EPUB 2 and 3 | 49 | 48 | 1 | 48 PASS, 0 FAIL, 0 NOT CHECKED (content gate); script gate: see "Content gates" |
 
 The 35 ODF inputs come from three test-data packages (odfpy 1.4.1, ezodf 0.3.2, pyexcel-ods3 0.6.1),
 which contain 36 ODF/OT files in total. One input was not run in the gate; the difference is an
@@ -33,7 +33,10 @@ open item below.
 | ODF `emb_spreadsheet.odp` | An object picture in `ObjectReplacements/` is a format this package does not clean. A picture that cannot be cleaned refuses the document. |
 | ODF `nasty.odt` | Its DOCTYPE declares an entity that the content uses. Entities are never expanded, so the reference is malformed. |
 | EPUB `idpf-WCAG.epub` | Two package documents. This cleaner handles one. |
-| EPUB `idpf-cc-shared-culture.epub` | Contains a WebM video, which this package does not clean. |
+
+`idpf-cc-shared-culture.epub` was refused before the merge with main, because it holds a WebM video
+and the EPUB cleaner had no video cleaner for it. After the merge the Matroska and WebM cleaner from
+main cleans the video, and the book passes the content gate.
 
 Refused by rule, not by file: hidden sheets, rows, slides or text under RemoveHiddenContent (the
 corpus has none; speaker notes are kept and listed, as before), encrypted packages, DRM
@@ -117,9 +120,13 @@ corpus has none; speaker notes are kept and listed, as before), encrypted packag
   and link policies apply.
 - CSS members and the CSS of content documents: comments and disallowed references removed.
 - Images, audio and video: cleaned as files of their own; a failure refuses the book.
-- Scripts (`text/javascript`, `application/javascript`, `application/ecmascript`) and WebVTT captions
-  are kept byte for byte and listed as kept. Their comments are not removed: they are code and
-  captions, not markup this cleaner rewrites.
+- Scripts (`text/javascript`, `application/javascript`, `application/ecmascript`) and the script
+  elements of XHTML content documents: comments are removed by a small lexer (`clean/epub_jscomment.go`)
+  that keeps string, template and regular expression literals and tells a division from a regular
+  expression by the previous token. The cleaned scripts are checked with `node --check` (see the
+  script gate). WebVTT captions are kept byte for byte and listed as kept.
+- The OPF guide and the NCX page map take the link policy: a local target is removed and the element
+  kept. The page map itself is kept.
 - Fonts: kept byte for byte (re-keyed when obfuscated) and listed; their name tables are not cleaned.
 - Refused: `rights.xml`, any encryption other than the IDPF font scheme, two or more package
   documents, a manifest item missing from the archive, a media type this cleaner does not handle, an
@@ -141,6 +148,10 @@ EPUB: `scripts/gates/epub_content.py ORIGINAL CLEANED`. The spine is read in rea
   (`link_allowed`); the links the rule removes are counted and printed, not required to match.
 - spine images by decoded pixels.
 - epubcheck 4.2.6 (`--mode exp`): errors and fatal errors must not rise.
+
+EPUB script gate: `scripts/gates/epub_scripts.py ORIGINAL CLEANED`. Each JavaScript member and
+each script element of an XHTML or SVG content document is checked with `node --check`. A script
+that parsed before and fails after is a FAIL. Exit 0 PASS, 1 FAIL, 3 NOT CHECKED (no node).
 
 Known gate exclusion: SVG `title` and `desc` are removed and SVG `style` is minified by the existing
 SVG cleaner. The gate leaves those out of the text comparison, so SVG text is not fully checked.
@@ -169,6 +180,10 @@ Generator and checker: `adv/odf/mk.py` and `w.py` in the scratch area. Every pla
 | EPUB NCX `dtb:generator`, OPF `collection` | Removed |
 | EPUB manifest identifiers holding text | Generated and consistently referenced |
 | EPUB shared placeholder identifier | Replaced by a hash of the cleaned book; fonts re-keyed with it |
+| EPUB OPF guide and NCX page map with `file:///` targets | Link policy applied; a local target is removed, the element kept (test `TestEPUBGuideAndPageMapLinksCleaned`) |
+| EPUB JavaScript and inline script comments | Removed by the lexer; cleaned scripts checked with `node --check` (script gate) |
+| EPUB CSS comments in style attributes | Removed (found by the new policy test; was a leak before this round) |
+| EPUB conditional comments (`<!--[if ...]>`) | Removed with the other XML comments |
 
 Remaining in the adversarial samples, all kept and listed: the style display name, a user-field
 value, the document title, and a macro under `Basic/`. The EPUB sample has no remaining markers.
@@ -177,6 +192,19 @@ In the EPUB OPF, `dcterms:modified` keeps a `scheme` attribute that names the da
 
 Not done from the list: scripts and captions in EPUB are kept without cleaning, by design, and their
 comments stay.
+
+## Merge with main and the Java build
+
+The branch was merged with main (45ed840 at the time), which adds PDF, Matroska, Ogg, TIFF, PSD,
+HEIF and the in-process Java library. Conflicts were in `clean/clean.go`, `clean/format.go`,
+`clean/detect.go` and `scripts/gates/mutate.py`; both sides were kept. The detection fix from this
+family (`detectZIPPackage`) is kept in `clean/detect.go`.
+
+The Java build compiles the Go module to WebAssembly and then to JVM bytecode, one method per WASM
+function, with a size limit. The first build failed on `unicode.map.init.2`, which the `regexp`
+package pulls in. The CSS link policy used two regular expressions; they were replaced by a byte
+scanner (`cssLinkPolicy` in `clean/xml_policy.go`) with the same rules. `cd java && mvn -B verify`
+passes on the final code: BUILD SUCCESS, 36 tests.
 
 ## Tests, canaries and fuzzing
 
@@ -187,7 +215,9 @@ comments stay.
   Checked raw and inside every member.
 - Sweep (`clean/sweep_test.go`): every XML part of an ODF and an EPUB package gets an unknown
   namespace declaration, an unknown attribute, a `data-*` attribute, an unknown element with text, a
-  comment and a processing instruction, at the root and the first three elements. None may survive
+  comment and a processing instruction, at the root and the first three element starts. This covers
+  the root and the first levels of the tree, not every depth; deeper elements are covered only by the
+  policy tests. None may survive
   in the output.
 - Policy tests (`clean/policy_test.go`): the link rule table, the CSS rule, hidden content refused
   or kept, EPUB links, styles, identifiers and manifest ids, unreferenced pictures and kept display
@@ -206,7 +236,7 @@ Sensitive-looking tags read by exiftool (filesystem times excluded):
 | Set | Files | Before | After | What remains |
 |---|---|---|---|---|
 | ODF | 32 | 145 | 5 | `dc:title` and `dc:language`, kept by design |
-| EPUB | 47 | 445 | 232 | placeholder-form identifier, `dc:title`, `dc:language`, guide reference titles, language variants of titles, the `scheme` of `dcterms:modified` |
+| EPUB | 48 | 455 | 237 | placeholder-form identifier, `dc:title`, `dc:language`, guide reference titles, language variants of titles, the `scheme` of `dcterms:modified` |
 
 mat2 was not run: its pycairo dependency fails to import on the build machine
 (`cairo._cairo` missing), so mat2 gives no result. exiftool was used instead.
@@ -229,8 +259,9 @@ Hashes are of the files as downloaded. The licence column is what the source pac
 
 ## Run results
 
-- Mutations: `scripts/gates/mutate.py`, 86 mutations (the 13 from the earlier run, 12 for the new
-  policies, and the older families' entries). Run on the committed state; the summary is the last
+- Mutations: `scripts/gates/mutate.py`, 146 mutations after the merge with main (this family's
+  entries, including the script comment and guide link mutations, and the entries main added for the
+  other families). Run on the committed state; the summary is the last
   line of the run log. Results are filled in below once the run completes.
 - Fuzz: FuzzODFXML, FuzzODF and FuzzEPUB, 60 seconds each, GOMAXPROCS=2. Results are filled in below
   once the runs complete.
@@ -246,7 +277,11 @@ Hashes are of the files as downloaded. The licence column is what the source pac
   beyond that.
 - ODF `draw:name` values referred to by other attributes are kept; only unreferenced shape names are
   replaced.
-- EPUB: scripts and captions are kept without cleaning, and their comments stay.
+- EPUB scripts: the lexer is not a JavaScript parser. A template literal's `${...}` containing a
+  backtick is not handled. The script gate runs `node --check` on each script before and after; a
+  script that stops parsing is a FAIL, and a script that did not parse before is not counted.
+- EPUB captions (WebVTT) are kept without cleaning.
+- SVG scripts are handled by the SVG cleaner in the archive family, not by this package.
 - EPUB fonts keep their name tables, which can hold copyright and designer strings.
 - EPUB: one package document per book.
 - EPUB links: a root-relative link such as `/wiki/...` is removed, because the cleaner cannot tell a

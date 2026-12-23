@@ -693,13 +693,8 @@ func itoa(n int) string {
 // change with fixed placeholders. A value that is already the placeholder is
 // not reported again, so cleaning twice removes nothing the second time.
 func anonymise(j *job, where string, c *xnode) {
-	c.prune(func(x *xnode) bool {
-		if x.is(nsMeta, "creator-initials") {
-			j.remove(KindAuthor, where+" author initials (removed)", 1)
-			return true
-		}
-		return false
-	})
+	// Creator initials are not defined by the ODF schema for this element, so the
+	// schema check removes them before this point.
 	c.eachElem(func(e *xnode) {
 		if e.is(nsDC, "creator") && e.textContent() != odfAnonAuthor {
 			e.setText(odfAnonAuthor)
