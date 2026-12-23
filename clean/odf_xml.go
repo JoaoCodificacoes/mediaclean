@@ -14,25 +14,44 @@ const xmlMaxDepth = 256
 
 // Namespace URIs used by the OpenDocument and EPUB cleaners.
 const (
-	nsXML       = "http://www.w3.org/XML/1998/namespace"
-	nsXMLNS     = "http://www.w3.org/2000/xmlns/"
-	nsOffice    = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
-	nsMeta      = "urn:oasis:names:tc:opendocument:xmlns:meta:1.0"
-	nsDC        = "http://purl.org/dc/elements/1.1/"
-	nsConfig    = "urn:oasis:names:tc:opendocument:xmlns:config:1.0"
-	nsText      = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"
-	nsTable     = "urn:oasis:names:tc:opendocument:xmlns:table:1.0"
-	nsPresent   = "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"
-	nsScript    = "http://openoffice.org/2000/script"
-	nsManifest  = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
-	nsOPF       = "http://www.idpf.org/2007/opf"
-	nsXHTML     = "http://www.w3.org/1999/xhtml"
-	nsXMLEnc    = "http://www.w3.org/2001/04/xmlenc#"
-	nsOCF       = "urn:oasis:names:tc:opendocument:xmlns:container"
-	nsNCX       = "http://www.daisy.org/z3986/2005/ncx/"
-	nsSVG       = "http://www.w3.org/2000/svg"
-	nsIDPFEmbed = "http://www.idpf.org/2008/embedding"
-	nsDCTerms   = "http://purl.org/dc/terms/"
+	nsXML        = "http://www.w3.org/XML/1998/namespace"
+	nsXMLNS      = "http://www.w3.org/2000/xmlns/"
+	nsOffice     = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+	nsMeta       = "urn:oasis:names:tc:opendocument:xmlns:meta:1.0"
+	nsDC         = "http://purl.org/dc/elements/1.1/"
+	nsConfig     = "urn:oasis:names:tc:opendocument:xmlns:config:1.0"
+	nsText       = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+	nsTable      = "urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+	nsPresent    = "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"
+	nsScript     = "http://openoffice.org/2000/script"
+	nsManifest   = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
+	nsOPF        = "http://www.idpf.org/2007/opf"
+	nsXHTML      = "http://www.w3.org/1999/xhtml"
+	nsXMLEnc     = "http://www.w3.org/2001/04/xmlenc#"
+	nsOCF        = "urn:oasis:names:tc:opendocument:xmlns:container"
+	nsNCX        = "http://www.daisy.org/z3986/2005/ncx/"
+	nsSVG        = "http://www.w3.org/2000/svg"
+	nsIDPFEmbed  = "http://www.idpf.org/2008/embedding"
+	nsDCTerms    = "http://purl.org/dc/terms/"
+	nsXLink      = "http://www.w3.org/1999/xlink"
+	nsStyle      = "urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+	nsDraw       = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+	nsChart      = "urn:oasis:names:tc:opendocument:xmlns:chart:1.0"
+	nsDr3d       = "urn:oasis:names:tc:opendocument:xmlns:dr3d:1.0"
+	nsForm       = "urn:oasis:names:tc:opendocument:xmlns:form:1.0"
+	nsODFScript  = "urn:oasis:names:tc:opendocument:xmlns:script:1.0"
+	nsNumber     = "urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0"
+	nsAnim       = "urn:oasis:names:tc:opendocument:xmlns:animation:1.0"
+	nsSMILCompat = "urn:oasis:names:tc:opendocument:xmlns:smil-compatible:1.0"
+	nsSVGCompat  = "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
+	nsFO         = "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+	nsDB         = "urn:oasis:names:tc:opendocument:xmlns:database:1.0"
+	nsLOExt      = "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"
+	nsOOo2009    = "http://openoffice.org/2009/office"
+	nsOOo2004    = "http://openoffice.org/2004/office"
+	nsOPS        = "http://www.idpf.org/2007/ops"
+	nsSMIL       = "http://www.w3.org/ns/SMIL"
+	nsMathML     = "http://www.w3.org/1998/Math/MathML"
 )
 
 // xkind is the kind of one node of an XML tree.
@@ -425,4 +444,17 @@ func commonXMLClean(j *job, part string, root *xnode) {
 		}
 		return false
 	})
+}
+
+// setAttrFunc replaces the value of each attribute of e that matches ns and
+// local for which fn returns ok, and leaves the others alone.
+func (n *xnode) setAttrFunc(ns, local string, fn func(v string) (string, bool)) {
+	for i := range n.attrs {
+		if n.attrs[i].ns != ns || n.attrs[i].local != local {
+			continue
+		}
+		if nv, ok := fn(n.attrs[i].value); ok {
+			n.attrs[i].value = nv
+		}
+	}
 }

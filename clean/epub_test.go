@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -127,8 +128,12 @@ func TestEPUBPlantedRemoved(t *testing.T) {
 	if !strings.Contains(opf, "Test book") || !strings.Contains(opf, "<dc:language>en</dc:language>") {
 		t.Errorf("title or language lost from OPF")
 	}
-	if !strings.Contains(opf, "urn:mediaclean:anonymous") {
-		t.Errorf("identifier not replaced")
+	id := cleanedIdentifier(t, opf)
+	if id == "" {
+		t.Fatalf("identifier is not the content-derived mediaclean form")
+	}
+	if !strings.Contains(string(members["OEBPS/toc.ncx"]), id) {
+		t.Errorf("NCX dtb:uid does not carry the same identifier as the OPF")
 	}
 	if strings.Contains(opf, "scheme") {
 		t.Errorf("identifier scheme describes the old identifier and must go")
@@ -188,9 +193,10 @@ func TestEPUBObfuscatedFontRekeyed(t *testing.T) {
 	order = append(order, "META-INF/encryption.xml")
 	res := mustClean(t, epubPackage(t, files, order), Options{})
 	got := unzipAll(t, res.Data)["OEBPS/fonts/f1.otf"]
-	want := xorPrefixForTest(font, sha1Test("urn:mediaclean:anonymous"))
+	id := cleanedIdentifier(t, string(unzipAll(t, res.Data)["OEBPS/content.opf"]))
+	want := xorPrefixForTest(font, sha1Test(id))
 	if !bytes.Equal(got, want) {
-		t.Fatalf("font not re-obfuscated with the placeholder key")
+		t.Fatalf("font not re-obfuscated with the identifier of the cleaned book")
 	}
 	if bytes.Contains(res.Data, []byte("code.example.book-1")) {
 		t.Errorf("old identifier survives")
@@ -295,5 +301,31 @@ func TestStripCSSComments(t *testing.T) {
 		if strings.Join(strings.Fields(string(got)), " ") != strings.Join(strings.Fields(want), " ") {
 			t.Errorf("stripCSSComments(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// cleanedIdentifier returns the dc:identifier text of an OPF written by the
+// cleaner, or "" if it is not in the mediaclean form.
+func cleanedIdentifier(t testing.TB, opf string) string {
+	t.Helper()
+	m := regexp.MustCompile(`urn:mediaclean:[0-9a-f]{32}`).FindString(opf)
+	return m
+}
+
+// Two books with different content get different identifiers, so reading apps
+// that key the library on the identifier do not merge them. The same book
+// cleaned twice gets the same identifier.
+func TestEPUBIdentifierFromContent(t *testing.T) {
+	files, order := epubTestFiles(t)
+	a := unzipAll(t, mustClean(t, epubPackage(t, files, order), Options{}).Data)["OEBPS/content.opf"]
+	files["OEBPS/text/chap1.xhtml"] = []byte(strings.Replace(string(files["OEBPS/text/chap1.xhtml"]), "<p>", "<p>Another sentence. ", 1))
+	b := unzipAll(t, mustClean(t, epubPackage(t, files, order), Options{}).Data)["OEBPS/content.opf"]
+	ida, idb := cleanedIdentifier(t, string(a)), cleanedIdentifier(t, string(b))
+	if ida == "" || idb == "" || ida == idb {
+		t.Fatalf("identifiers %q and %q must be distinct content-derived values", ida, idb)
+	}
+	again := unzipAll(t, mustClean(t, epubPackage(t, files, order), Options{}).Data)["OEBPS/content.opf"]
+	if cleanedIdentifier(t, string(again)) != idb {
+		t.Errorf("identifier of the same book changed between runs")
 	}
 }

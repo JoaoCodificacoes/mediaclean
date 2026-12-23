@@ -3,11 +3,13 @@ package clean
 import (
 	"bytes"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"net/url"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -24,15 +26,37 @@ const (
 	epubObfuscatedPrefix = 1040
 )
 
+// epubCtx is what the members of one book share: the identifier the book is
+// written with, and the members of the archive.
+type epubCtx struct {
+	id    string
+	names map[string]bool
+}
+
 // cleanEPUB cleans an EPUB 2 or EPUB 3 package. The package document keeps
 // only the metadata the specification requires (identifier, title, language
-// and the modified date), and the identifier is replaced with a fixed
-// placeholder everywhere it appears, including in the NCX and in the key of
-// obfuscated fonts, which are re-obfuscated. Content documents are cleaned as
+// and the modified date). The identifier is not a shared placeholder: it is a
+// hash of the cleaned book, so two books never share a library key. The book is
+// cleaned once with a placeholder, the hash is taken over that output, and the
+// book is cleaned again with the hash as its identifier. The identifier is
+// written everywhere it appears, including the NCX and the key of obfuscated
+// fonts, which are re-obfuscated with it. Content documents are cleaned as
 // XML, their images and media are cleaned as files of their own, and any
 // member that is not listed in the manifest is removed. DRM (rights.xml, or
 // encryption.xml that encrypts more than the IDPF font scheme) refuses the book.
 func cleanEPUB(j *job, data []byte) ([]byte, error) {
+	first := newJob(j.ctx, j.opts, j.format)
+	first.depth = j.depth
+	pass, err := cleanEPUBPass(first, data, epubPlaceholderID)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(pass)
+	return cleanEPUBPass(j, data, "urn:mediaclean:"+hex.EncodeToString(sum[:16]))
+}
+
+// cleanEPUBPass cleans the book with the given identifier.
+func cleanEPUBPass(j *job, data []byte, id string) ([]byte, error) {
 	arc, err := parseZIP(j, data)
 	if err != nil {
 		return nil, err
@@ -68,6 +92,10 @@ func cleanEPUB(j *job, data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	ctx := &epubCtx{id: id, names: make(map[string]bool, len(mem))}
+	for _, m := range mem {
+		ctx.names[m.name] = true
+	}
 	opf, err := epubParseMember(j, mem[oi])
 	if err != nil {
 		return nil, err
@@ -91,7 +119,7 @@ func cleanEPUB(j *job, data []byte) ([]byte, error) {
 		if oldKey, err = epubOldFontKey(j, oldID, mem, byName, fonts); err != nil {
 			return nil, err
 		}
-		newKey = epubFontKey(epubPlaceholderID)
+		newKey = epubFontKey(id)
 	}
 
 	// Manifest items, by full path in the archive.
@@ -115,7 +143,9 @@ func cleanEPUB(j *job, data []byte) ([]byte, error) {
 	}
 
 	commonXMLClean(j, opfPath, opf)
-	epubCleanOPF(j, opfPath, pkg, ident)
+	xmlNamespacePolicy(j, opfPath, opf)
+	epubRenameManifestIDs(j, opfPath, pkg)
+	epubCleanOPF(j, opfPath, pkg, ident, id)
 	opfOut := serializeXML(opf)
 
 	kept := map[string]bool{"mimetype": true, "META-INF/container.xml": true, opfPath: true}
@@ -136,7 +166,7 @@ func cleanEPUB(j *job, data []byte) ([]byte, error) {
 			j.remove(KindStructure, "directory entry "+name, 1)
 			continue
 		}
-		o, keep, err := epubMemberOut(j, m, opfPath, opfOut, role, fonts, oldKey, newKey, kept)
+		o, keep, err := epubMemberOut(j, m, opfPath, opfOut, role, fonts, oldKey, newKey, kept, ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -160,7 +190,7 @@ func cleanEPUB(j *job, data []byte) ([]byte, error) {
 // epubMemberOut decides and produces one member. keep is false for a member
 // that is removed; the reason is in the report.
 func epubMemberOut(j *job, m zipMember, opfPath string, opfOut []byte, role map[string]string,
-	fonts map[string]bool, oldKey, newKey []byte, kept map[string]bool) (zipOut, bool, error) {
+	fonts map[string]bool, oldKey, newKey []byte, kept map[string]bool, ctx *epubCtx) (zipOut, bool, error) {
 	name := m.name
 	switch {
 	case name == "mimetype":
@@ -178,6 +208,7 @@ func epubMemberOut(j *job, m zipMember, opfPath string, opfOut []byte, role map[
 			return zipOut{}, false, fmt.Errorf("%s: %w", name, err)
 		}
 		commonXMLClean(j, name, root)
+		xmlNamespacePolicy(j, name, root)
 		o, err := zipOutFor(m, serializeXML(root))
 		return o, err == nil, err
 	case name == "META-INF/encryption.xml":
@@ -194,12 +225,12 @@ func epubMemberOut(j *job, m zipMember, opfPath string, opfOut []byte, role map[
 		j.remove(KindUnknownBlock, "unlisted member "+name, 1)
 		return zipOut{}, false, nil
 	}
-	o, err := epubContentOut(j, m, mt, fonts[name], oldKey, newKey)
+	o, err := epubContentOut(j, m, mt, fonts[name], oldKey, newKey, ctx)
 	return o, err == nil, err
 }
 
 // epubContentOut cleans one manifest item by its media type.
-func epubContentOut(j *job, m zipMember, mt string, obfuscated bool, oldKey, newKey []byte) (zipOut, error) {
+func epubContentOut(j *job, m zipMember, mt string, obfuscated bool, oldKey, newKey []byte, ctx *epubCtx) (zipOut, error) {
 	name := m.name
 	switch {
 	case obfuscated:
@@ -221,7 +252,7 @@ func epubContentOut(j *job, m zipMember, mt string, obfuscated bool, oldKey, new
 		if err != nil {
 			return zipOut{}, fmt.Errorf("%s: %w", name, err)
 		}
-		epubCleanNCX(j, name, root)
+		epubCleanNCX(j, name, root, ctx.id)
 		return zipOutFor(m, serializeXML(root))
 	case mt == "image/svg+xml":
 		plain, err := epubInflate(j, m)
@@ -264,13 +295,14 @@ func epubContentOut(j *job, m zipMember, mt string, obfuscated bool, oldKey, new
 		if n > 0 {
 			j.remove(KindComment, fmt.Sprintf("CSS comments: %s (%d)", name, n), n)
 		}
+		cleaned, _ = cssLinkPolicy(j, name, cleaned, linkRules{dir: path.Dir(name), pkg: ctx.names})
 		return zipOutFor(m, cleaned)
 	case epubIsXMLType(mt):
 		plain, err := epubInflate(j, m)
 		if err != nil {
 			return zipOut{}, err
 		}
-		cleaned, err := cleanEPUBXML(j, name, plain, mt)
+		cleaned, err := cleanEPUBXML(j, name, plain, mt, ctx)
 		if err != nil {
 			return zipOut{}, err
 		}
@@ -408,7 +440,14 @@ func epubIdentifier(pkg *xnode, uid string) *xnode {
 // epubCleanOPF keeps the required metadata of the package document and
 // replaces the identifier and modified date with the placeholders. The caller
 // has already removed comments and other top-level nodes.
-func epubCleanOPF(j *job, name string, pkg, ident *xnode) {
+func epubCleanOPF(j *job, name string, pkg, ident *xnode, id string) {
+	pkg.prune(func(c *xnode) bool {
+		if c.is(nsOPF, "collection") {
+			j.remove(KindProvenance, name+": collection (series or grouping metadata)", 1)
+			return true
+		}
+		return false
+	})
 	md := pkg.child(nsOPF, "metadata")
 	if md == nil {
 		return
@@ -419,8 +458,8 @@ func epubCleanOPF(j *job, name string, pkg, ident *xnode) {
 		}
 		switch {
 		case c == ident:
-			if c.textContent() != epubPlaceholderID {
-				c.setText(epubPlaceholderID)
+			if c.textContent() != id {
+				c.setText(id)
 				j.remove(KindProvenance, name+": identifier replaced with a placeholder", 1)
 			}
 			// The scheme (for example ISBN or URI) describes the old identifier.
@@ -496,8 +535,9 @@ func firstNonEmpty(a, b string) string {
 
 // epubCleanNCX keeps the NCX head entries the specification names, sets the
 // dtb:uid to the placeholder, and drops the author and navigation information.
-func epubCleanNCX(j *job, name string, root *xnode) {
+func epubCleanNCX(j *job, name string, root *xnode, id string) {
 	commonXMLClean(j, name, root)
+	xmlNamespacePolicy(j, name, root)
 	doc := root.docElement()
 	if doc == nil {
 		return
@@ -509,11 +549,15 @@ func epubCleanNCX(j *job, name string, root *xnode) {
 			}
 			nm, _ := c.attrVal("", "name")
 			if nm == "dtb:uid" {
-				if v, _ := c.attrVal("", "content"); v != epubPlaceholderID {
-					c.setAttrValue("", "content", epubPlaceholderID)
+				if v, _ := c.attrVal("", "content"); v != id {
+					c.setAttrValue("", "content", id)
 					j.remove(KindProvenance, name+": NCX identifier replaced", 1)
 				}
 				return false
+			}
+			if nm == "dtb:generator" {
+				j.remove(KindSoftware, name+": NCX generator", 1)
+				return true
 			}
 			if strings.HasPrefix(nm, "dtb:") {
 				return false
@@ -539,7 +583,7 @@ func epubCleanNCX(j *job, name string, root *xnode) {
 // DOCTYPE is replaced with the HTML5 form, so the DTD (and any entity it
 // declares) is never needed and never fetched. Head metadata that names an
 // author or a generator is removed.
-func cleanEPUBXML(j *job, name string, plain []byte, mt string) ([]byte, error) {
+func cleanEPUBXML(j *job, name string, plain []byte, mt string, ctx *epubCtx) ([]byte, error) {
 	root, err := parseXML(j, plain)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
@@ -565,10 +609,108 @@ func cleanEPUBXML(j *job, name string, plain []byte, mt string) ([]byte, error) 
 		}
 		return false
 	})
+	xmlNamespacePolicy(j, name, root)
+	lr := linkRules{dir: path.Dir(name), pkg: ctx.names}
+	xmlLinkPolicy(j, name, root, lr)
+	epubCleanStyles(j, name, root, lr)
 	if doc := root.docElement(); doc != nil && (doc.local == "html" && (doc.ns == nsXHTML || doc.ns == "")) {
 		epubCleanHead(j, name, doc)
 	}
 	return serializeXML(root), nil
+}
+
+// epubCleanStyles applies the comment and link policies to the CSS of a content
+// document: the text of style elements and the style attributes.
+func epubCleanStyles(j *job, name string, root *xnode, lr linkRules) {
+	root.eachElem(func(e *xnode) {
+		if e.local == "style" && (e.ns == nsXHTML || e.ns == nsSVG || e.ns == "") {
+			for _, c := range e.kids {
+				if c.kind != xText {
+					continue
+				}
+				cleaned, n := stripCSSComments([]byte(c.text))
+				if n > 0 {
+					j.remove(KindComment, fmt.Sprintf("CSS comments in %s (%d)", name, n), n)
+				}
+				out, _ := cssLinkPolicy(j, name, cleaned, lr)
+				c.text = string(out)
+			}
+		}
+		for i := range e.attrs {
+			if e.attrs[i].ns == "" && e.attrs[i].local == "style" {
+				out, _ := cssLinkPolicy(j, name, []byte(e.attrs[i].value), lr)
+				e.attrs[i].value = string(out)
+			}
+		}
+	})
+}
+
+// epubRenameManifestIDs gives the manifest items generated identifiers, in
+// document order, and updates every reference to them (idref, fallback,
+// media-overlay and the refines of metadata). A manifest id can hold text, such
+// as a title or a file name; the generated ones do not. An identifier already
+// used elsewhere in the package document is skipped.
+func epubRenameManifestIDs(j *job, name string, pkg *xnode) {
+	man := pkg.child(nsOPF, "manifest")
+	if man == nil {
+		return
+	}
+	used := map[string]bool{}
+	pkg.eachElem(func(e *xnode) {
+		if e.is(nsOPF, "item") {
+			return
+		}
+		if v, ok := e.attrVal("", "id"); ok {
+			used[v] = true
+		}
+	})
+	ids := map[string]string{}
+	renamed := 0
+	next := 1
+	for _, e := range man.kids {
+		if !e.is(nsOPF, "item") {
+			continue
+		}
+		old, ok := e.attrVal("", "id")
+		if !ok {
+			continue
+		}
+		var nid string
+		for {
+			nid = "item" + strconv.Itoa(next)
+			next++
+			if !used[nid] {
+				break
+			}
+		}
+		ids[old] = nid
+		if old != nid {
+			renamed++
+		}
+		e.setAttrFunc("", "id", func(string) (string, bool) { return nid, true })
+	}
+	changed := 0
+	pkg.eachElem(func(e *xnode) {
+		for _, attr := range []string{"idref", "fallback", "media-overlay"} {
+			e.setAttrFunc("", attr, func(v string) (string, bool) {
+				if nv, ok := ids[v]; ok && nv != v {
+					changed++
+					return nv, true
+				}
+				return "", false
+			})
+		}
+		e.setAttrFunc("", "refines", func(v string) (string, bool) {
+			if nv, ok := ids[strings.TrimPrefix(v, "#")]; ok && "#"+nv != v {
+				changed++
+				return "#" + nv, true
+			}
+			return "", false
+		})
+	})
+	if renamed+changed > 0 {
+		j.remove(KindStructure, name+": manifest identifiers replaced with generated ones", renamed+changed)
+	}
 }
 
 // isHTML5Doctype reports whether a directive is exactly "DOCTYPE html".

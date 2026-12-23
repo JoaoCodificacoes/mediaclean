@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"path"
+	"strconv"
 	"strings"
 )
 
@@ -101,7 +102,43 @@ func cleanODF(j *job, data []byte) ([]byte, error) {
 		parts = append(parts, om)
 	}
 
-	// Manifest entries for members that were removed go too.
+	if !kept["content.xml"] {
+		return nil, fmt.Errorf("%w: OpenDocument content.xml is missing or not listed", ErrMalformed)
+	}
+
+	// The XML parts are written first, because they name the pictures they
+	// use. A picture that no part refers to is removed and reported.
+	ctx := &odfCtx{pkg: map[string]bool{}, refs: map[string]bool{}}
+	for _, m := range mem {
+		ctx.pkg[m.name] = true
+	}
+	outs := map[string]zipOut{}
+	for _, p := range parts {
+		if !p.keep || isODFPicture(p.m.name) || p.m.name == "META-INF/manifest.xml" {
+			continue
+		}
+		o, err := odfWriteMember(j, p, ctx)
+		if err != nil {
+			return nil, err
+		}
+		outs[p.m.name] = o
+	}
+	for _, p := range parts {
+		if !p.keep || !isODFPicture(p.m.name) {
+			continue
+		}
+		if !ctx.refs[p.m.name] {
+			kept[p.m.name] = false
+			j.remove(KindUnknownBlock, "unreferenced picture "+p.m.name, 1)
+			continue
+		}
+		o, err := odfWriteMember(j, p, ctx)
+		if err != nil {
+			return nil, err
+		}
+		outs[p.m.name] = o
+	}
+	// The manifest is pruned once the kept members are known.
 	man.prune(func(c *xnode) bool {
 		if !c.is(nsManifest, "file-entry") {
 			return false
@@ -113,27 +150,18 @@ func cleanODF(j *job, data []byte) ([]byte, error) {
 		j.remove(KindStructure, "manifest entry for removed member "+full, 1)
 		return true
 	})
-	manOut := serializeXML(man)
-	if !kept["content.xml"] {
-		return nil, fmt.Errorf("%w: OpenDocument content.xml is missing or not listed", ErrMalformed)
+	manOut, err := zipOutFor(mem[manIdx], serializeXML(man))
+	if err != nil {
+		return nil, err
 	}
+	outs["META-INF/manifest.xml"] = manOut
 
 	var out []zipOut
 	for _, p := range parts {
-		if !p.keep {
+		if !kept[p.m.name] {
 			continue
 		}
-		o, err := odfWriteMember(j, p)
-		if err != nil {
-			return nil, err
-		}
-		if p.m.name == "META-INF/manifest.xml" {
-			o, err = zipOutFor(p.m, manOut)
-			if err != nil {
-				return nil, err
-			}
-		}
-		out = append(out, o)
+		out = append(out, outs[p.m.name])
 	}
 	reportZIPMembersSet(j, mem)
 	if len(arc.comment) > 0 {
@@ -265,13 +293,10 @@ func isODFPart(name, base string) bool {
 // odfWriteMember returns the bytes of a kept member: pictures are cleaned as
 // files of their own, XML parts are rewritten, and everything else (macros,
 // the mimetype) is copied as it is.
-func odfWriteMember(j *job, p odfMember) (zipOut, error) {
+func odfWriteMember(j *job, p odfMember, ctx *odfCtx) (zipOut, error) {
 	m := p.m
 	if m.name == "mimetype" {
 		return zipOut{m: m, data: m.data, crc: m.crc, csize: m.csize, usize: m.usize}, nil
-	}
-	if m.name == "META-INF/manifest.xml" {
-		return zipOut{}, nil
 	}
 	plain, err := zipInflate(j, m)
 	if err != nil {
@@ -290,7 +315,7 @@ func odfWriteMember(j *job, p odfMember) (zipOut, error) {
 		mergeMemberReport(j, m.name, sub.report())
 		return zipOutFor(m, cleaned)
 	case isODFPart(m.name, base):
-		cleaned, err := cleanODFPart(j, m.name, plain)
+		cleaned, err := cleanODFPart(j, m.name, plain, ctx)
 		if err != nil {
 			return zipOut{}, err
 		}
@@ -328,8 +353,15 @@ func reportZIPMembersSet(j *job, mem []zipMember) {
 	}
 }
 
+// odfCtx is what the parts of one package share: the members of the package,
+// and the members the parts refer to (filled in as the parts are written).
+type odfCtx struct {
+	pkg  map[string]bool
+	refs map[string]bool
+}
+
 // cleanODFPart rewrites one XML part of an OpenDocument package.
-func cleanODFPart(j *job, name string, plain []byte) ([]byte, error) {
+func cleanODFPart(j *job, name string, plain []byte, ctx *odfCtx) ([]byte, error) {
 	root, err := parseXML(j, plain)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
@@ -344,6 +376,8 @@ func cleanODFPart(j *job, name string, plain []byte) ([]byte, error) {
 		}
 	}
 	commonXMLClean(j, name, root)
+	xmlNamespacePolicy(j, name, root)
+	xmlLinkPolicy(j, name, root, linkRules{dir: path.Dir(name), pkg: ctx.pkg, refs: ctx.refs})
 	dropRSIDs(j, name, root)
 	switch path.Base(name) {
 	case "meta.xml":
@@ -351,7 +385,9 @@ func cleanODFPart(j *job, name string, plain []byte) ([]byte, error) {
 	case "settings.xml":
 		cleanODFSettings(j, name, doc)
 	default:
-		cleanODFBody(j, name, doc)
+		if err := cleanODFBody(j, name, doc); err != nil {
+			return nil, err
+		}
 	}
 	return serializeXML(root), nil
 }
@@ -477,10 +513,22 @@ func isASCIILetter(c byte) bool {
 // tracked changes keep their text but lose their authors and dates. With
 // RemoveHiddenContent they are removed, with the speaker notes, macros and
 // event bindings.
-func cleanODFBody(j *job, part string, root *xnode) {
+func cleanODFBody(j *job, part string, root *xnode) error {
 	hidden := j.opts.RemoveHiddenContent
+	if err := odfHiddenContent(j, part, root, hidden); err != nil {
+		return err
+	}
+	renameShapes(j, part, root)
+	root.eachElem(func(e *xnode) {
+		if v, ok := e.attrVal(nsStyle, "display-name"); ok {
+			j.keep(KindUserData, part+": style display name kept (listed): "+v, 1)
+		}
+	})
 	root.prune(func(c *xnode) bool {
 		switch {
+		case c.is(nsOffice, "dde-source"), c.is(nsTable, "dde-connection-decls"), c.is(nsTable, "dde-link"):
+			j.remove(KindStructure, part+": DDE link to another application removed", 1)
+			return true
 		case c.is(nsOffice, "annotation"), c.is(nsOffice, "annotation-end"):
 			if hidden {
 				j.remove(KindComment, part+": annotation", 1)
@@ -518,12 +566,105 @@ func cleanODFBody(j *job, part string, root *xnode) {
 		}
 		return false
 	})
+	return nil
+}
+
+// odfHiddenContent finds the hidden sheets, rows, slides and text of a part.
+// With RemoveHiddenContent the file is refused, because removing hidden content
+// is not implemented for these: the cleaner never reports success while such
+// content stays. Without it, each kind is listed as kept.
+func odfHiddenContent(j *job, part string, root *xnode, hidden bool) error {
+	found := map[string]int{}
+	var order []string
+	add := func(what string) {
+		if found[what] == 0 {
+			order = append(order, what)
+		}
+		found[what]++
+	}
+	root.eachElem(func(e *xnode) {
+		if v, ok := e.attrVal(nsTable, "display"); ok && e.is(nsTable, "table") && v == "false" {
+			add("hidden sheet")
+		}
+		if v, ok := e.attrVal(nsTable, "visibility"); ok && (v == "collapse" || v == "filter") {
+			add("hidden rows or columns")
+		}
+		if v, ok := e.attrVal(nsPresent, "visibility"); ok && v == "hidden" {
+			add("hidden slide or shape")
+		}
+		if v, ok := e.attrVal(nsText, "display"); ok && v == "none" {
+			add("hidden text")
+		}
+	})
+	if len(order) == 0 {
+		return nil
+	}
+	if hidden {
+		return fmt.Errorf("%w: %s contains %s, which RemoveHiddenContent cannot remove; the file is refused", ErrUnsupported, part, strings.Join(order, ", "))
+	}
+	for _, what := range order {
+		j.keep(KindHidden, part+": "+what+" kept (RemoveHiddenContent is off)", found[what])
+	}
+	return nil
+}
+
+// renameShapes replaces the drawing shape names of a part with generated names
+// in document order, and points the fragment links of the part at the new
+// names. The names are shown nowhere, but they can say what a document contains.
+func renameShapes(j *job, part string, root *xnode) {
+	names := map[string]string{}
+	n := 0
+	root.eachElem(func(e *xnode) {
+		if v, ok := e.attrVal(nsDraw, "name"); ok {
+			n++
+			if _, seen := names[v]; !seen {
+				names[v] = "obj" + itoa(n)
+			}
+		}
+	})
+	if n == 0 {
+		return
+	}
+	changed := 0
+	root.eachElem(func(e *xnode) {
+		e.setAttrFunc(nsDraw, "name", func(v string) (string, bool) {
+			nv := names[v]
+			if nv != v {
+				changed++
+			}
+			return nv, nv != ""
+		})
+		e.setAttrFunc(nsXLink, "href", func(v string) (string, bool) {
+			if !strings.HasPrefix(v, "#") {
+				return "", false
+			}
+			if nv, ok := names[v[1:]]; ok {
+				return "#" + nv, true
+			}
+			return "", false
+		})
+	})
+	if changed > 0 {
+		j.remove(KindUserData, part+": shape names replaced with generated names", changed)
+	}
+}
+
+// itoa formats a non-negative number in decimal.
+func itoa(n int) string {
+	return strconv.Itoa(n)
 }
 
 // anonymise replaces the author and date children of a comment or tracked
 // change with fixed placeholders. A value that is already the placeholder is
 // not reported again, so cleaning twice removes nothing the second time.
 func anonymise(j *job, where string, c *xnode) {
+	c.prune(func(x *xnode) bool {
+		if x.is(nsMeta, "creator-initials") {
+			j.remove(KindAuthor, where+" author initials (removed)", 1)
+			return true
+		}
+		return false
+	})
 	c.eachElem(func(e *xnode) {
 		if e.is(nsDC, "creator") && e.textContent() != odfAnonAuthor {
 			e.setText(odfAnonAuthor)
