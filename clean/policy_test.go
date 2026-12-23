@@ -321,3 +321,22 @@ func TestEPUBVocabularyInXHTML(t *testing.T) {
 		}
 	}
 }
+
+// An SVG content document in the package keeps its reference to a picture the
+// package holds, and loses a reference to an external file.
+func TestEPUBSVGKeepsPackagePictures(t *testing.T) {
+	files, order := epubTestFiles(t)
+	files["OEBPS/img/pic.svg"] = []byte(`<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="10" height="10"><image xlink:href="pic.png" width="10" height="10"/><image xlink:href="https://example.invalid/x.png" width="1" height="1"/></svg>`)
+	order = append(order, "OEBPS/img/pic.svg")
+	opf := string(files["OEBPS/content.opf"])
+	opf = strings.Replace(opf, "</manifest>", `<item id="pic-svg" href="img/pic.svg" media-type="image/svg+xml"/></manifest>`, 1)
+	files["OEBPS/content.opf"] = []byte(opf)
+	members := unzipAll(t, mustClean(t, epubPackage(t, files, order), Options{}).Data)
+	out := string(members["OEBPS/img/pic.svg"])
+	if !strings.Contains(out, `xlink:href="pic.png"`) {
+		t.Errorf("SVG lost its reference to a package picture: %s", out)
+	}
+	if strings.Contains(out, "example.invalid") {
+		t.Errorf("SVG kept an external reference: %s", out)
+	}
+}

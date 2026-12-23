@@ -451,7 +451,7 @@ func fixMetaFields(j *job, part string, doc *xnode) {
 		}, func(a xattr) {
 			j.remove(KindAuthor, part+": stored "+a.local+" of a document-property field", 1)
 		})
-		e.setAttrValue(nsText, "fixed", "true")
+		e.setOrAddAttr(nsText, "fixed", "true")
 	})
 	if n > 0 {
 		j.keep(KindUserData, part+": document-property fields kept as their shown text (text:fixed)", n)

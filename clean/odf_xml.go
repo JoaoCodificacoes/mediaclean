@@ -341,6 +341,22 @@ func (n *xnode) setAttrValue(ns, local, value string) {
 	}
 }
 
+// setOrAddAttr sets an attribute in ns, adding it when it is absent. The added
+// attribute takes the element's own prefix, which is bound to ns in the file.
+func (n *xnode) setOrAddAttr(ns, local, value string) {
+	for i := range n.attrs {
+		if n.attrs[i].ns == ns && n.attrs[i].local == local {
+			n.attrs[i].value = value
+			return
+		}
+	}
+	prefix, _, ok := strings.Cut(n.name, ":")
+	if !ok {
+		return
+	}
+	n.attrs = append(n.attrs, xattr{name: prefix + ":" + local, ns: ns, local: local, value: value})
+}
+
 // child returns the first element child with the given namespace and name, or nil.
 func (n *xnode) child(ns, local string) *xnode {
 	for _, c := range n.kids {

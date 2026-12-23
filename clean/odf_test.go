@@ -382,7 +382,7 @@ func TestODFMimetypeRules(t *testing.T) {
 // value (a copy of the metadata) is removed.
 func TestODFMetadataFieldFixed(t *testing.T) {
 	files, order := odfTestFiles(t, odtMIME)
-	files["styles.xml"] = []byte(`<?xml version="1.0"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"><office:master-styles><style:master-page><style:footer><text:p><text:modification-date style:data-style-name="N75" text:date-value="2022-03-04" text:fixed="false">04.03.2022</text:modification-date></text:p></style:footer></style:master-page></office:master-styles></office:document-styles>`)
+	files["styles.xml"] = []byte(`<?xml version="1.0"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"><office:master-styles><style:master-page><style:footer><text:p><text:modification-date style:data-style-name="N75" text:date-value="2022-03-04">04.03.2022</text:modification-date></text:p></style:footer></style:master-page></office:master-styles></office:document-styles>`)
 	res, err := Clean(context.Background(), odfPackage(t, files, order, false), Options{})
 	if err != nil {
 		t.Fatalf("clean: %v", err)
@@ -401,4 +401,23 @@ func TestODFTitleFieldAllowed(t *testing.T) {
 	files, order := odfTestFiles(t, odtMIME)
 	files["styles.xml"] = []byte(`<?xml version="1.0"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:master-styles><style:master-page xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"><style:footer><text:p><text:title/></text:p></style:footer></style:master-page></office:master-styles></office:document-styles>`)
 	mustClean(t, odfPackage(t, files, order, false), Options{})
+}
+
+// A bookmark reference is a cross-reference field; the schema lists it, so it is
+// kept with its shown text.
+func TestODFBookmarkRefKept(t *testing.T) {
+	files, order := odfTestFiles(t, odtMIME)
+	content := string(files["content.xml"])
+	const body = "Visible body text two."
+	if !strings.Contains(content, body) {
+		t.Fatal("fixture body changed")
+	}
+	content = strings.Replace(content, body,
+		body+`<text:bookmark-ref text:reference-format="text" text:ref-name="ref1">Shown reference</text:bookmark-ref>`, 1)
+	files["content.xml"] = []byte(content)
+	res := mustClean(t, odfPackage(t, files, order, false), Options{})
+	out := string(unzipAll(t, res.Data)["content.xml"])
+	if !strings.Contains(out, "bookmark-ref") || !strings.Contains(out, "Shown reference") {
+		t.Errorf("bookmark reference or its shown text was removed")
+	}
 }
