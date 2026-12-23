@@ -29,54 +29,41 @@ import (
 // psdKeepLayerKeys are the layer-level tagged blocks that keep the picture or its
 // structure. Blocks not in this list or in psdKeepGlobalKeys are removed and
 // reported as unknown.
-var psdKeepLayerKeys = map[string]bool{
-	"luni": true, "lyid": true, "lsct": true, "lsdk": true, "lclr": true,
-	"lfx2": true, "lrFX": true, "lfxs": true, "cinf": true, "clbl": true,
-	"infx": true, "knko": true, "lspf": true, "lnsr": true, "FMsk": true,
-	"iOpa": true, "blnc": true, "brst": true, "tsly": true, "vmsk": true,
-	"vsms": true, "vogk": true, "vstk": true, "vscg": true, "vsCg": true,
-	"SoCo": true, "GdFl": true, "PtFl": true, "TySh": true, "Txt2": true,
-	"shpa": true, "pxsd": true, "Lr16": true, "Lr32": true, "LMsk": true,
-	"Mt16": true, "Mt32": true, "Mtrn": true, "Alph": true, "FXid": true,
-	"FEid": true, "fxrp": true, "artb": true, "artd": true, "abdd": true,
-	"sn2P": true, "post": true, "levl": true, "curv": true, "brit": true,
-	"hue ": true, "hue2": true, "mixr": true, "nvrt": true, "selc": true,
-	"phfl": true, "thrs": true, "grdm": true, "blwh": true, "expA": true,
-	"Patt": true, "Pat2": true, "Pat3": true, "lmgm": true, "ffxi": true,
-	"clrL": true, "vibA": true,
-}
+var psdKeepLayerKeys = keySet([]string{
+	"luni", "lyid", "lsct", "lsdk", "lclr", "lfx2", "lrFX", "lfxs", "cinf", "clbl", "infx",
+	"knko", "lspf", "lnsr", "FMsk", "iOpa", "blnc", "brst", "tsly", "vmsk", "vsms", "vogk",
+	"vstk", "vscg", "vsCg", "SoCo", "GdFl", "PtFl", "TySh", "Txt2", "shpa", "pxsd", "Lr16",
+	"Lr32", "LMsk", "Mt16", "Mt32", "Mtrn", "Alph", "FXid", "FEid", "fxrp", "artb", "artd",
+	"abdd", "sn2P", "post", "levl", "curv", "brit", "hue ", "hue2", "mixr", "nvrt", "selc",
+	"phfl", "thrs", "grdm", "blwh", "expA", "Patt", "Pat2", "Pat3", "lmgm", "ffxi", "clrL",
+	"vibA",
+})
 
 // psdKeepGlobalKeys are the document-level tagged blocks kept. Layer-level keys
 // are accepted at the document level too, because Photoshop writes some there.
-var psdKeepGlobalKeys = map[string]bool{
-	"Patt": true, "Pat2": true, "Pat3": true, "Lr16": true, "Lr32": true,
-	"lmgm": true, "artb": true, "artd": true, "abdd": true, "GdFl": true,
-	"pxsd": true, "sn2P": true, "FMsk": true, "Mt16": true, "Mt32": true,
-	"Mtrn": true, "Alph": true, "LMsk": true, "lyid": true, "lfx2": true,
-	"lrFX": true, "lfxs": true, "vmsk": true, "vstk": true, "vogk": true,
-	"vscg": true, "vsCg": true, "tsly": true, "brst": true, "blnc": true,
-	"iOpa": true, "levl": true, "curv": true, "brit": true, "hue ": true,
-	"hue2": true, "mixr": true, "nvrt": true, "selc": true, "phfl": true,
-	"thrs": true, "grdm": true, "blwh": true, "post": true, "expA": true,
-	"ffxi": true, "FXid": true, "FEid": true, "fxrp": true, "shpa": true,
-	"knko": true, "infx": true, "lsct": true, "lsdk": true, "lclr": true,
-	"cinf": true, "clbl": true, "lspf": true, "lnsr": true, "SoCo": true,
-	"PtFl": true, "Txt2": true, "TySh": true, "luni": true,
-}
+var psdKeepGlobalKeys = keySet([]string{
+	"Patt", "Pat2", "Pat3", "Lr16", "Lr32", "lmgm", "artb", "artd", "abdd", "GdFl", "pxsd",
+	"sn2P", "FMsk", "Mt16", "Mt32", "Mtrn", "Alph", "LMsk", "lyid", "lfx2", "lrFX", "lfxs",
+	"vmsk", "vstk", "vogk", "vscg", "vsCg", "tsly", "brst", "blnc", "iOpa", "levl", "curv",
+	"brit", "hue ", "hue2", "mixr", "nvrt", "selc", "phfl", "thrs", "grdm", "blwh", "post",
+	"expA", "ffxi", "FXid", "FEid", "fxrp", "shpa", "knko", "infx", "lsct", "lsdk", "lclr",
+	"cinf", "clbl", "lspf", "lnsr", "SoCo", "PtFl", "Txt2", "TySh", "luni",
+})
 
 // psdLinkedKeys are the linked-file blocks. They name files and paths and may
 // carry an embedded copy of a file, so they are removed and reported.
-var psdLinkedKeys = map[string]bool{"lnkD": true, "lnk2": true, "lnk3": true, "lnkE": true}
+var psdLinkedKeys = keySet([]string{"lnkD", "lnk2", "lnk3", "lnkE"})
 
 // psdRefusedKeys are smart objects and placed layers. Their embedded documents
 // would need the same clean, applied recursively, so the file is refused.
-var psdRefusedKeys = map[string]bool{"SoLd": true, "PlLd": true, "SoLE": true, "CgEd": true}
+var psdRefusedKeys = keySet([]string{"SoLd", "PlLd", "SoLE", "CgEd"})
 
 // psdBigKeys are the tagged blocks whose length is 8 bytes in a PSB file. The
 // list is the one the reference reader (psd-tools) uses for PSB.
-var psdBigKeys = map[string]bool{
-	"LMsk": true, "Lr16": true, "Lr32": true, "Layr": true, "Mt16": true, "Mt32": true, "Mtrn": true, "Alph": true, "FMsk": true, "lnk2": true, "lnk3": true, "lnkE": true, "FXid": true, "FEid": true, "FELS": true, "PxSD": true, "pths": true, "extd": true, "extn": true, "cinf": true, "artd": true,
-}
+var psdBigKeys = keySet([]string{
+	"LMsk", "Lr16", "Lr32", "Layr", "Mt16", "Mt32", "Mtrn", "Alph", "FMsk", "lnk2", "lnk3",
+	"lnkE", "FXid", "FEid", "FELS", "PxSD", "pths", "extd", "extn", "cinf", "artd",
+})
 
 // psdHeader is the file header.
 type psdHeader struct {
@@ -761,14 +748,28 @@ func psdVersionInfo(data []byte) ([]byte, bool) {
 	return append(out, data[pos:pos+4]...), true
 }
 
-// psdFixedSize lists image resources whose length is fixed by the specification.
-// Extra bytes past the fixed size are removed and reported.
-var psdFixedSize = map[uint16]int{
-	1005: 16, // resolution info
-	1024: 2,  // layer state
-	1037: 4,  // global angle
-	1049: 4,  // global altitude
+// psdFixedRow is one fixed length: image resource id must be size bytes.
+type psdFixedRow struct {
+	id   uint16
+	size int
 }
+
+// psdFixedRows are the fixed-size resources. Extra bytes past the size are removed.
+var psdFixedRows = []psdFixedRow{
+	{1005, 16}, // resolution info
+	{1024, 2},  // layer state
+	{1037, 4},  // global angle
+	{1049, 4},  // global altitude
+}
+
+// psdFixedSize maps each fixed-size resource id to its length. Built from the rows.
+var psdFixedSize = func() map[uint16]int {
+	m := make(map[uint16]int, len(psdFixedRows))
+	for _, r := range psdFixedRows {
+		m[r.id] = r.size
+	}
+	return m
+}()
 
 // keepText records a kept item that holds user text. The text is in the report
 // only when Options.IncludeValues is set, as for layer names.
@@ -817,4 +818,14 @@ func psdZipEnd(j *job, b []byte, h psdHeader) (int, error) {
 		return 0, fmt.Errorf("%w: merged image ZIP stream does not end cleanly", ErrMalformed)
 	}
 	return len(b) - br.Len(), nil
+}
+
+// keySet builds a set from a list of keys. Tables are written as lists, because
+// a large map literal compiles to one oversized initialiser.
+func keySet[K comparable](keys []K) map[K]bool {
+	m := make(map[K]bool, len(keys))
+	for _, k := range keys {
+		m[k] = true
+	}
+	return m
 }
