@@ -185,6 +185,12 @@ func (p *ooxPlan) cleanXMLPart(name string) ([]byte, error) {
 // elements or attributes from unknown namespaces. It anonymises author names.
 func (p *ooxPlan) commonRules(root *xmlNode, t *ooxTally) error {
 	editTree(root, func(e *xmlNode) xmlEdit {
+		// An element with no namespace is not part of any schema we know. The
+		// root may have none (a VML drawing's root is <xml>), so it is kept.
+		if e != root && e.space == "" {
+			t.add(true, KindUnknownBlock, "element without a namespace", 1)
+			return xmlDrop
+		}
 		if e.space != "" && !ooxKnownNS[e.space] {
 			t.add(true, KindUnknownBlock, "element from unknown namespace "+e.space, 1)
 			return xmlDrop

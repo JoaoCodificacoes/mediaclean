@@ -936,3 +936,15 @@ func TestOOXMLSmartArtDrawingIsKept(t *testing.T) {
 		t.Error("cached SmartArt shape text was dropped")
 	}
 }
+
+// TestOOXMLElementWithoutNamespaceIsDropped: an element outside every namespace
+// is not in any schema the cleaner knows, so it is dropped and reported rather
+// than copied through.
+func TestOOXMLElementWithoutNamespaceIsDropped(t *testing.T) {
+	p, ov := docxParts()
+	p.put("word/document.xml", xmlDecl+`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Body</w:t></w:r><loose>NOSPACE7731</loose></w:p></w:body></w:document>`)
+	res := mustClean(t, p.finish(ov), Options{})
+	if bytes.Contains(readPkg(t, res.Data)["word/document.xml"], []byte("NOSPACE7731")) {
+		t.Error("element without a namespace was copied through")
+	}
+}
