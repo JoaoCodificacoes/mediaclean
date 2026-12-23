@@ -13,7 +13,8 @@ What a viewer shows is compared: libheif (heif-convert) applies irot and imir
 and nothing else. Exif orientation is informational in HEIF and AVIF, so it is
 not applied to either side; a cleaned file must display exactly as the source.
 
-Needs heif-convert (libheif), heif-info and Pillow. A missing tool is reported
+Needs Pillow and pillow-heif (the primary item, through libheif), heif-convert
+for AVIF and heif-info. A missing tool is reported
 as NOT CHECKED, never as a pass.
 """
 import glob
@@ -25,8 +26,18 @@ import tempfile
 
 from PIL import Image
 
-def decode(path, tmp):
-    """Decode the primary picture with heif-convert. Returns (image, error)."""
+def decode_pillow(path):
+    """Decode the primary picture with pillow-heif (libheif). Raises on failure."""
+    import pillow_heif  # optional; a missing module falls back to heif-convert
+    pillow_heif.register_heif_opener()
+    img = Image.open(path)
+    img.load()
+    return img.convert("RGBA")
+
+
+def decode_convert(path, tmp):
+    """Decode with heif-convert. It writes every visible top-level image, so the
+    output counts as the primary only when it wrote exactly one image."""
     prefix = os.path.join(tmp, "d")
     for old in glob.glob(prefix + "*"):
         os.remove(old)
@@ -39,44 +50,39 @@ def decode(path, tmp):
     if r.returncode != 0 or not outs:
         lines = (r.stderr or r.stdout).strip().splitlines()
         return None, (lines[-1] if lines else "no output")
+    if len(outs) != 1:
+        return None, "ambiguous primary: heif-convert wrote %d images" % len(outs)
     return Image.open(outs[0]).convert("RGBA"), ""
 
 
-def has_transforms(path):
-    """True when the file has irot or imir in its primary picture.
+def decode(path, tmp, use=None):
+    """Decode the primary picture. Returns (image, decoder, error).
 
-    Used only to report which case was checked. heif-info lists the
-    transformations of the primary picture; if it cannot say, the box names
-    are searched instead.
+    pillow-heif is tried first: it returns the item named by pitm, with irot and
+    imir applied. When it cannot decode the file (AVIF, where its wheel has no
+    AV1 decoder) heif-convert is used. use pins the decoder, so that the source
+    and the cleaned file are decoded the same way.
     """
-    try:
-        r = subprocess.run(["heif-info", path], capture_output=True, text=True, timeout=60)
-        lines = r.stdout.splitlines()
-        if r.returncode == 0 and "transformations:" in lines:
-            block = lines[lines.index("transformations:") + 1:]
-            kinds = []
-            for line in block:
-                if not line.startswith("  "):
-                    break
-                kinds.append(line.strip())
-            return any(k.startswith("angle") or k.startswith("mirror") for k in kinds)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    with open(path, "rb") as f:
-        data = f.read()
-    return b"irot" in data or b"imir" in data
+    if use in (None, "pillow"):
+        try:
+            return decode_pillow(path), "pillow", ""
+        except Exception as e:  # any failure: the next decoder is tried
+            if use == "pillow":
+                return None, "pillow", str(e).splitlines()[0][:200] if str(e) else type(e).__name__
+    img, err = decode_convert(path, tmp)
+    return img, "heif-convert", err
 
 
 def check(src, out):
     """Compare the decoded pixels of src and out. Returns a verdict string."""
     tmp = tempfile.mkdtemp()
     try:
-        a, err = decode(src, tmp)
+        a, dec, err = decode(src, tmp)
         if a is None:
             return "NOT CHECKED (source decoder: %s)" % err
-        b, err = decode(out, tmp)
+        b, _, err = decode(out, tmp, use=dec)
         if b is None:
-            return "FAIL (output does not decode: %s)" % err
+            return "FAIL (output does not decode with %s: %s)" % (dec, err)
         if a.size != b.size:
             return "FAIL size %s vs %s" % (a.size, b.size)
         return "PASS" if a.tobytes() == b.tobytes() else "FAIL pixels differ"
