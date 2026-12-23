@@ -42,6 +42,10 @@ func runFormat(j *job, data []byte) ([]byte, error) {
 		return cleanMatroska(j, data)
 	case FormatOGG:
 		return cleanOgg(j, data)
+	case FormatTIFF:
+		return cleanTIFF(j, data)
+	case FormatPSD:
+		return cleanPSD(j, data)
 	}
 	return nil, fmt.Errorf("%w: no cleaner for %q", ErrUnsupported, j.format)
 }

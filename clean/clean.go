@@ -49,6 +49,8 @@ const (
 	FormatMKA  Format = "MKA"
 	FormatWebM Format = "WEBM"
 	FormatOGG  Format = "OGG"
+	FormatTIFF Format = "TIFF"
+	FormatPSD  Format = "PSD"
 )
 
 // Kind says what a removed or kept item is. The values are stable: callers may
