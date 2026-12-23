@@ -340,20 +340,32 @@ Hashes are of the files as downloaded. The licence column is what the source pac
 | PyPI sdist pyexcel-ods3 0.6.1 | 53740fc9bc6e91e43cdc0ee4f557bb3b252d8493d34f2c11d26a93c53cfebc2e | not recorded | New BSD (LICENSE in the sdist) |
 | OASIS ODF 1.2 RELAX NG schema (`v1.2/os`) | not recorded | 450728 | OASIS copyright notice in the file; used only to generate the name table |
 
-## Run results (final commit)
+## Run results (commit 84da8e8)
 
-- Content gates: ODF 32 PASS, 0 FAIL, 0 NOT CHECKED. EPUB 48 PASS, 0 FAIL; `idpf-WCAG.epub` refused.
-  The EPUB gate removed 32 local or external links in total, as the link policy intends.
-- Script gate (`scripts/gates/epub_scripts.py`): 40 scripts in the 48 cleaned books, all still parse;
-  none failed to parse before cleaning either.
-- Mutations (`scripts/gates/mutate.py`): 145 mutations, 145 CAUGHT, 0 SURVIVED, 0 NOT APPLIED,
-  0 BUILD BROKEN. The list has this family's entries and the entries main added for the other
-  families. The run found three real gaps, each now covered by a test: EPUB script
-  comments, an undefined ODF element, and five patterns that no longer matched after refactors.
-- Java build: `cd java && mvn -B verify`: BUILD SUCCESS, 36 tests, 0 failures.
-- Go tests: `go test ./...` passes.
-- Fuzz (60 seconds each, GOMAXPROCS=2): FuzzODFXML, FuzzODF and FuzzEPUB, all exit 0, no failing
-  inputs written under `testdata`.
+- Content gates: ODF 33 PASS, 0 FAIL (2 refused by rule). EPUB 48 PASS, 0 FAIL (1 refused:
+  `idpf-WCAG.epub`, two package documents).
+- Render gate (`odf_content.py`): 33 of 33 cleaned ODF files render identically in text and pixels.
+- Package link gate (`package_links.py`): 33 of 33 ODF files and 48 of 48 EPUB books PASS, each with
+  exit code 0.
+- Active-content gate (`active_content.py`): 33 ODF and 48 EPUB outputs with exit code 0. The original
+  EPUB books held remote targets in 26 books; the cleaned books hold none.
+- Script gate (`epub_scripts.py`): all 48 books pass, each with exit code 0.
+- Mutations (`scripts/gates/mutate.py`, own files, `MUTATE_PATHS=clean/odf,clean/epub,clean/xml_policy.go,clean/svg.go,clean/job.go`):
+  52 selected. 50 CAUGHT (10 of them rerun alone after the batch run showed build failures that did
+  not reproduce on an idle machine). 2 SURVIVED: the OPF and the NCX element vocabulary checks. On every
+  input tried, the earlier cleaning stages already remove the same elements and attributes, so the
+  mutation changes nothing observable; the vocabulary check is kept as a second layer. Not checked: the
+  rest of the mutation list (other families) was not run in this pass.
+- Java build: `cd java && mvn -B -q verify` exits 0 on 84da8e8. The Java format list was regenerated from
+  the Go constant order (ODF and EPUB added), because the format test compares them.
+- Go tests: `go test ./...` passes; no `regexp` or `unicode` import in non-test code of `clean/`.
+- Fuzz (fuzz binary built with `-fuzz=Fuzz`, three 60-second runs per target, fresh cache):
+  - FuzzODFXML: 3 runs, coverage-guided, about 260,000 to 345,000 executions each, no failing input.
+  - FuzzODF and FuzzEPUB: NOT ESTABLISHED. Each run exited 0 but executed only 2 to 7 inputs in
+    60 seconds, so these targets did not run in a useful way. The same stall appears at commit 29e89a3
+    (before the changes in this branch) and in FuzzPDF, another family, so it is not caused by
+    the changes in this branch. Random mutations of the two seeds (about 12,000 in total, run directly without the
+    fuzz engine) finished in milliseconds each, and no hang was reproduced. The cause is not found.
 
 ## Known limits and what is not done
 
