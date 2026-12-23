@@ -1,8 +1,11 @@
 package clean
 
 import (
+	"bytes"
+	"compress/zlib"
 	"encoding/binary"
 	"fmt"
+	"io"
 )
 
 // PSD and PSB cleaner (Adobe Photoshop File Formats). The file is read section
@@ -26,54 +29,41 @@ import (
 // psdKeepLayerKeys are the layer-level tagged blocks that keep the picture or its
 // structure. Blocks not in this list or in psdKeepGlobalKeys are removed and
 // reported as unknown.
-var psdKeepLayerKeys = map[string]bool{
-	"luni": true, "lyid": true, "lsct": true, "lsdk": true, "lclr": true,
-	"lfx2": true, "lrFX": true, "lfxs": true, "cinf": true, "clbl": true,
-	"infx": true, "knko": true, "lspf": true, "lnsr": true, "FMsk": true,
-	"iOpa": true, "blnc": true, "brst": true, "tsly": true, "vmsk": true,
-	"vsms": true, "vogk": true, "vstk": true, "vscg": true, "vsCg": true,
-	"SoCo": true, "GdFl": true, "PtFl": true, "TySh": true, "Txt2": true,
-	"shpa": true, "pxsd": true, "Lr16": true, "Lr32": true, "LMsk": true,
-	"Mt16": true, "Mt32": true, "Mtrn": true, "Alph": true, "FXid": true,
-	"FEid": true, "fxrp": true, "artb": true, "artd": true, "abdd": true,
-	"sn2P": true, "post": true, "levl": true, "curv": true, "brit": true,
-	"hue ": true, "hue2": true, "mixr": true, "nvrt": true, "selc": true,
-	"phfl": true, "thrs": true, "grdm": true, "blwh": true, "expA": true,
-	"Patt": true, "Pat2": true, "Pat3": true, "lmgm": true, "ffxi": true,
-	"clrL": true, "vibA": true,
-}
+var psdKeepLayerKeys = keySet([]string{
+	"luni", "lyid", "lsct", "lsdk", "lclr", "lfx2", "lrFX", "lfxs", "cinf", "clbl", "infx",
+	"knko", "lspf", "lnsr", "FMsk", "iOpa", "blnc", "brst", "tsly", "vmsk", "vsms", "vogk",
+	"vstk", "vscg", "vsCg", "SoCo", "GdFl", "PtFl", "TySh", "Txt2", "shpa", "pxsd", "Lr16",
+	"Lr32", "LMsk", "Mt16", "Mt32", "Mtrn", "Alph", "FXid", "FEid", "fxrp", "artb", "artd",
+	"abdd", "sn2P", "post", "levl", "curv", "brit", "hue ", "hue2", "mixr", "nvrt", "selc",
+	"phfl", "thrs", "grdm", "blwh", "expA", "Patt", "Pat2", "Pat3", "lmgm", "ffxi", "clrL",
+	"vibA",
+})
 
 // psdKeepGlobalKeys are the document-level tagged blocks kept. Layer-level keys
 // are accepted at the document level too, because Photoshop writes some there.
-var psdKeepGlobalKeys = map[string]bool{
-	"Patt": true, "Pat2": true, "Pat3": true, "Lr16": true, "Lr32": true,
-	"lmgm": true, "artb": true, "artd": true, "abdd": true, "GdFl": true,
-	"pxsd": true, "sn2P": true, "FMsk": true, "Mt16": true, "Mt32": true,
-	"Mtrn": true, "Alph": true, "LMsk": true, "lyid": true, "lfx2": true,
-	"lrFX": true, "lfxs": true, "vmsk": true, "vstk": true, "vogk": true,
-	"vscg": true, "vsCg": true, "tsly": true, "brst": true, "blnc": true,
-	"iOpa": true, "levl": true, "curv": true, "brit": true, "hue ": true,
-	"hue2": true, "mixr": true, "nvrt": true, "selc": true, "phfl": true,
-	"thrs": true, "grdm": true, "blwh": true, "post": true, "expA": true,
-	"ffxi": true, "FXid": true, "FEid": true, "fxrp": true, "shpa": true,
-	"knko": true, "infx": true, "lsct": true, "lsdk": true, "lclr": true,
-	"cinf": true, "clbl": true, "lspf": true, "lnsr": true, "SoCo": true,
-	"PtFl": true, "Txt2": true, "TySh": true, "luni": true,
-}
+var psdKeepGlobalKeys = keySet([]string{
+	"Patt", "Pat2", "Pat3", "Lr16", "Lr32", "lmgm", "artb", "artd", "abdd", "GdFl", "pxsd",
+	"sn2P", "FMsk", "Mt16", "Mt32", "Mtrn", "Alph", "LMsk", "lyid", "lfx2", "lrFX", "lfxs",
+	"vmsk", "vstk", "vogk", "vscg", "vsCg", "tsly", "brst", "blnc", "iOpa", "levl", "curv",
+	"brit", "hue ", "hue2", "mixr", "nvrt", "selc", "phfl", "thrs", "grdm", "blwh", "post",
+	"expA", "ffxi", "FXid", "FEid", "fxrp", "shpa", "knko", "infx", "lsct", "lsdk", "lclr",
+	"cinf", "clbl", "lspf", "lnsr", "SoCo", "PtFl", "Txt2", "TySh", "luni",
+})
 
 // psdLinkedKeys are the linked-file blocks. They name files and paths and may
 // carry an embedded copy of a file, so they are removed and reported.
-var psdLinkedKeys = map[string]bool{"lnkD": true, "lnk2": true, "lnk3": true, "lnkE": true}
+var psdLinkedKeys = keySet([]string{"lnkD", "lnk2", "lnk3", "lnkE"})
 
 // psdRefusedKeys are smart objects and placed layers. Their embedded documents
 // would need the same clean, applied recursively, so the file is refused.
-var psdRefusedKeys = map[string]bool{"SoLd": true, "PlLd": true, "SoLE": true, "CgEd": true}
+var psdRefusedKeys = keySet([]string{"SoLd", "PlLd", "SoLE", "CgEd"})
 
 // psdBigKeys are the tagged blocks whose length is 8 bytes in a PSB file. The
 // list is the one the reference reader (psd-tools) uses for PSB.
-var psdBigKeys = map[string]bool{
-	"LMsk": true, "Lr16": true, "Lr32": true, "Layr": true, "Mt16": true, "Mt32": true, "Mtrn": true, "Alph": true, "FMsk": true, "lnk2": true, "lnk3": true, "lnkE": true, "FXid": true, "FEid": true, "FELS": true, "PxSD": true, "pths": true, "extd": true, "extn": true, "cinf": true, "artd": true,
-}
+var psdBigKeys = keySet([]string{
+	"LMsk", "Lr16", "Lr32", "Layr", "Mt16", "Mt32", "Mtrn", "Alph", "FMsk", "lnk2", "lnk3",
+	"lnkE", "FXid", "FEid", "FELS", "PxSD", "pths", "extd", "extn", "cinf", "artd",
+})
 
 // psdHeader is the file header.
 type psdHeader struct {
@@ -266,7 +256,16 @@ func cleanPSDResources(j *job, body []byte) ([]byte, error) {
 		}
 		out = append(out, "8BIM"...)
 		out = binary.BigEndian.AppendUint16(out, id)
-		out = append(out, body[namePos:next]...)
+		// The resource's own name is emptied, except for saved paths, whose name is the path name.
+		if id >= 2000 && id <= 2997 {
+			out = append(out, body[namePos:next]...)
+			j.keepText(KindUserData, where+" saved path name", psdPascalText(body[namePos:next]))
+		} else {
+			if next-namePos > 2 {
+				j.remove(KindUserData, where+" resource name", 1)
+			}
+			out = append(out, 0, 0)
+		}
 		out = binary.BigEndian.AppendUint32(out, uint32(len(kept)))
 		out = append(out, kept...)
 		if len(kept)%2 == 1 {
@@ -279,6 +278,15 @@ func cleanPSDResources(j *job, body []byte) ([]byte, error) {
 // psdResource decides one image resource. It returns the bytes to keep, or nil
 // when the block is removed (and the removal is reported).
 func psdResource(j *job, id uint16, data []byte, where string) ([]byte, error) {
+	if want, ok := psdFixedSize[id]; ok {
+		if len(data) < want {
+			return nil, fmt.Errorf("%w: %s is shorter than its %d bytes", ErrMalformed, where, want)
+		}
+		if extra := len(data) - want; extra > 0 {
+			j.remove(KindTrailing, where+" bytes past its fixed size", extra)
+			data = data[:want]
+		}
+	}
 	switch {
 	case id == 1039: // ICC profile
 		if j.opts.DropColorProfile {
@@ -340,7 +348,12 @@ func psdResource(j *job, id uint16, data []byte, where string) ([]byte, error) {
 	case id == 1011 || id == 1013 || id == 1016 || id == 1080 || id == 1083:
 		j.remove(KindStructure, where+" print or count information", 1)
 		return nil, nil
-	case id == 1005 || id == 1006 || id == 1007 || id == 1024 || id == 1026 ||
+	case id == 2999 || id == 1006 || id == 1045:
+		// Clipping path name (2999), alpha channel names (1006) and identifiers (1045):
+		// user text, kept and listed.
+		j.keepText(KindUserData, where+" name text", psdPascalText(data))
+		return data, nil
+	case id == 1005 || id == 1007 || id == 1024 || id == 1026 ||
 		id == 1032 || id == 1037 || id == 1038 || id == 1041 || id == 1042 ||
 		id == 1043 || id == 1045 || id == 1046 || id == 1047 || id == 1049 ||
 		id == 1053 || id == 1062 || id == 1064 || id == 1069 || id == 1077 ||
@@ -406,7 +419,13 @@ func cleanPSDLayerMask(j *job, body []byte, h psdHeader) ([]byte, error) {
 		if err := psdCheckBlockKey(j, key, "document"); err != nil {
 			return nil, err
 		}
-		if !psdKeepGlobalKeys[key] && !psdKeepLayerKeys[key] || psdLinkedKeys[key] {
+		if psdLinkedKeys[key] && psdIsEmbedded(blk) {
+			cleaned, err := psdCleanLinked(j, blk, "document "+key)
+			if err != nil {
+				return nil, err
+			}
+			blk = cleaned
+		} else if psdLinkedKeys[key] || !psdKeepGlobalKeys[key] && !psdKeepLayerKeys[key] {
 			psdDropBlock(j, key, "document")
 			continue
 		}
@@ -623,7 +642,13 @@ func cleanPSDLayerExtra(j *job, extra []byte, h psdHeader, layer int) ([]byte, e
 		if err := psdCheckBlockKey(j, key, fmt.Sprintf("layer %d", layer)); err != nil {
 			return nil, err
 		}
-		if !psdKeepLayerKeys[key] || psdLinkedKeys[key] || key == "shmd" {
+		if psdLinkedKeys[key] && psdIsEmbedded(blk) {
+			cleaned, err := psdCleanLinked(j, blk, fmt.Sprintf("layer %d %s", layer, key))
+			if err != nil {
+				return nil, err
+			}
+			blk = cleaned
+		} else if psdLinkedKeys[key] || !psdKeepLayerKeys[key] || key == "shmd" {
 			psdDropBlock(j, key, fmt.Sprintf("layer %d", layer))
 			continue
 		}
@@ -677,9 +702,17 @@ func cleanPSDImage(j *job, data []byte, h psdHeader) ([]byte, error) {
 			return nil, fmt.Errorf("%w: merged image rows run past the end of the file", ErrMalformed)
 		}
 		size = tableEnd + int(sum)
-	case 2, 3: // ZIP, with or without prediction: no length of its own
-		j.keep(KindStructure, "merged image is ZIP-compressed: copied to the end of the file, length not checked", 1)
-		return data, nil
+	case 2, 3: // ZIP, with or without prediction: the stream ends where inflating ends
+		size, err := psdZipEnd(j, data[2:], h)
+		if err != nil {
+			return nil, err
+		}
+		size += 2
+		if trailing := len(data) - size; trailing > 0 {
+			j.remove(KindTrailing, "bytes after the ZIP-compressed merged image", trailing)
+		}
+		j.keep(KindStructure, "merged image data copied unchanged (ZIP stream)", 1)
+		return data[:size], nil
 	default:
 		return nil, fmt.Errorf("%w: merged image compression %d", ErrUnsupported, comp)
 	}
@@ -725,4 +758,86 @@ func psdVersionInfo(data []byte) ([]byte, bool) {
 	out = binary.BigEndian.AppendUint32(out, 0)
 	out = binary.BigEndian.AppendUint32(out, 0)
 	return append(out, data[pos:pos+4]...), true
+}
+
+// psdFixedRow is one fixed length: image resource id must be size bytes.
+type psdFixedRow struct {
+	id   uint16
+	size int
+}
+
+// psdFixedRows are the fixed-size resources. Extra bytes past the size are removed.
+var psdFixedRows = []psdFixedRow{
+	{1005, 16}, // resolution info
+	{1024, 2},  // layer state
+	{1037, 4},  // global angle
+	{1049, 4},  // global altitude
+}
+
+// psdFixedSize maps each fixed-size resource id to its length. Built from the rows.
+var psdFixedSize = func() map[uint16]int {
+	m := make(map[uint16]int, len(psdFixedRows))
+	for _, r := range psdFixedRows {
+		m[r.id] = r.size
+	}
+	return m
+}()
+
+// keepText records a kept item that holds user text. The text is in the report
+// only when Options.IncludeValues is set, as for layer names.
+func (j *job) keepText(kind Kind, location string, text string) {
+	f := Finding{Kind: kind, Location: location, Count: 1}
+	if j.opts.IncludeValues {
+		f.Value = text
+	}
+	j.addKept(f)
+}
+
+// psdPascalText returns the text of a Pascal string field, for the report.
+func psdPascalText(field []byte) string {
+	if len(field) == 0 {
+		return ""
+	}
+	n := int(field[0])
+	if n > len(field)-1 {
+		n = len(field) - 1
+	}
+	return string(field[1 : 1+n])
+}
+
+// psdZipEnd inflates the zlib stream at the start of b and returns its length in
+// bytes. The decoded size is known from the header (prediction does not change
+// it), so the stream is read to that size and then to its end, which includes
+// the checksum. The decoder reads one byte at a time from the reader, so the
+// bytes it did not use are the ones after the stream. Decoded bytes are counted
+// against the job's decompression budget and not stored.
+func psdZipEnd(j *job, b []byte, h psdHeader) (int, error) {
+	rowBits := h.width * h.depth
+	row := (rowBits + 7) / 8
+	total := row * h.height * h.channels
+	if err := j.addDecompressed(int64(total)); err != nil {
+		return 0, err
+	}
+	br := bytes.NewReader(b)
+	zr, err := zlib.NewReader(br)
+	if err != nil {
+		return 0, fmt.Errorf("%w: merged image ZIP stream: %v", ErrMalformed, err)
+	}
+	if _, err := io.CopyN(io.Discard, zr, int64(total)); err != nil {
+		return 0, fmt.Errorf("%w: merged image ZIP stream is shorter than the image", ErrMalformed)
+	}
+	if _, err := io.Copy(io.Discard, zr); err != nil {
+		return 0, fmt.Errorf("%w: merged image ZIP stream does not end cleanly", ErrMalformed)
+	}
+	return len(b) - br.Len(), nil
+}
+
+// keySet builds a set from a list of keys. Tables are written as lists, because
+// a large map literal compiles to one oversized initialiser.
+func keySet[K comparable](keys []K) map[K]bool {
+	m := make(map[K]bool, len(keys))
+	for _, k := range keys {
+		m[k] = true
+	}
+	return m
 }

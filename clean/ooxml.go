@@ -709,7 +709,7 @@ func (p *ooxPlan) output() ([]byte, error) {
 	if len(outs) > 0xFFFF {
 		return nil, fmt.Errorf("%w: too many parts", ErrLimit)
 	}
-	out, err := zipWrite(outs)
+	out, err := zipWrite(outs, false)
 	if err != nil {
 		return nil, err
 	}
