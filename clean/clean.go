@@ -42,6 +42,7 @@ const (
 	FormatAAC  Format = "AAC"
 	FormatWAV  Format = "WAV"
 	FormatAVI  Format = "AVI"
+	FormatASF  Format = "ASF"
 	FormatAIFF Format = "AIFF"
 	FormatFLAC Format = "FLAC"
 	FormatZIP  Format = "ZIP"

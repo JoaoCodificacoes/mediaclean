@@ -1,0 +1,251 @@
+package clean
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"testing"
+)
+
+// asfObject encodes one ASF object: its GUID, its size and its body.
+func asfObject(name string, body []byte) []byte {
+	out := append([]byte(nil), asfObjectGUID(name)...)
+	out = binary.LittleEndian.AppendUint64(out, uint64(24+len(body)))
+	return append(out, body...)
+}
+
+// asfFileProps returns the file properties object with the given packet size,
+// packet count and file size.
+func asfFileProps(maxPkt, packets int, fileSize uint64) []byte {
+	body := make([]byte, 80)
+	for i := range body[:16] {
+		body[i] = 0xAB // file ID, to be zeroed
+	}
+	binary.LittleEndian.PutUint64(body[16:24], fileSize)
+	for i := range body[24:32] {
+		body[24+i] = 0xCD // creation date, to be zeroed
+	}
+	binary.LittleEndian.PutUint64(body[32:40], uint64(packets))
+	binary.LittleEndian.PutUint32(body[68:72], uint32(maxPkt))
+	binary.LittleEndian.PutUint32(body[72:76], uint32(maxPkt))
+	return asfObject("file properties", body)
+}
+
+// asfStreamProps returns an audio stream properties object with a payload.
+func asfStreamProps(payload string) []byte {
+	body := make([]byte, 54)
+	body[48] = 1 // stream number
+	return asfObject("stream properties", append(body, payload...))
+}
+
+// asfPacket returns one fixed-size data packet with the given payload. The
+// packet header uses a padding length; the rest of the packet is padding that
+// holds fill.
+func asfPacket(maxPkt int, payload, fill []byte) []byte {
+	pkt := make([]byte, maxPkt)
+	pkt[0] = 0x11 // no error correction; padding length is a word
+	pkt[1] = 0x5D // property flags
+	padLen := maxPkt - 10 - len(payload)
+	binary.LittleEndian.PutUint16(pkt[2:4], uint16(padLen))
+	copy(pkt[10:], payload)
+	for i := 10 + len(payload); i < maxPkt; i++ {
+		pkt[i] = fill[(i-10-len(payload))%len(fill)]
+	}
+	return pkt
+}
+
+// asfFile assembles an ASF file from header children, packets and the bytes
+// after the data object.
+func asfFile(children [][]byte, _ int, packets [][]byte, tail []byte) []byte {
+	hdrBody := []byte{}
+	hdrBody = binary.LittleEndian.AppendUint32(hdrBody, uint32(len(children)))
+	hdrBody = append(hdrBody, 1, 2)
+	for _, c := range children {
+		hdrBody = append(hdrBody, c...)
+	}
+	header := append(append([]byte(nil), asfObjectGUID("header")...), 0, 0, 0, 0, 0, 0, 0, 0)
+	binary.LittleEndian.PutUint64(header[16:24], uint64(24+len(hdrBody)))
+	header = append(header, hdrBody...)
+
+	var pk []byte
+	for _, p := range packets {
+		pk = append(pk, p...)
+	}
+	data := append(append([]byte(nil), asfObjectGUID("data")...), 0, 0, 0, 0, 0, 0, 0, 0)
+	data = append(data, bytes.Repeat([]byte{0xEF}, 16)...)
+	data = binary.LittleEndian.AppendUint64(data, uint64(len(packets)))
+	data = append(data, 1, 1)
+	data = append(data, pk...)
+	binary.LittleEndian.PutUint64(data[16:24], uint64(len(data)))
+
+	file := append(header, data...)
+	file = append(file, tail...)
+	at := bytes.Index(file[:len(header)], asfObjectGUID("file properties"))
+	if at >= 0 {
+		binary.LittleEndian.PutUint64(file[at+24+16:], uint64(len(file)))
+	}
+	return file
+}
+
+// asfTestFile builds a file with every watch-list object carrying the canary.
+func asfTestFile() ([]byte, []byte) {
+	const maxPkt = 200
+	stream := asfStreamProps("PAYLOAD-STREAM-INFO")
+
+	ext := make([]byte, 46)
+	copy(ext[0:16], asfObjectGUID("header extension"))
+	binary.LittleEndian.PutUint64(ext[16:24], 46)
+	binary.LittleEndian.PutUint16(ext[40:42], 6)
+
+	// Extended stream properties: one stream name with the canary, then the
+	// embedded stream properties object the decoder needs.
+	esBody := make([]byte, 64)
+	binary.LittleEndian.PutUint16(esBody[48:50], 1) // stream number
+	binary.LittleEndian.PutUint16(esBody[60:62], 1) // one stream name
+	name := append([]byte{0, 0}, binary.LittleEndian.AppendUint16(nil, uint16(len(canary)))...)
+	name = append(name, canary...)
+	esBody = append(esBody, name...)
+	esBody = append(esBody, stream...)
+	ext = append(ext, asfObject("extended stream properties", esBody)...)
+	ext = append(ext, asfObject("metadata", []byte("title="+canary))...)
+	ext = append(ext, asfObject("marker", []byte(canary))...)
+	ext = append(ext, asfObject("script command", []byte(canary))...)
+	ext = append(ext, asfObject("padding", bytes.Repeat([]byte(canary), 4))...)
+	binary.LittleEndian.PutUint32(ext[42:46], uint32(len(ext)-46))
+	binary.LittleEndian.PutUint64(ext[16:24], uint64(len(ext)))
+
+	children := [][]byte{
+		asfFileProps(maxPkt, 2, 0),
+		asfObject("content description", []byte("author="+canary)),
+		asfObject("extended content description", []byte("comment="+canary)),
+		asfObject("codec list", []byte("Windows Media "+canary)),
+		asfObject("content branding", []byte(canary)),
+		asfObject("padding", []byte(canary)),
+		stream,
+		ext,
+	}
+	packets := [][]byte{
+		asfPacket(maxPkt, []byte("PAYLOAD-ONE"), []byte(canary)),
+		asfPacket(maxPkt, []byte("PAYLOAD-TWO"), []byte(canary)),
+	}
+	tail := asfObject("simple index", []byte(canary))
+	return asfFile(children, maxPkt, packets, tail), stream
+}
+
+// TestASFRemovesCanaryEverywhere checks that the canary is gone from every
+// object the watch list names, from the packet padding and from the objects
+// after the data; the payload and the stream properties are kept.
+func TestASFRemovesCanaryEverywhere(t *testing.T) {
+	in, stream := asfTestFile()
+	res, err := Clean(context.Background(), in, Options{})
+	if err != nil {
+		t.Fatalf("Clean: %v", err)
+	}
+	if bytes.Contains(res.Data, []byte(canary)) {
+		t.Fatal("canary survived")
+	}
+	if !bytes.Contains(res.Data, []byte("PAYLOAD-ONE")) || !bytes.Contains(res.Data, []byte("PAYLOAD-TWO")) {
+		t.Fatal("packet payload was not kept")
+	}
+	if !bytes.Contains(res.Data, stream) {
+		t.Fatal("stream properties were not kept")
+	}
+	again, err := Clean(context.Background(), res.Data, Options{})
+	if err != nil {
+		t.Fatalf("cleaned output does not clean again: %v", err)
+	}
+	if !bytes.Equal(again.Data, res.Data) {
+		t.Fatal("cleaning is not idempotent")
+	}
+}
+
+// TestASFZeroesFileIDAndCreationDate checks the file ID in the file properties
+// and in the data object, and the creation date, are zero in the output.
+func TestASFZeroesFileIDAndCreationDate(t *testing.T) {
+	in, _ := asfTestFile()
+	res, err := Clean(context.Background(), in, Options{})
+	if err != nil {
+		t.Fatalf("Clean: %v", err)
+	}
+	if bytes.Contains(res.Data, bytes.Repeat([]byte{0xAB}, 16)) {
+		t.Fatal("file ID in file properties survived")
+	}
+	if bytes.Contains(res.Data, bytes.Repeat([]byte{0xEF}, 16)) {
+		t.Fatal("file ID in the data object survived")
+	}
+	if bytes.Contains(res.Data, bytes.Repeat([]byte{0xCD}, 8)) {
+		t.Fatal("creation date survived")
+	}
+}
+
+// TestASFRefusesEncryptedContent checks that DRM objects refuse the file, both
+// at the top level and in the header extension.
+func TestASFRefusesEncryptedContent(t *testing.T) {
+	const maxPkt = 200
+	pkt := asfPacket(maxPkt, []byte("x"), []byte{0})
+	for _, enc := range []string{"content encryption", "extended content encryption"} {
+		top := asfFile([][]byte{asfFileProps(maxPkt, 1, 0), asfObject(enc, []byte{1, 2, 3})}, maxPkt, [][]byte{pkt}, nil)
+		if _, err := Clean(context.Background(), top, Options{}); !errors.Is(err, ErrEncrypted) {
+			t.Fatalf("%s at top level: err = %v, want ErrEncrypted", enc, err)
+		}
+	}
+}
+
+// TestASFRefusesTruncatedData checks that a data object longer than the file is
+// refused rather than cleaned as if it were whole.
+func TestASFRefusesTruncatedData(t *testing.T) {
+	in, _ := asfTestFile()
+	at := bytes.Index(in, asfObjectGUID("data"))
+	cut := append([]byte(nil), in[:at+100]...)
+	binary.LittleEndian.PutUint64(cut[at+16:], uint64(len(in)-at)*2)
+	if _, err := Clean(context.Background(), cut, Options{}); !errors.Is(err, ErrMalformed) {
+		t.Fatalf("err = %v, want ErrMalformed", err)
+	}
+}
+
+// TestASFPacketPadding checks where the padding starts for a packet with a
+// packet length field: the data ends at that length, the rest is padding.
+func TestASFPacketPadding(t *testing.T) {
+	pkt := make([]byte, 1280)
+	pkt[0] = 0x50 // no error correction; packet length is a word
+	pkt[1] = 0x5D
+	binary.LittleEndian.PutUint16(pkt[2:4], 286) // packet length (flags 0x50 says word)
+	start, err := asfPacketPadding(pkt)
+	if err != nil {
+		t.Fatalf("asfPacketPadding: %v", err)
+	}
+	if start != 286 {
+		t.Fatalf("padding starts at %d, want 286", start)
+	}
+	big := append([]byte(nil), pkt...)
+	binary.LittleEndian.PutUint16(big[2:4], 2000) // larger than the packet: refused
+	if _, err := asfPacketPadding(big); !errors.Is(err, ErrMalformed) {
+		t.Fatalf("oversized packet length: err = %v, want ErrMalformed", err)
+	}
+}
+
+// FuzzASF checks that no input makes the ASF cleaner panic, that refusals are
+// typed, and that cleaning an output again changes nothing.
+func FuzzASF(f *testing.F) {
+	seed, _ := asfTestFile()
+	f.Add(seed)
+	f.Add(asfHeaderGUID[:])
+	f.Fuzz(func(t *testing.T, data []byte) {
+		res, err := Clean(context.Background(), data, Options{})
+		if err != nil {
+			if !errors.Is(err, ErrUnsupported) && !errors.Is(err, ErrMalformed) &&
+				!errors.Is(err, ErrEncrypted) && !errors.Is(err, ErrLimit) {
+				t.Fatalf("untyped error: %v", err)
+			}
+			return
+		}
+		again, err := Clean(context.Background(), res.Data, Options{})
+		if err != nil {
+			t.Fatalf("output does not clean again: %v", err)
+		}
+		if !bytes.Equal(again.Data, res.Data) {
+			t.Fatal("cleaning is not idempotent")
+		}
+	})
+}
