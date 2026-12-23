@@ -135,10 +135,10 @@ cleaner refuses each one, and the reason is the one shown.
 | Olympus ORF | `E-10 P7198607.ORF` (2bfdade7) | refused: Olympus ORF raw file. The big-endian header MMOR was missed before and is now recognised. Not analysed. |
 | Pentax PEF | `K-5 II s _JAK3781.PEF` (e579e736) | refused: sensor (CFA) raw file. The reason was the JPEG strip before; the camera check now comes first. Not analysed. |
 | Fujifilm RAF | `X100 DSCF1676.RAF` (1f4aea4f) | refused: Fujifilm RAF raw file (magic FUJIFILMCCD-RAW). It had no detector before. Not analysed. |
-| Nikon NRW | `Coolpix P7000 RAW_NIKON_P7000.NRW` (09165ec1) | refused: sensor (CFA) raw file. The NEF reason applies: Nikon's serial number and shutter count are the white-balance key, shown on D200 and D2Xs (see the NEF section). |
+| Nikon NRW | `Coolpix P7000 RAW_NIKON_P7000.NRW` (09165ec1) | refused: sensor (CFA) raw file. The NEF reason is assumed, not tested: Nikon's serial number and shutter count are the white-balance key on the D200 and D2Xs (see the NEF section). |
 
-Reasons in one line each: Nikon is refused because its serial number and shutter count
-decode the white balance. Canon CR3 is refused because removing its Canon metadata box
+Reasons in one line each: Nikon NEF is refused because its serial number and shutter count
+decode the white balance; NRW is refused on that assumption. Canon CR3 is refused because removing its Canon metadata box
 changes the decoded image. The others are refused because they have not been analysed,
 so no safe set of kept fields is known. No raw maker has been cleaned except DNG and CR2.
 
