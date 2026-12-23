@@ -235,6 +235,8 @@ func jpegScanEnd(data []byte, start int) int {
 // if there is none. It reads eight bytes at a time and only looks byte by byte
 // inside a word that holds a 0xFF: most of an entropy-coded scan has none, and
 // one 64-bit load is much cheaper than eight byte loads in the WebAssembly build.
+//
+//go:noinline
 func nextFF(data []byte, i int) int {
 	n := len(data)
 	for i+8 <= n {

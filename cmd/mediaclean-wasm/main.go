@@ -59,6 +59,7 @@ func mcRun(n, flags uint32, maxInput, maxDecompressed int64, maxEntries, maxDept
 		// threshold collects several times per photo; 400 keeps the heap
 		// within a small multiple of the file and removes most of that work.
 		debug.SetGCPercent(400)
+		useHostChecksum()
 		gcTuned = true
 	}
 	if int(n) > len(in) {
