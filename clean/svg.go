@@ -3,6 +3,7 @@ package clean
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/base64"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -11,7 +12,9 @@ import (
 
 // Namespaces written by drawing editors. Their elements and attributes hold
 // editor state (window positions, layer names, file paths), and the Adobe and
-// RDF blocks hold XMP. Matching is by namespace URL prefix or substring.
+// RDF blocks hold XMP. Any namespace that is not SVG, XML or XLink is removed
+// with its elements and attributes, so this list is only used to name the
+// finding; the allow-list decides what is kept.
 var svgEditorNamespaces = []string{
 	"http://sodipodi.sourceforge.net/",
 	"http://www.inkscape.org/",
@@ -25,16 +28,31 @@ var svgEditorNamespaces = []string{
 }
 
 const (
-	svgNamespace = "http://www.w3.org/2000/svg"
-	xmlNamespace = "http://www.w3.org/XML/1998/namespace"
+	svgNamespace   = "http://www.w3.org/2000/svg"
+	xmlNamespace   = "http://www.w3.org/XML/1998/namespace"
+	xlinkNamespace = "http://www.w3.org/1999/xlink"
 )
 
+// svgElementsRemoved are elements dropped with their subtree. They run code,
+// embed other content types, or carry text that is not drawn.
+var svgElementsRemoved = map[string]Kind{
+	"script":        KindScript,
+	"handler":       KindScript,
+	"listener":      KindScript,
+	"set":           KindScript,
+	"iframe":        KindScript,
+	"embed":         KindScript,
+	"object":        KindScript,
+	"foreignObject": KindStructure,
+}
+
 // cleanSVG rewrites an SVG document from its XML tokens. Comments and processing
-// instructions (other than the XML declaration) are dropped. Scripts, metadata
-// blocks, editor elements and attributes, and event-handler or javascript:
-// attributes are removed. The element and text content that draws the picture,
-// and the title and description, are written back with the same names and
-// values. Input that uses DTD entities or a non-UTF-8 encoding is refused.
+// instructions (other than the XML declaration) are dropped. Elements outside
+// the SVG namespace, scripts, metadata, title and description are removed. The
+// attributes are an allow-list (see svg_attr.go); external references (local
+// paths, file:, http:, https:) are removed, and embedded raster images are
+// cleaned with this package. Input that uses DTD entities or a non-UTF-8
+// encoding is refused.
 func cleanSVG(j *job, data []byte) ([]byte, error) {
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	dec.Strict = true
@@ -71,6 +89,15 @@ func cleanSVGZ(j *job, data []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// svgMark is an open element that was written. For a style element it keeps
+// the position where the element starts and its text, so the whole element can
+// be removed when the text holds an external reference.
+type svgMark struct {
+	pos   int
+	style bool
+	css   []byte
+}
+
 // svgWriter holds the state of one SVG rewrite: the decoder, the output, the
 // namespace prefixes in scope and how deep the walk is.
 type svgWriter struct {
@@ -81,6 +108,7 @@ type svgWriter struct {
 	skip   int                 // depth inside a removed subtree; 0 when writing
 	depth  int
 	sawSVG bool
+	marks  []svgMark // one per written open element
 }
 
 // run walks every token and writes the kept ones.
@@ -148,6 +176,7 @@ func (w *svgWriter) token(tok xml.Token) error {
 			return nil
 		}
 		if w.skip == 0 {
+			w.noteStyleText(t)
 			xml.EscapeText(&w.out, t)
 		}
 	case xml.Comment:
@@ -162,6 +191,17 @@ func (w *svgWriter) token(tok xml.Token) error {
 		}
 	}
 	return nil
+}
+
+// noteStyleText collects the text of the innermost open style element, so its
+// external references can be checked when it closes.
+func (w *svgWriter) noteStyleText(t xml.CharData) {
+	for i := len(w.marks) - 1; i >= 0; i-- {
+		if w.marks[i].style {
+			w.marks[i].css = append(w.marks[i].css, t...)
+			return
+		}
+	}
 }
 
 // start handles an opening tag. An element in a removed category starts a
@@ -199,8 +239,18 @@ func (w *svgWriter) start(t xml.StartElement) error {
 		w.skip = 1
 		return nil
 	}
-	w.writeStart(t)
+	mark := svgMark{pos: w.out.Len(), style: isSVGName(t.Name, "style")}
+	if err := w.writeStart(t); err != nil {
+		return err
+	}
+	w.marks = append(w.marks, mark)
 	return nil
+}
+
+// isSVGName reports whether a name is the named SVG element, with or without
+// the SVG namespace prefix.
+func isSVGName(n xml.Name, local string) bool {
+	return n.Local == local && (n.Space == "" || n.Space == svgNamespace)
 }
 
 // end handles a closing tag and leaves the namespace scope.
@@ -209,6 +259,14 @@ func (w *svgWriter) end(t xml.EndElement) error {
 	w.ns = w.ns[:len(w.ns)-1]
 	if w.skip > 0 {
 		w.skip--
+		return nil
+	}
+	mark := w.marks[len(w.marks)-1]
+	w.marks = w.marks[:len(w.marks)-1]
+	if mark.style && !cssTextIsLocal(mark.css) {
+		// The whole style element goes: its CSS names an external resource.
+		w.out.Truncate(mark.pos)
+		w.j.remove(KindProvenance, "SVG style element with an external reference", 1)
 		return nil
 	}
 	w.out.WriteString("</")
@@ -220,67 +278,225 @@ func (w *svgWriter) end(t xml.EndElement) error {
 // removedElement decides whether an element and its subtree are dropped.
 func (w *svgWriter) removedElement(t xml.StartElement) bool {
 	switch {
-	case t.Name.Local == "script":
-		w.j.remove(KindScript, "SVG script element", 1)
-		return true
-	case t.Name.Local == "metadata" && (t.Name.Space == "" || t.Name.Space == svgNamespace):
+	case isSVGName(t.Name, "metadata"):
 		w.j.remove(KindProvenance, "SVG metadata element", 1)
 		return true
-	case (t.Name.Local == "title" || t.Name.Local == "desc") && (t.Name.Space == "" || t.Name.Space == svgNamespace):
+	case isSVGName(t.Name, "title") || isSVGName(t.Name, "desc"):
 		// Title and description text is not drawn, and can carry names or notes.
 		w.j.remove(KindComment, "SVG "+t.Name.Local+" element", 1)
 		return true
 	case w.editorURL(t.Name.Space):
 		w.j.remove(KindStructure, "SVG editor element "+t.Name.Local, 1)
 		return true
+	case t.Name.Space != "" && t.Name.Space != svgNamespace:
+		w.j.remove(KindUnknownBlock, "SVG element in another namespace", 1)
+		return true
+	}
+	if kind, ok := svgElementsRemoved[t.Name.Local]; ok && (t.Name.Space == "" || t.Name.Space == svgNamespace) {
+		w.j.remove(kind, "SVG element "+t.Name.Local, 1)
+		return true
 	}
 	return false
 }
 
 // writeStart writes an opening tag with its namespace declarations and the
-// attributes that are kept.
-func (w *svgWriter) writeStart(t xml.StartElement) {
+// attributes that are kept. It returns an error when an embedded image cannot be
+// cleaned, so the whole file is refused rather than written with it.
+func (w *svgWriter) writeStart(t xml.StartElement) error {
 	w.out.WriteString("<")
 	w.out.WriteString(w.qname(t.Name))
 	for _, a := range t.Attr {
-		if w.dropAttr(a) {
+		value, keep, err := w.attribute(a)
+		if err != nil {
+			return err
+		}
+		if !keep {
 			continue
 		}
 		w.out.WriteString(" ")
 		w.out.WriteString(w.qname(a.Name))
 		w.out.WriteString(`="`)
-		xml.EscapeText(&w.out, []byte(a.Value))
+		xml.EscapeText(&w.out, []byte(value))
 		w.out.WriteString(`"`)
 	}
 	w.out.WriteString(">")
+	return nil
 }
 
-// dropAttr decides whether an attribute is removed. Event handlers and
-// javascript: links are removed as scripts; editor namespaces are removed as
-// editor data; namespace declarations for removed namespaces are dropped with
-// them.
-func (w *svgWriter) dropAttr(a xml.Attr) bool {
-	name := strings.ToLower(a.Name.Local)
-	if strings.HasPrefix(name, "on") && a.Name.Space == "" {
+// attribute decides whether one attribute is written, and its value. The
+// attribute name is checked first (allow-list), then the value (external
+// references and embedded images). It returns the value to write.
+func (w *svgWriter) attribute(a xml.Attr) (string, bool, error) {
+	name := a.Name
+	switch {
+	case name.Space == "xmlns":
+		if a.Value == svgNamespace || a.Value == xlinkNamespace {
+			return a.Value, true, nil
+		}
+		w.j.remove(KindStructure, "SVG namespace declaration for "+name.Local, 1)
+		return "", false, nil
+	case name.Space == "" && name.Local == "xmlns":
+		if a.Value == svgNamespace {
+			return a.Value, true, nil
+		}
+		w.j.remove(KindStructure, "SVG default namespace declaration", 1)
+		return "", false, nil
+	case name.Space == "":
+		return w.plainAttribute(name.Local, a.Value)
+	case name.Space == xmlNamespace:
+		if name.Local == "space" || name.Local == "lang" {
+			w.j.keep(KindStructure, "xml:lang and xml:space attributes (text direction and language)", 1)
+			return a.Value, true, nil
+		}
+		w.j.remove(KindUnknownBlock, "SVG xml:"+name.Local+" attribute", 1)
+		return "", false, nil
+	case name.Space == xlinkNamespace:
+		switch name.Local {
+		case "href":
+			return w.reference(a.Value, "xlink:href")
+		case "show", "actuate", "type":
+			return a.Value, true, nil
+		}
+		w.j.remove(KindUnknownBlock, "SVG xlink:"+name.Local+" attribute", 1)
+		return "", false, nil
+	}
+	if w.editorURL(name.Space) {
+		w.j.remove(KindStructure, "SVG editor attribute "+name.Local, 1)
+		return "", false, nil
+	}
+	w.j.remove(KindUnknownBlock, "SVG attribute in another namespace", 1)
+	return "", false, nil
+}
+
+// plainAttribute applies the allow-list to an attribute without a namespace.
+// Event handlers and data-* attributes have their own findings.
+func (w *svgWriter) plainAttribute(local, value string) (string, bool, error) {
+	lower := strings.ToLower(local)
+	switch {
+	case strings.HasPrefix(lower, "on"):
 		w.j.remove(KindScript, "SVG event attribute", 1)
-		return true
+		return "", false, nil
+	case strings.HasPrefix(lower, "data-"):
+		w.j.remove(KindUserData, "SVG data-* attribute", 1)
+		return "", false, nil
+	case strings.HasPrefix(lower, "aria-") || lower == "role":
+		w.j.keep(KindStructure, "aria and role attributes (accessibility, kept as written)", 1)
+		return value, true, nil
+	case lower == "id":
+		w.j.keep(KindStructure, "id attributes (fragment references; not renamed, see Known limits)", 1)
+		return value, true, nil
+	case lower == "href":
+		return w.reference(value, "href")
+	case !svgAttributeAllowed[local]:
+		w.j.remove(KindUnknownBlock, "SVG attribute "+local+" is not in the allow-list", 1)
+		return "", false, nil
 	}
-	if (a.Name.Local == "href") && strings.HasPrefix(strings.ToLower(strings.TrimSpace(a.Value)), "javascript:") {
-		w.j.remove(KindScript, "SVG javascript link", 1)
-		return true
+	if lower == "style" && strings.Contains(value, "@import") {
+		w.j.remove(KindProvenance, "SVG style attribute with an external reference", 1)
+		return "", false, nil
 	}
-	if a.Name.Space == "xmlns" && w.editorURL(a.Value) {
-		w.j.remove(KindStructure, "SVG editor namespace declaration", 1)
-		return true
+	if cssValueIsLocal(value) {
+		return value, true, nil
 	}
-	if a.Name.Space == "xmlns" || (a.Name.Space == "" && a.Name.Local == "xmlns") {
-		return false
+	w.j.remove(KindProvenance, "SVG attribute "+local+" with an external reference", 1)
+	return "", false, nil
+}
+
+// reference checks a value that names another resource (href, xlink:href). A
+// fragment is kept. A raster data: URI is cleaned and written back. Anything
+// else (a local path, file:, http:, https:) is removed.
+func (w *svgWriter) reference(value, what string) (string, bool, error) {
+	v := strings.TrimSpace(value)
+	switch classifyReference(v) {
+	case refLocal:
+		return v, true, nil
+	case refRaster:
+		out, err := w.cleanEmbeddedImage(v)
+		if err != nil {
+			return "", false, err
+		}
+		return out, true, nil
 	}
-	if w.editorURL(a.Name.Space) {
-		w.j.remove(KindStructure, "SVG editor attribute "+a.Name.Local, 1)
-		return true
+	w.j.remove(KindProvenance, "SVG "+what+" to an external file or URL", 1)
+	return "", false, nil
+}
+
+// refKind is what a reference value points at.
+type refKind int
+
+const (
+	refLocal    refKind = iota // a fragment of this document, or empty
+	refRaster                  // a base64 data: URI of a raster image
+	refExternal                // anything else
+)
+
+// svgRasterMIME lists the data: types that are cleaned and kept. Each one must be
+// a format this package cleans.
+var svgRasterMIME = map[string]Format{
+	"image/png":  FormatPNG,
+	"image/jpeg": FormatJPEG,
+	"image/gif":  FormatGIF,
+	"image/webp": FormatWebP,
+	"image/bmp":  FormatBMP,
+}
+
+// classifyReference decides what a reference points at. Only fragments and
+// base64 raster data: URIs are local; everything else leaves the file.
+func classifyReference(v string) refKind {
+	if v == "" || strings.HasPrefix(v, "#") {
+		return refLocal
 	}
-	return false
+	lower := strings.ToLower(v)
+	if !strings.HasPrefix(lower, "data:") {
+		return refExternal
+	}
+	comma := strings.IndexByte(v, ',')
+	if comma < 0 {
+		return refExternal
+	}
+	head := strings.ToLower(v[len("data:"):comma])
+	mime, params, _ := strings.Cut(head, ";")
+	if params != "base64" {
+		return refExternal
+	}
+	if _, ok := svgRasterMIME[mime]; !ok {
+		return refExternal
+	}
+	return refRaster
+}
+
+// cleanEmbeddedImage decodes a raster data: URI, cleans the picture with this
+// package, and returns the URI with the cleaned bytes. The findings of the
+// picture are added to this file's report with an "embedded image" location.
+// A picture that cannot be cleaned refuses the whole SVG.
+func (w *svgWriter) cleanEmbeddedImage(v string) (string, error) {
+	comma := strings.IndexByte(v, ',')
+	head := strings.ToLower(v[len("data:"):comma])
+	mime, _, _ := strings.Cut(head, ";")
+	raw, err := base64.StdEncoding.DecodeString(stripSpace(v[comma+1:]))
+	if err != nil {
+		return "", fmt.Errorf("%w: embedded image is not valid base64", ErrMalformed)
+	}
+	res, err := Clean(w.j.ctx, raw, w.j.opts)
+	if err != nil {
+		return "", fmt.Errorf("%w: embedded image cannot be cleaned: %v", ErrUnsupported, err)
+	}
+	if res.Format != svgRasterMIME[mime] {
+		return "", fmt.Errorf("%w: embedded image content is not %s", ErrUnsupported, mime)
+	}
+	for _, f := range res.Report.Removed {
+		w.j.remove(f.Kind, "embedded image: "+f.Location, f.Count)
+	}
+	for _, f := range res.Report.Kept {
+		w.j.keep(f.Kind, "embedded image: "+f.Location, f.Count)
+	}
+	w.j.keep(KindStructure, "embedded raster image kept after cleaning", 1)
+	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(res.Data), nil
+}
+
+// stripSpace removes white space from a base64 payload.
+func stripSpace(s string) string {
+	return strings.Join(strings.Fields(s), "")
 }
 
 // editorURL reports whether a namespace URL belongs to a drawing editor or to
