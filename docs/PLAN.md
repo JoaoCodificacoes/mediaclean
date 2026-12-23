@@ -74,6 +74,32 @@ to develop it. Maker notes: remove what is known safe, list the rest under Kept.
 Pages, Numbers, Keynote: remove previews, document identifiers, metadata plists, authors in `.iwa`.
 A type that cannot pass the gates is left unsupported and documented, not shipped half-working.
 
+### v0.7: PSD and a Java package (planned, not started)
+- **PSD and PSB** in the `clean` package. Allow-list the image resources: remove XMP, IPTC, Exif,
+  thumbnails, captions, URLs, file info and history, print and slice names. Keep what displays the
+  picture (resolution, the ICC profile under the same colour-profile rules, transparency and layer
+  structure) and list it under Kept. Layer names and text layers are content that can hold private
+  text: keep and report by default, and handle them under RemoveHiddenContent where that can be done
+  without changing the picture. Embedded smart objects are files of their own: clean them recursively
+  or refuse. Same gates as every other format; merged-image pixels must be identical in an
+  independent decoder.
+- **Java package** (`java/`), so JVM applications can call the cleaner in-process. Preferred design:
+  compile the Go code to WebAssembly (`GOOS=wasip1 GOARCH=wasm`) and run it in a pure-Java
+  WebAssembly runtime, with no native library. Input and output in memory; the module gets no
+  filesystem or network access. The API mirrors `Clean` and `Inspect`: options, report, and typed
+  exceptions for unsupported, malformed, encrypted and limit.
+  Status today: only `GOOS=wasip1 GOARCH=wasm go build ./cmd/mediaclean` has been checked. It
+  compiles (about 6 MB). It has not been run from Java.
+- **Decide on evidence first.** A short spike measures time and peak memory against the native CLI
+  on a photo, a 5 MB clip and a large file, and checks concurrent calls, a timeout and a hostile
+  file (one bad file must not break the next call). Record the numbers in `docs/results/`. If the
+  WebAssembly path is too slow or uses too much memory, ship a small HTTP service with a container
+  image and a thin Java client instead, and say why.
+- **Gate:** Java output is byte-identical to the CLI output for every corpus file, and the reports
+  match.
+- Publishing to Maven Central needs the owner's account and signing key. Until then the jar is
+  attached to the GitHub Release.
+
 ## Testing with real files
 
 `corpus/manifest.json` lists each file: URL, sha256, format, source, licence, expected result.
