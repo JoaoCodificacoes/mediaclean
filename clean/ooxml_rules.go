@@ -316,6 +316,10 @@ func (p *ooxPlan) wordRules(root *xmlNode, t *ooxTally) error {
 			}
 		case "fldSimple":
 			if in, ok := e.attr(nsW, "instr"); ok {
+				if repl, finding := judgeInstruction(in); repl != "" {
+					in = repl
+					t.add(true, KindProvenance, finding, 1)
+				}
 				e.setAttr(nsW, "instr", renameFieldBookmarks(in))
 			}
 		case "instrText":

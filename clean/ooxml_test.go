@@ -1133,3 +1133,19 @@ func elementAt(src []byte, i int) string {
 	})
 	return space
 }
+
+// TestOOXMLSimpleFieldLocalTargetIsRemoved: a simple field keeps its
+// instruction in an attribute, not in instrText, and a local file target there
+// leaks the same way.
+func TestOOXMLSimpleFieldLocalTargetIsRemoved(t *testing.T) {
+	p, ov := docxParts()
+	p.put("word/document.xml", xmlDecl+`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:fldSimple w:instr=" INCLUDETEXT &quot;C:\Users\CANARYSIMPLE7731\notes.docx&quot; "><w:r><w:t>Shown 7731</w:t></w:r></w:fldSimple></w:p></w:body></w:document>`)
+	res := mustClean(t, p.finish(ov), Options{})
+	doc := readPkg(t, res.Data)["word/document.xml"]
+	if bytes.Contains(doc, []byte("CANARYSIMPLE7731")) {
+		t.Error("local target in a simple field instruction survived")
+	}
+	if !bytes.Contains(doc, []byte("Shown 7731")) {
+		t.Error("simple field result was lost")
+	}
+}

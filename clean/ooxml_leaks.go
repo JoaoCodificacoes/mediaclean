@@ -188,31 +188,43 @@ func finishField(f *fieldState, t *ooxTally) {
 			joined.WriteString(n.kids[0].text)
 		}
 	}
-	text := joined.String()
+	repl, finding := judgeInstruction(joined.String())
+	if repl == "" {
+		return
+	}
+	setFragments(f.instr, repl)
+	t.add(true, KindProvenance, finding, 1)
+}
+
+// judgeInstruction decides one whole field instruction. It returns the
+// replacement text and the finding, or an empty replacement when the
+// instruction stays. A FILENAME path switch is removed; a field whose target is
+// a local or network file becomes a space, so the result stays and the path
+// does not.
+func judgeInstruction(text string) (string, string) {
 	fields := strings.Fields(text)
 	if len(fields) == 0 {
-		return
+		return "", ""
 	}
 	switch strings.ToUpper(fields[0]) {
 	case "FILENAME":
 		if hasSwitch(fields, "\\p") {
-			setFragments(f.instr, " FILENAME "+removeSwitch(fields[1:], "\\p"))
-			t.add(true, KindProvenance, "FILENAME field path switch removed (result kept)", 1)
+			return " FILENAME " + removeSwitch(fields[1:], "\\p"), "FILENAME field path switch removed (result kept)"
 		}
 	case "INCLUDETEXT", "INCLUDEPICTURE", "INCLUDE", "LINK", "DDE", "DDEAUTO", "HYPERLINK", "EMBED", "IMPORT":
 		if len(fields) < 2 {
-			return
+			return "", ""
 		}
 		target := strings.Trim(fields[1], "\"")
 		if target == "" || strings.HasPrefix(target, "\\") && len(target) == 2 || strings.HasPrefix(target, "\\l") {
-			return // an internal bookmark jump names no file
+			return "", "" // an internal bookmark jump names no file
 		}
 		if isWebTarget(target) {
-			return
+			return "", ""
 		}
-		setFragments(f.instr, " ")
-		t.add(true, KindProvenance, "field to a local or network target removed (result kept)", 1)
+		return " ", "field to a local or network target removed (result kept)"
 	}
+	return "", ""
 }
 
 // setFragments puts text in the first instruction fragment and clears the rest.
