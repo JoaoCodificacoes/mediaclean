@@ -284,3 +284,179 @@ func writePatch(p *fragPiece, fp fragPatch, mapOld func(int64) (int64, error)) e
 	binary.BigEndian.PutUint64(p.bytes[fp.at:], uint64(value))
 	return nil
 }
+
+// fragU32 reads a big-endian 32-bit value at off, or reports a malformed box.
+func fragU32(b []byte, off int) (uint32, error) {
+	if off < 0 || off+4 > len(b) {
+		return 0, fmt.Errorf("%w: short fragment box", ErrMalformed)
+	}
+	return binary.BigEndian.Uint32(b[off:]), nil
+}
+
+// neutraliseFragmentSamples finds the samples of each codec track from the trun
+// entries of every traf, and neutralises their SEI units in place in the kept
+// mdat copies. Sample sizes do not change, so no offset moves.
+func neutraliseFragmentSamples(j *job, data []byte, top []isoBox, tracks []*isoTrack, pieces []fragPiece) error {
+	for _, moof := range top {
+		if moof.typ != "moof" {
+			continue
+		}
+		kids, err := parseBoxes(j, data, moof.start+moof.hdr, moof.end, 1)
+		if err != nil {
+			return err
+		}
+		for _, traf := range kids {
+			if traf.typ != "traf" {
+				continue
+			}
+			if err := neutraliseTraf(j, data, moof, traf, tracks, pieces); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// neutraliseTraf handles the samples of one traf, if its track is a codec track.
+func neutraliseTraf(j *job, data []byte, moof, traf isoBox, tracks []*isoTrack, pieces []fragPiece) error {
+	kids, err := parseBoxes(j, data, traf.start+traf.hdr, traf.end, 2)
+	if err != nil {
+		return err
+	}
+	tfhd, ok := findBox(kids, "tfhd")
+	if !ok {
+		return fmt.Errorf("%w: traf has no tfhd", ErrMalformed)
+	}
+	tp := tfhd.payload(data)
+	id, err := fragU32(tp, 4)
+	if err != nil {
+		return err
+	}
+	var t *isoTrack
+	for _, c := range tracks {
+		if c.id == id {
+			t = c
+		}
+	}
+	if t == nil || t.codec == codecNone {
+		return nil
+	}
+	flags, err := fragU32(tp, 0)
+	if err != nil {
+		return err
+	}
+	flags &= 0xFFFFFF
+	// Optional tfhd fields come in this order: base offset, description index,
+	// default duration, default size.
+	pos := 8
+	base := int64(moof.start)
+	if flags&0x000001 != 0 {
+		hi, err := fragU32(tp, pos)
+		if err != nil {
+			return err
+		}
+		lo, err := fragU32(tp, pos+4)
+		if err != nil {
+			return err
+		}
+		base = int64(uint64(hi)<<32 | uint64(lo))
+		pos += 8
+	}
+	if flags&0x000002 != 0 {
+		pos += 4
+	}
+	if flags&0x000008 != 0 {
+		pos += 4
+	}
+	defSize := uint32(0)
+	hasDef := flags&0x000010 != 0
+	if hasDef {
+		if defSize, err = fragU32(tp, pos); err != nil {
+			return err
+		}
+	}
+	cursor := base
+	for _, k := range kids {
+		if k.typ != "trun" {
+			continue
+		}
+		if err := neutraliseTrun(j, k.payload(data), base, &cursor, defSize, hasDef, pieces, t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// neutraliseTrun walks one trun's sample sizes and neutralises the samples in
+// the kept media data. A data offset is relative to base. Without one, the run
+// starts at cursor (the end of the previous run, or base); cursor moves to the
+// end of this run.
+func neutraliseTrun(j *job, tr []byte, base int64, cursor *int64, defSize uint32, hasDef bool, pieces []fragPiece, t *isoTrack) error {
+	flags, err := fragU32(tr, 0)
+	if err != nil {
+		return err
+	}
+	flags &= 0xFFFFFF
+	count, err := fragU32(tr, 4)
+	if err != nil {
+		return err
+	}
+	pos := 8
+	start := *cursor
+	if flags&0x000001 != 0 {
+		rel, err := fragU32(tr, pos)
+		if err != nil {
+			return err
+		}
+		start = base + int64(int32(rel))
+		pos += 4
+	}
+	if flags&0x000004 != 0 {
+		pos += 4
+	}
+	if uint64(count) > uint64(len(tr)) {
+		return fmt.Errorf("%w: trun sample count is larger than the box", ErrMalformed)
+	}
+	sizes := make([]uint64, 0, count)
+	var total uint64
+	for i := uint32(0); i < count; i++ {
+		if flags&0x000100 != 0 {
+			pos += 4
+		}
+		var size uint32
+		if flags&0x000200 != 0 {
+			if size, err = fragU32(tr, pos); err != nil {
+				return err
+			}
+			pos += 4
+		} else if hasDef {
+			size = defSize
+		} else {
+			return fmt.Errorf("%w: sample size of a codec track is not given", ErrUnsupported)
+		}
+		if flags&0x000400 != 0 {
+			pos += 4
+		}
+		if flags&0x000800 != 0 {
+			pos += 4
+		}
+		sizes = append(sizes, uint64(size))
+		total += uint64(size)
+	}
+	*cursor = start + int64(total)
+	if total == 0 {
+		return nil
+	}
+	for i := range pieces {
+		p := &pieces[i]
+		if p.typ != "mdat" || start < int64(p.oldStart) {
+			continue
+		}
+		if start+int64(total) > int64(p.oldEnd) {
+			break
+		}
+		at := start - int64(p.oldStart)
+		return neutraliseSamples(j, p.bytes[at:at+int64(total)], sizes, t.codec, t.nalSize)
+	}
+	return fmt.Errorf("%w: fragment samples are outside the kept media data", ErrMalformed)
+}

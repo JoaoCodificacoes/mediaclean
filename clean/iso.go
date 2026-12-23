@@ -111,15 +111,7 @@ func cleanPlain(j *job, data []byte, top []isoBox, moov isoBox) ([]byte, error) 
 		}
 		kept = append(kept, t.chunks)
 		keptTracks = append(keptTracks, t)
-		if t.entry == "mp4a" {
-			// AAC fill elements can carry an encoder name. Finding them needs an AAC
-			// syntax parser, which this package does not have, so the track is kept
-			// as it is and listed here.
-			j.keep(KindEncoder, "AAC track: fill elements may hold an encoder name (not parsed, not removed)", 1)
-		}
-		if subtitleHandlers[t.handler] || subtitleEntries[t.entry] {
-			j.keep(KindStructure, "subtitle or caption track ("+t.entry+") kept", 1)
-		}
+		keepTrackNotes(j, t)
 	}
 	if len(keptTracks) == 0 {
 		return nil, fmt.Errorf("%w: no track is kept", ErrMalformed)
@@ -231,6 +223,18 @@ func readTracks(j *job, data []byte, kids []isoBox) ([]*isoTrack, error) {
 	return tracks, nil
 }
 
+// keepTrackNotes lists what a kept track still holds: AAC fill elements that can
+// carry an encoder name (not parsed, so kept and listed), and subtitle or caption
+// tracks (kept on purpose).
+func keepTrackNotes(j *job, t *isoTrack) {
+	if t.entry == "mp4a" {
+		j.keep(KindEncoder, "AAC track: fill elements may hold an encoder name (not parsed, not removed)", 1)
+	}
+	if subtitleHandlers[t.handler] || subtitleEntries[t.entry] {
+		j.keep(KindStructure, "subtitle or caption track ("+t.entry+") kept", 1)
+	}
+}
+
 // cleanFragmented rebuilds the moof boxes by allow-list (see iso_frag.go) and
 // copies the mdat boxes as they are. The moov is rebuilt as for plain files. The
 // data offsets of every fragment are rewritten to the new positions of the
@@ -248,6 +252,7 @@ func cleanFragmented(j *job, data []byte, top []isoBox, moov isoBox) ([]byte, er
 		if t.remove {
 			return nil, fmt.Errorf("%w: metadata track in a fragmented file", ErrUnsupported)
 		}
+		keepTrackNotes(j, t)
 	}
 	ftyp := []byte(nil)
 	if b, ok := findBox(top, "ftyp"); ok {
@@ -259,6 +264,9 @@ func cleanFragmented(j *job, data []byte, top []isoBox, moov isoBox) ([]byte, er
 	}
 	pieces, err := fragmentPieces(j, data, top)
 	if err != nil {
+		return nil, err
+	}
+	if err := neutraliseFragmentSamples(j, data, top, tracks, pieces); err != nil {
 		return nil, err
 	}
 	return assembleFragmented(ftyp, moovOut, pieces)
