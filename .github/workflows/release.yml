@@ -35,7 +35,7 @@ jobs:
   publish:
     needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     permissions:
       contents: write
     defaults:
@@ -56,17 +56,33 @@ jobs:
           test "$TAG" = "v$version" || { echo "tag $TAG does not match package version $version"; exit 1; }
       - name: Pack the tarball
         run: npm pack --pack-destination "$GITHUB_WORKSPACE"
-      - name: Attach the tarball to a GitHub Release
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: 1.27.x
+          check-latest: true
+      - name: Build and test the Java library
+        working-directory: java
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          mvn -B -q verify
+          version=${TAG#v}
+          test -f "target/mediaclean-$version.jar" || { echo "pom.xml version is not $version"; exit 1; }
+          cp "target/mediaclean-$version.jar" "$GITHUB_WORKSPACE/"
+          cp pom.xml "$GITHUB_WORKSPACE/mediaclean-$version.pom"
+      - name: Attach the packages to a GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           version=${TAG#v}
-          file="$GITHUB_WORKSPACE/mediaclean-$version.tgz"
+          base="$GITHUB_WORKSPACE/mediaclean-$version"
+          files=("$base.tgz" "$base.jar" "$base.pom")
           # The release already exists when it was published from GitHub's website,
           # which is also what created the tag.
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$file"
+            gh release upload "$TAG" "${files[@]}"
           else
-            gh release create "$TAG" "$file" --title "$TAG" --generate-notes --verify-tag
+            gh release create "$TAG" "${files[@]}" --title "$TAG" --generate-notes --verify-tag
           fi
