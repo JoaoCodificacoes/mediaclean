@@ -101,6 +101,38 @@ zeroed, that a second pass changes nothing, and the hostile cases (IFD loop, hug
 count, huge value count, offset near 2^32, overlapping strip). FuzzCR2 is in
 clean/fuzz_cr2_test.go; DNG seeds are in FuzzTIFF.
 
+## Canon CR3 (cleaned, in place)
+
+CR3 is an ISO-BMFF file. The CRAW image tracks are copied byte for byte. The metadata
+around them is changed in place, with no offset moved: a removed value is zeroed, a
+removed TIFF entry becomes dead (tag 0xfffe), and a box keeps its size.
+
+Tested on seven Canon bodies, each the LibRaw gate's nine facts identical, rendered output
+included (`scripts/gates/dng_libraw.py`): EOS M200 `_MG_2233.CR3` (0585a468), EOS R10
+`IMG_6310.CR3`, EOS R6 Mark III `IMG_4241.CR3`, EOS R50 V `IMG_0034.CR3`, EOS R100
+`_MG_2195.CR3`, EOS 90D `Canon-90D-RAW-ISO-100.CR3`, EOS 200D Mark II `_MG_3608.CR3`.
+
+Kept: the make and model (CMT1), the Exif exposure and lens tags on the keep list (CMT2:
+0x829a, 0x8827, 0x8830, 0x8832, 0x9201-0x9209, 0x920a, 0xa001-0xa003, 0xa405, 0xa20e,
+0xa20f), the maker-note picture settings (CMT3: CameraSettings 0x1, ShotInfo 0x4, model ID
+0x10, ProcessingInfo 0xa0, SensorInfo 0xe0 with the sensor size and crop), and the three
+colour records of CTMD (types 0x01010007-9, read for the white balance). SensorInfo is
+kept for the crop: the R6 Mark III needs it.
+
+Removed (zeroed or made dead): THMB; the XMP packet; the GPS block CMT4 (payload, TIFF
+header kept); CMT1 DateTime, Artist and Copyright; the other CMT2 and CMT3 entries (text,
+serial and counters, FileInfo 0x93, AF data 0x26, and the undefined blobs); the preview
+JPEG and the JPEG track's APP1 and COM segments; the creation and modification times of
+mvhd, tkhd and mdhd; the other CTMD records (types 1, 3, 4, 5, which the gate does not need).
+
+Refused, not cleaned: big-endian CMT blocks and any track that is not one sample in one chunk
+(the tested layout). The file size does not change.
+
+Found on the way: the first CMT3 rule (keep every numeric entry) passed the gate but kept
+more than the picture needs, so it was narrowed to the list above. The R6 Mark III needs
+SensorInfo (0xe0) to keep its crop. The gate passes without FileInfo (0x93). The XMP packet
+is a top-level box, not inside moov.
+
 ## NEF (refused)
 
 | Sample | Result |
@@ -189,7 +221,6 @@ cleaner refuses each one, and the reason is the one shown.
 
 | Maker and format | Sample (SHA-256 prefix) | Current result and reason |
 |---|---|---|
-| Canon CR3 | `Canon EOS M200 _MG_2233.CR3` (0585a468) | refused by ftyp brand `crx`. Before this, it was cleaned as MP4: the Canon uuid box (CMT1-4, THMB) was removed and LibRaw changed camera white balance, colour matrix and render. A CR3 cleaner must keep the Canon metadata; not done. |
 | Panasonic RW2 | `DMC-GH4 P1010607.RW2` (3764eb2f) | refused: Panasonic RW2 raw file (magic IIU). Not analysed. |
 | Olympus ORF | `E-10 P7198607.ORF` (2bfdade7) | refused: Olympus ORF raw file. The big-endian header MMOR was missed before and is now recognised. Not analysed. |
 | Pentax PEF | `K-5 II s _JAK3781.PEF` (e579e736) | refused: sensor (CFA) raw file. The reason was the JPEG strip before; the camera check now comes first. Not analysed. |
@@ -197,9 +228,8 @@ cleaner refuses each one, and the reason is the one shown.
 | Nikon NRW | `Coolpix P7000 RAW_NIKON_P7000.NRW` (09165ec1) | refused: sensor (CFA) raw file. The NEF reason is assumed, not tested: Nikon's serial number and shutter count are the white-balance key on the D200 and D2Xs (see the NEF section). |
 
 Reasons in one line each: Nikon NEF is refused because its serial number and shutter count
-decode the white balance; NRW is refused on that assumption. Canon CR3 is refused because removing its Canon metadata box
-changes the decoded image. The others are refused because they have not been analysed,
-so no safe set of kept fields is known. Sony ARW is cleaned for the twenty bodies above. No other raw maker has been cleaned except DNG and CR2.
+decode the white balance; NRW is refused on that assumption. Canon CR3 is cleaned for seven bodies (above). The others are refused because they have not been analysed,
+so no safe set of kept fields is known. Sony ARW is cleaned for the twenty bodies above. Raw makers cleaned: DNG, CR2, Sony ARW (twenty bodies) and Canon CR3 (seven bodies).
 
 ## Limits
 
