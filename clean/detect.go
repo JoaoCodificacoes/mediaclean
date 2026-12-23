@@ -2,10 +2,8 @@ package clean
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"fmt"
-	"io"
 )
 
 // detect names the format of data from its bytes. The file name and any
@@ -40,7 +38,7 @@ func detect(data []byte, o Options) (Format, error) {
 	case isPNM(data):
 		return FormatPNM, nil
 	case len(data) >= 2 && data[0] == 0x1F && data[1] == 0x8B:
-		return detectGzipSVG(data, o)
+		return detectGzip(data, o)
 	case isHEIFBrand(data):
 		return detectHEIF(data), nil
 	case isISOBMFF(data):
@@ -53,6 +51,16 @@ func detect(data []byte, o Options) (Format, error) {
 		return detectAfterID3(data)
 	case isSVGText(data):
 		return FormatSVG, nil
+	case detectXML(data):
+		return FormatXML, nil
+	case detectTorrent(data):
+		return FormatTorrent, nil
+	case detectTAR(data):
+		return FormatTAR, nil
+	case bytes.HasPrefix(data, []byte("BZh")) && len(data) > 3 && isDigit(data[3]):
+		return "", fmt.Errorf("%w: bzip2 (.bz2, .tar.bz2) is not supported: the standard library cannot write it", ErrUnsupported)
+	case bytes.HasPrefix(data, []byte("\xFD7zXZ\x00")):
+		return "", fmt.Errorf("%w: xz (.xz, .tar.xz) is not supported: the standard library cannot write it", ErrUnsupported)
 	}
 	if f, ok := detectAudioFrame(data); ok {
 		return f, nil
@@ -60,6 +68,9 @@ func detect(data []byte, o Options) (Format, error) {
 	// A PDF may have bytes before its header; the header must be near the start.
 	if i := bytes.Index(data[:min(len(data), 1024)], []byte("%PDF-")); i > 0 {
 		return FormatPDF, nil
+	}
+	if detectCSS(data) {
+		return FormatCSS, nil
 	}
 	return "", fmt.Errorf("%w: no known signature", ErrUnsupported)
 }
@@ -224,27 +235,6 @@ func detectISOBMFF(data []byte) Format {
 		return FormatMOV
 	}
 	return FormatMP4
-}
-
-// detectGzipSVG decompresses a gzip stream up to the decompressed limit and
-// checks that the result is SVG. The limit stops a gzip bomb before it fills
-// memory.
-func detectGzipSVG(data []byte, o Options) (Format, error) {
-	zr, err := gzip.NewReader(bytes.NewReader(data))
-	if err != nil {
-		return "", fmt.Errorf("%w: bad gzip header", ErrMalformed)
-	}
-	inner, err := io.ReadAll(io.LimitReader(zr, o.MaxDecompressedBytes+1))
-	if err != nil {
-		return "", fmt.Errorf("%w: bad gzip stream", ErrMalformed)
-	}
-	if int64(len(inner)) > o.MaxDecompressedBytes {
-		return "", fmt.Errorf("%w: decompressed size exceeds %d bytes", ErrLimit, o.MaxDecompressedBytes)
-	}
-	if isSVGText(inner) {
-		return FormatSVGZ, nil
-	}
-	return "", fmt.Errorf("%w: gzip content is not SVG", ErrUnsupported)
 }
 
 // detectAfterID3 looks past an ID3v2 tag for the audio format that follows it.

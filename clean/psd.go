@@ -790,7 +790,7 @@ func (j *job) keepText(kind Kind, location string, text string) {
 	if j.opts.IncludeValues {
 		f.Value = text
 	}
-	j.kept = addFinding(j.kept, f)
+	j.addKept(f)
 }
 
 // psdPascalText returns the text of a Pascal string field, for the report.

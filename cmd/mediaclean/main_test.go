@@ -135,3 +135,20 @@ func TestCLIInspectWritesNothing(t *testing.T) {
 		t.Fatal("-inspect wrote an output file")
 	}
 }
+
+// TestCLINameForDoubleExtension checks the cleaned name of a compressed file keeps
+// its inner extension last: a.tar.gz becomes a.cleaned.tar.gz, not a.tar.cleaned.gz.
+func TestCLINameForDoubleExtension(t *testing.T) {
+	cases := map[string]string{
+		"a.tar.gz":       "a.cleaned.tar.gz",
+		"b.svg.gz":       "b.cleaned.svg.gz",
+		"c.gz":           "c.cleaned.gz",
+		"d.tgz":          "d.cleaned.tgz",
+		"dir.x/e.png.gz": "dir.x/e.cleaned.png.gz",
+	}
+	for in, want := range cases {
+		if got := cleanedName(in); got != want {
+			t.Errorf("cleanedName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -34,10 +34,16 @@ func TestSVGRemovesMetadataAndScriptKeepsShapes(t *testing.T) {
 	}
 }
 
-func TestSVGNotSVGRootIsUnsupported(t *testing.T) {
+// A well-formed XML document whose root is not svg is generic XML, cleaned as
+// XML (it was refused before generic XML was supported).
+func TestSVGNotSVGRootIsGenericXML(t *testing.T) {
 	in := []byte(`<?xml version="1.0"?><html><body>hi</body></html>`)
-	if _, err := Clean(context.Background(), in, Options{}); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("err = %v, want ErrUnsupported", err)
+	res := mustClean(t, in, Options{})
+	if res.Format != FormatXML {
+		t.Fatalf("format = %s, want XML", res.Format)
+	}
+	if !bytes.Contains(res.Data, []byte("hi")) {
+		t.Fatal("content dropped")
 	}
 }
 
