@@ -179,7 +179,7 @@ func pdfPlants(t *testing.T) []struct {
 			catalog: "/OCProperties << /OCGs [5 0 R] /D << /ON [5 0 R] >> >>",
 			extra:   []string{"<< /Type /OCG /Name (" + pdfCanary + ") >>"},
 		}},
-		{name: "structure element Alt", expect: gone, plan: pdfPlan{
+		{name: "structure element Alt kept (accessibility)", expect: kept, plan: pdfPlan{
 			catalog: "/StructTreeRoot 5 0 R",
 			extra:   []string{"<< /Type /StructTreeRoot /K [6 0 R] >>", "<< /Type /StructElem /S /P /Alt (" + pdfCanary + ") /Pg 3 0 R /P 5 0 R >>"},
 		}},
@@ -626,10 +626,11 @@ func TestPDFBudgetIsAggregate(t *testing.T) {
 func TestPDFContentTokens(t *testing.T) {
 	in := []byte("% head\n1 0 0 1 0 0 cm % tail\n(a % not a comment) Tj\n<</ActualText (x)>> BDC EMC\n" +
 		"BI /W 2 /H 1 /BPC 8 /CS /G ID\n% binary-looking % data\nEI\n/F1 12 Tf")
-	out, comments, props, err := pdfStripContent(in)
+	out, st, err := pdfStripContent(in)
 	if err != nil {
 		t.Fatal(err)
 	}
+	comments, props := st.comments, st.propLists
 	if comments != 2 {
 		t.Fatalf("comments = %d, want 2 (a percent sign in a string or in inline image data is not a comment)", comments)
 	}

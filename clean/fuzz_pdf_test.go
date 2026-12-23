@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"testing"
 )
 
@@ -18,6 +19,10 @@ func FuzzPDF(f *testing.F) {
 	f.Add(pdfObjStmFileForFuzz())
 	f.Add(pdfHybridFileForFuzz())
 	f.Add([]byte("%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"))
+	// Every dictionary type, each with an unlisted key: the mutations start from the allow-list's full coverage.
+	f.Add(pdfAllTypesDoc(f))
+	f.Add(pdfImageDoc("/Type /XObject /Subtype /Image /Width 16 /Height 12 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter [/FlateDecode /DCTDecode]", zlibBytes(pdfJPEGWithOrientation(f, 6))))
+	f.Add(pdfImageDoc("/Type /XObject /Subtype /Image /Width 16 /Height 12 /ColorSpace /DeviceCMYK /BitsPerComponent 8 /Filter /DCTDecode", pdfCMYKFixture(f)))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		res, err := Clean(context.Background(), data, Options{MaxEntries: 20000, MaxDecompressedBytes: 1 << 20})
 		if err != nil {
@@ -35,6 +40,16 @@ func FuzzPDF(f *testing.F) {
 			t.Fatalf("cleaning is not idempotent")
 		}
 	})
+}
+
+// pdfCMYKFixture returns the CMYK Adobe-marker JPEG used by the image tests.
+func pdfCMYKFixture(t testing.TB) []byte {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/pdf-cmyk-adobe.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
 
 // pdfObjStmFileForFuzz and pdfHybridFileForFuzz adapt the test builders to a

@@ -3,6 +3,7 @@ package clean
 import (
 	"bytes"
 	"fmt"
+	"strings"
 )
 
 // cleanPDF rewrites a PDF as a new file that holds only the objects reachable
@@ -189,6 +190,11 @@ func (c *pdfCleaner) run() error {
 		c.queue = c.queue[1:]
 		obj := c.f.resolve(num)
 		ctx := c.ctx[num]
+		if d := dictOf(obj); d != nil && pdfRefineSchema(d, ctx) == "" {
+			c.j.remove(KindUnknownBlock, "object dropped: dictionary in an unexpected place", 1)
+			c.out[num] = pdfNull{}
+			continue
+		}
 		switch t := obj.(type) {
 		case *pdfStream:
 			s, err := c.stream(t, ctx, num)
@@ -238,12 +244,20 @@ func (c *pdfCleaner) value(v pdfObj, hint string, depth int) (pdfObj, bool, erro
 			c.j.remove(kind, loc, 1)
 			return nil, false, nil
 		}
+		if pdfRefineSchema(t, hint) == "" {
+			c.j.remove(KindUnknownBlock, "dictionary in an unexpected place dropped", 1)
+			return nil, false, nil
+		}
 		d, err := c.dict(t, hint, depth+1, false)
 		if err != nil {
 			return nil, false, err
 		}
 		return d, true, nil
 	case pdfArray:
+		if dev, ok := c.iccFallback(t); ok {
+			c.j.remove(KindColorProfile, "unparseable ICC profile replaced by its Alternate device colour space (same rendering)", 1)
+			return dev, true, nil
+		}
 		out := make(pdfArray, 0, len(t))
 		for _, e := range t {
 			ev, keep, err := c.value(e, hint, depth+1)
@@ -291,7 +305,6 @@ var genericDrop = map[pdfName]struct {
 	"AA":             {KindScript, "automatic actions (AA)"},
 	"OPI":            {KindHistory, "open prepress references (OPI)"},
 	"Thumb":          {KindThumbnail, "page thumbnail"},
-	"Alt":            {KindUserData, "structure element alternate text (Alt)"},
 	"Perms":          {KindSignature, "usage rights and signature permissions (Perms)"},
 	"SigFlags":       {KindSignature, "signature flags (SigFlags)"},
 	"XFA":            {KindUserData, "XFA form packet"},
@@ -365,6 +378,10 @@ func (c *pdfCleaner) dropDict(d *pdfDict) (Kind, string, bool) {
 	}
 	if d.name("FT") == "Sig" {
 		return KindSignature, "signature field", true
+	}
+	if d.has("ByteRange") {
+		// A signature value, whatever its /Type (many writers leave it out).
+		return KindSignature, "signature dictionary", true
 	}
 	if isActionDict(d) {
 		s := d.name("S")
@@ -457,7 +474,10 @@ func (c *pdfCleaner) dropKey(ctx string, d *pdfDict, key pdfName, isStream bool)
 		if key == "XFA" {
 			return KindUserData, "XFA form packet", true
 		}
-	case "annot":
+	case "annot.Widget", "annot.Text", "annot.Link", "annot.FreeText", "annot.Line", "annot.Square",
+		"annot.Circle", "annot.Polygon", "annot.PolyLine", "annot.Highlight", "annot.Underline",
+		"annot.Squiggly", "annot.StrikeOut", "annot.Stamp", "annot.Caret", "annot.Ink", "annot.Popup",
+		"annot.Redact", "annot.Watermark", "annot.PrinterMark", "annot.TrapNet", "annot.Projection":
 		switch key {
 		case "M", "CreationDate":
 			return KindDates, "annotation " + string(key), true
@@ -484,15 +504,20 @@ func (c *pdfCleaner) dropKey(ctx string, d *pdfDict, key pdfName, isStream bool)
 	return "", "", false
 }
 
-// dict cleans a dictionary. ctx is the context the parent gave it; the
-// dictionary's own /Type and /Subtype refine it. isStream is set for the
-// dictionary of a stream, whose Length is written again by the writer.
+// dict cleans a dictionary against its schema. ctx is the schema the parent
+// gave it; the dictionary's own /Type and keys refine it. A key the schema does
+// not list, or whose value has a type the schema does not allow, is dropped and
+// reported. isStream is set for the dictionary of a stream: its Filter and
+// DecodeParms are kept, and its Length is written again by the writer.
 func (c *pdfCleaner) dict(d *pdfDict, ctx string, depth int, isStream bool) (*pdfDict, error) {
 	if depth > maxPDFDepth {
 		return nil, fmt.Errorf("%w: nesting deeper than %d", ErrLimit, maxPDFDepth)
 	}
-	ctx = refineContext(d, ctx)
+	ctx = pdfRefineSchema(d, ctx)
 	out := newPDFDict()
+	if ctx == "" {
+		return out, nil
+	}
 	for _, key := range d.keys {
 		if kind, loc, drop := c.dropKey(ctx, d, key, isStream); drop {
 			if loc != "" {
@@ -500,51 +525,51 @@ func (c *pdfCleaner) dict(d *pdfDict, ctx string, depth int, isStream bool) (*pd
 			}
 			continue
 		}
-		hint := ""
+		var rule, child string
 		switch {
-		case ctx == "catalog" && key == "Names":
-			hint = "names"
-		case ctx == "catalog" && key == "AcroForm":
-			hint = "acroform"
-		case ctx == "thread" && key == "I":
-			hint = "info"
-		case key == "Contents" || key == "CharProcs":
-			c.markContent(d.vals[key])
+		case isStream && key == "Length":
+			continue // written again by the writer
+		case isStream && key == "Filter":
+			rule = "nax"
+		case isStream && key == "DecodeParms":
+			rule, child = "dax", "decodeparms"
+		default:
+			r, listed := pdfSchemaRule(ctx, key)
+			if !listed {
+				if g, ok := genericDrop[key]; ok {
+					c.j.remove(g.kind, g.loc, 1)
+				} else {
+					c.j.remove(KindUnknownBlock, fmt.Sprintf("unlisted key /%s in %s", key, ctx), 1)
+				}
+				continue
+			}
+			rule, child = r, pdfChildOf(ctx, key)
 		}
-		v, keep, err := c.value(d.vals[key], hint, depth+1)
+		v := d.vals[key]
+		if !pdfTypeOK(rule, v) {
+			c.j.remove(KindUnknownBlock, fmt.Sprintf("key /%s in %s has a type the schema does not allow", key, ctx), 1)
+			continue
+		}
+		if child == "" {
+			child = pdfChildOf(ctx, key)
+		}
+		if key == "Contents" || key == "CharProcs" {
+			c.markContent(v)
+		}
+		cv, keep, err := c.value(v, child, depth+1)
 		if err != nil {
 			return nil, err
 		}
 		if !keep {
 			continue
 		}
-		if _, isNull := v.(pdfNull); isNull {
+		if _, isNull := cv.(pdfNull); isNull {
 			continue
 		}
-		out.set(key, v)
+		out.set(key, cv)
 	}
 	c.reportKept(ctx, d)
 	return out, nil
-}
-
-// refineContext picks the context from the dictionary's own type when the
-// parent did not give one.
-func refineContext(d *pdfDict, ctx string) string {
-	switch d.name("Type") {
-	case "Catalog":
-		return "catalog"
-	case "Thread":
-		return "thread"
-	case "Annot":
-		return "annot"
-	}
-	if d.name("Type") == "" && annotSubtypes[d.name("Subtype")] && d.has("Rect") {
-		return "annot"
-	}
-	if isActionDict(d) {
-		return "action"
-	}
-	return ctx
 }
 
 // markContent marks the streams a Contents or CharProcs entry points to, so
@@ -569,15 +594,19 @@ func (c *pdfCleaner) markContent(v pdfObj) {
 }
 
 // reportKept lists content this cleaner keeps on purpose, so nothing it keeps
-// is silent.
+// is silent: text that is visible or used for accessibility.
 func (c *pdfCleaner) reportKept(ctx string, d *pdfDict) {
-	switch ctx {
-	case "annot":
-		if s, ok := d.get("Contents"); ok {
-			if str, ok := s.(pdfString); ok && len(str) > 0 {
+	if strings.HasPrefix(ctx, "annot") {
+		if str, ok := d.get("Contents"); ok {
+			if s, ok := str.(pdfString); ok && len(s) > 0 {
 				c.j.keep(KindComment, "annotation contents kept (RemoveHiddenContent removes them)", 1)
 			}
 		}
+		if d.has("RC") {
+			c.j.keep(KindComment, "annotation rich text kept (visible text)", 1)
+		}
+	}
+	switch ctx {
 	case "catalog":
 		if d.has("Outlines") {
 			c.j.keep(KindUserData, "outline titles kept", 1)
@@ -591,14 +620,30 @@ func (c *pdfCleaner) reportKept(ctx string, d *pdfDict) {
 		if d.has("OCProperties") {
 			c.j.keep(KindHidden, "optional content groups kept (layer names are visible text)", 1)
 		}
-	}
-	if d.has("V") && d.name("FT") != "" && !c.j.opts.RemoveHiddenContent {
-		c.j.keep(KindUserData, "form field values kept (RemoveHiddenContent refuses files with forms)", 1)
-	}
-	if d.name("Type") == "StructElem" {
-		if d.has("ActualText") && !c.j.opts.RemoveHiddenContent {
-			c.j.keep(KindUserData, "structure element ActualText kept (text extraction uses it)", 1)
+	case "outline":
+		if d.has("Title") {
+			c.j.keep(KindUserData, "outline title kept (visible text)", 1)
 		}
+	case "field", "annot.Widget":
+		if d.has("V") {
+			c.j.keep(KindUserData, "form field value V kept (RemoveHiddenContent refuses files with forms)", 1)
+		}
+		if d.has("DV") {
+			c.j.keep(KindUserData, "form default value DV kept", 1)
+		}
+		if d.has("TU") {
+			c.j.keep(KindUserData, "form field alternate name TU kept (accessibility)", 1)
+		}
+	case "props", "structelem":
+		if d.has("ActualText") {
+			c.j.keep(KindUserData, "ActualText kept (text extraction and accessibility use it)", 1)
+		}
+		if d.has("Alt") {
+			c.j.keep(KindUserData, "alternate text Alt kept (accessibility)", 1)
+		}
+	}
+	if d.has("Lang") && ctx != "props" {
+		c.j.keep(KindUserData, "language Lang kept (accessibility)", 1)
 	}
 }
 
@@ -636,7 +681,8 @@ func (c *pdfCleaner) stream(s *pdfStream, ctx string, num int) (*pdfStream, erro
 	if err != nil {
 		return nil, err
 	}
-	if reencoded {
+	// An image keeps its own filter: imageData set DCTDecode and the JPEG data.
+	if reencoded && subtype != "Image" {
 		setFlate(d)
 	}
 	d.set("Length", pdfInt(len(data)))
@@ -668,6 +714,7 @@ func (c *pdfCleaner) imageData(s *pdfStream, d *pdfDict, steps []pdfFilterStep) 
 		c.j.keep(KindStructure, "image data copied unchanged (filter not cleaned)", 1)
 		return s.raw, false, nil
 	}
+	c.setDCTFilter(d, steps[len(steps)-1].parms)
 	data := s.raw
 	for _, st := range steps[:len(steps)-1] {
 		var err error
@@ -680,6 +727,8 @@ func (c *pdfCleaner) imageData(s *pdfStream, d *pdfDict, steps []pdfFilterStep) 
 	if err != nil {
 		return nil, false, err
 	}
+	// PDF viewers ignore the EXIF orientation of an embedded JPEG, so it is removed.
+	cj.pdfImage = true
 	clean, err := cleanJPEG(cj, data)
 	c.j.absorb(cj)
 	if err != nil {
@@ -688,21 +737,44 @@ func (c *pdfCleaner) imageData(s *pdfStream, d *pdfDict, steps []pdfFilterStep) 
 	if len(steps) == 1 && bytes.Equal(clean, s.raw) {
 		return s.raw, false, nil
 	}
+	return clean, true, nil
+}
+
+// setDCTFilter makes the image's filter DCTDecode alone. Only ColorTransform
+// survives in DecodeParms: it changes how the decoder reads the colours, so
+// dropping it would change the picture. Any other parameter is dropped and
+// listed.
+func (c *pdfCleaner) setDCTFilter(d *pdfDict, parms *pdfDict) {
 	d.set("Filter", pdfName("DCTDecode"))
 	d.del("DecodeParms")
-	return clean, true, nil
+	if parms == nil {
+		return
+	}
+	out := newPDFDict()
+	for _, k := range parms.keys {
+		if k == "ColorTransform" {
+			if v, ok := parms.get(k); ok {
+				out.set(k, v)
+			}
+			continue
+		}
+		c.j.remove(KindStructure, "DCT decode parameter /"+string(k)+" dropped", 1)
+	}
+	if len(out.keys) > 0 {
+		d.set("DecodeParms", out)
+	}
 }
 
 // contentData cleans a page content stream: comments are removed by the
 // token rewriter, and inline marked-content property lists are kept and listed.
 func (c *pdfCleaner) contentData(s *pdfStream, steps []pdfFilterStep) ([]byte, bool, error) {
 	if len(steps) == 0 {
-		out, comments, props, err := pdfStripContent(s.raw)
+		out, st, err := pdfStripContent(s.raw)
 		if err != nil {
 			return nil, false, err
 		}
-		c.reportContent(comments, props)
-		if comments == 0 {
+		c.reportContent(st)
+		if st.comments == 0 && st.droppedKeys == 0 {
 			return s.raw, false, nil
 		}
 		return pdfFlate(out), true, nil
@@ -711,23 +783,26 @@ func (c *pdfCleaner) contentData(s *pdfStream, steps []pdfFilterStep) ([]byte, b
 	if err != nil {
 		return nil, false, err
 	}
-	out, comments, props, err := pdfStripContent(data)
+	out, st, err := pdfStripContent(data)
 	if err != nil {
 		return nil, false, err
 	}
-	c.reportContent(comments, props)
-	if comments == 0 {
+	c.reportContent(st)
+	if st.comments == 0 && st.droppedKeys == 0 {
 		return s.raw, false, nil
 	}
 	return pdfFlate(out), true, nil
 }
 
-func (c *pdfCleaner) reportContent(comments, props int) {
-	if comments > 0 {
-		c.j.remove(KindComment, "content stream comments", comments)
+func (c *pdfCleaner) reportContent(st pdfContentStats) {
+	if st.comments > 0 {
+		c.j.remove(KindComment, "content stream comments", st.comments)
 	}
-	if props > 0 {
-		c.j.keep(KindUserData, "marked-content property lists kept (may hold ActualText)", props)
+	if st.droppedKeys > 0 {
+		c.j.remove(KindUnknownBlock, "marked-content property list keys not listed in the schema", st.droppedKeys)
+	}
+	if st.propLists > 0 {
+		c.j.keep(KindUserData, "marked-content property lists kept (MCID, ActualText, Alt, E, Lang only)", st.propLists)
 	}
 }
 
@@ -752,4 +827,43 @@ func (c *pdfCleaner) profileData(s *pdfStream, steps []pdfFilterStep) ([]byte, b
 		return s.raw, false, nil
 	}
 	return pdfFlate(scrubbed), true, nil
+}
+
+// iccFallback handles [/ICCBased ref] whose profile cannot be parsed. Viewers
+// that cannot read a profile draw with its /Alternate space, so when the
+// Alternate is the device space for /N components the colour space is replaced
+// by that device space: the rendering is the same. Otherwise the profile is
+// still refused by profileData.
+func (c *pdfCleaner) iccFallback(arr pdfArray) (pdfName, bool) {
+	if len(arr) != 2 || arr[0] != pdfObj(pdfName("ICCBased")) {
+		return "", false
+	}
+	ref, ok := arr[1].(pdfRef)
+	if !ok {
+		return "", false
+	}
+	s, ok := c.f.resolve(ref.num).(*pdfStream)
+	if !ok {
+		return "", false
+	}
+	n, ok := s.dict.int("N")
+	if !ok {
+		return "", false
+	}
+	dev := map[int64]pdfName{1: "DeviceGray", 3: "DeviceRGB", 4: "DeviceCMYK"}[n]
+	if dev == "" || s.dict.name("Alternate") != dev {
+		return "", false
+	}
+	data, err := pdfDecodeStream(c.j, s.dict, s.raw)
+	if err != nil || len(data) < 132 || string(data[36:40]) != "acsp" {
+		return "", false
+	}
+	probe, err := c.j.child(FormatJPEG)
+	if err != nil {
+		return "", false
+	}
+	if _, ok := scrubICC(probe, data); ok {
+		return "", false
+	}
+	return dev, true
 }

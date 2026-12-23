@@ -152,6 +152,12 @@ func (st *jpegState) appSegmentExif(j *job, out []byte, marker byte, body []byte
 		if err != nil {
 			return nil, err
 		}
+		if j.pdfImage {
+			if orient != 0 {
+				j.remove(KindOrientation, "APP1 orientation ignored by PDF viewers, removed", 1)
+			}
+			return out, nil
+		}
 		if st.exifDone {
 			return out, nil
 		}

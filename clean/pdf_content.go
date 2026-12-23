@@ -5,18 +5,24 @@ import (
 	"fmt"
 )
 
-// pdfStripContent rewrites page content data with every comment removed. It
-// works on tokens and keeps each token's bytes exactly, so the drawing
+// pdfContentStats counts what the content rewriter removed and kept.
+type pdfContentStats struct {
+	comments    int // comments removed
+	propLists   int // inline marked-content property lists kept (with at least one kept key)
+	droppedKeys int // keys removed from inline property lists
+}
+
+// pdfStripContent rewrites page content data. Every comment is removed, and
+// every inline dictionary (the property list of BDC or DP) keeps only the keys
+// the props schema lists. Other tokens keep their bytes exactly, so the drawing
 // operators and their operands are the same; only the white space between
-// tokens changes. Inline image data (between ID and EI) is copied as it is.
-// It returns the rewritten data, the number of comments removed, and the number
-// of marked-content property lists written inline (BDC or DP with a dictionary
-// operand), which are kept and reported.
-func pdfStripContent(data []byte) ([]byte, int, int, error) {
+// tokens changes. Inline image data (between ID and EI) is copied as it is, and
+// an inline JPEG is refused.
+func pdfStripContent(data []byte) ([]byte, pdfContentStats, error) {
 	var out bytes.Buffer
-	comments, props := 0, 0
+	var st pdfContentStats
 	lx := &pdfLexer{b: data}
-	prevKind := byte(0) // kind of the previous token: 'E' for a dictionary close
+	prevKind := byte(0)
 	emit := func(tok []byte) {
 		if out.Len() > 0 {
 			out.WriteByte(' ')
@@ -24,33 +30,48 @@ func pdfStripContent(data []byte) ([]byte, int, int, error) {
 		out.Write(tok)
 	}
 	for {
-		start, kind, end, ok := nextContentToken(data, &lx.p, &comments)
+		start, kind, end, ok := nextContentToken(data, &lx.p, &st.comments)
 		if !ok {
 			break
 		}
 		tok := data[start:end]
-		if kind == 'o' && string(tok) == "BDC" || kind == 'o' && string(tok) == "DP" {
-			if prevKind == 'E' {
-				props++
+		if kind == 'D' {
+			// An inline dictionary: parse it and keep only the listed keys.
+			lx2 := &pdfLexer{b: data, p: end}
+			d, err := lx2.dict(0, maxPDFDepth, func() error { return nil })
+			if err != nil {
+				return nil, st, fmt.Errorf("%w: malformed inline dictionary in content", ErrMalformed)
 			}
+			lx.p = lx2.p
+			kept := filterPropList(d, &st)
+			var buf bytes.Buffer
+			if err := pdfWriteValue(&buf, nil, kept); err != nil {
+				return nil, st, err
+			}
+			emit(buf.Bytes())
+			prevKind = 'E'
+			continue
 		}
 		emit(tok)
 		prevKind = kind
 		if kind == 'o' && string(tok) == "BI" {
 			// Copy the operands up to ID, then the image data raw up to EI.
 			for {
-				s2, k2, e2, ok2 := nextContentToken(data, &lx.p, &comments)
+				s2, k2, e2, ok2 := nextContentToken(data, &lx.p, &st.comments)
 				if !ok2 {
-					return out.Bytes(), comments, props, nil
+					return out.Bytes(), st, nil
 				}
 				t2 := data[s2:e2]
+				if string(t2) == "/DCT" || string(t2) == "/DCTDecode" {
+					// An inline JPEG keeps its EXIF block in the data, which is not cleaned.
+					return nil, st, fmt.Errorf("%w: inline JPEG images cannot be cleaned in this version", ErrUnsupported)
+				}
 				emit(t2)
 				prevKind = k2
 				if k2 == 'o' && string(t2) == "ID" {
 					break
 				}
 			}
-			// One white-space byte separates ID from the data.
 			if lx.p < len(data) && pdfWhite(data[lx.p]) {
 				lx.p++
 			}
@@ -59,7 +80,7 @@ func pdfStripContent(data []byte) ([]byte, int, int, error) {
 			if ei < 0 {
 				out.WriteByte(' ')
 				out.Write(data[dataStart:])
-				return out.Bytes(), comments, props, nil
+				return out.Bytes(), st, nil
 			}
 			out.WriteByte(' ')
 			out.Write(data[dataStart:ei])
@@ -67,7 +88,29 @@ func pdfStripContent(data []byte) ([]byte, int, int, error) {
 			prevKind = 'o'
 		}
 	}
-	return out.Bytes(), comments, props, nil
+	_ = prevKind
+	return out.Bytes(), st, nil
+}
+
+// filterPropList keeps the listed keys of an inline property list and counts the
+// rest. Values of the kept keys are checked by type.
+func filterPropList(d *pdfDict, st *pdfContentStats) *pdfDict {
+	out := newPDFDict()
+	kept := false
+	for _, k := range d.keys {
+		rule, listed := pdfSchemaRule("props", k)
+		v := d.vals[k]
+		if _, isRef := v.(pdfRef); isRef || !listed || !pdfTypeOK(rule, v) {
+			st.droppedKeys++
+			continue
+		}
+		out.set(k, v)
+		kept = true
+	}
+	if kept {
+		st.propLists++
+	}
+	return out
 }
 
 // nextContentToken reads the next token from data at *pos, skipping white
