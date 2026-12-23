@@ -160,6 +160,23 @@ MUTATIONS = [
      "case e.tag == tiffTagOrientation:", "case e.tag == 0xFFFF:"),
     ("TIFF Exif IFD removal not reported", "clean/tiff.go",
      "r.j.remove(kind, pv.name, 1)", "_ = kind"),
+    ("PSD version flag zeroed", "clean/psd.go",
+     "\tout := append([]byte(nil), data[:5]...)",
+     "\tout := append([]byte(nil), 0, 0, 0, 0, 0)"),
+    ("PSD unknown resource kept", "clean/psd.go",
+     '\tj.remove(KindUnknownBlock, where+" (not on the allow-list)", 1)\n\treturn nil, nil',
+     "\treturn data, nil"),
+    ("PSD smart object not refused", "clean/psd.go",
+     "if psdRefusedKeys[key] {", "if false && psdRefusedKeys[key] {"),
+    ("PSD trailing after merged image not reported", "clean/psd.go",
+     "if trailing := len(data) - size; trailing > 0 {",
+     "if trailing := len(data) - size; trailing > 0 && false {"),
+    ("PSB 8-byte block length read as 4", "clean/psd.go",
+     "if h.big && psdBigKeys[key] {\n\t\tlenSize = 8",
+     "if false && h.big && psdBigKeys[key] {\n\t\tlenSize = 8"),
+    ("PSD zero padding not reported", "clean/psd.go",
+     'j.remove(KindTrailing, "zero padding after the layer and mask information", len(body)-pos)',
+     "_ = len(body) - pos"),
 ]
 
 def go_test(dst):
