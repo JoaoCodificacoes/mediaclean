@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>io.github.joaocodificacoes</groupId>
+  <artifactId>mediaclean</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <packaging>jar</packaging>
+
+  <name>MediaClean</name>
+  <description>Removes hidden data (GPS, device, author, dates, edit history) from files, in-process on the JVM.</description>
+  <url>https://github.com/JoaoCodificacoes/mediaclean</url>
+  <licenses>
+    <license>
+      <name>MIT License</name>
+      <distribution>repo</distribution>
+    </license>
+  </licenses>
+
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <junit.version>5.11.4</junit.version>
+    <chicory.version>1.7.5</chicory.version>
+    <!-- The Go toolchain builds the cleaner module. Users of the jar never need it. -->
+    <go.executable>go</go.executable>
+    <wasm.file>${project.build.directory}/wasm/mediaclean.wasm</wasm.file>
+    <wasm.entry>io.github.joaocodificacoes.mediaclean.internal.MediaCleanModule</wasm.entry>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.dylibso.chicory</groupId>
+      <artifactId>runtime</artifactId>
+      <version>${chicory.version}</version>
+    </dependency>
+    <!-- Benchmark only (test scope): the comparison in src/test/.../bench. Never a runtime dependency. -->
+    <dependency>
+      <groupId>org.apache.commons</groupId>
+      <artifactId>commons-imaging</artifactId>
+      <version>1.0.0-alpha6</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <version>${junit.version}</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <!-- 1. Build the cleaner module from the Go code in the repository root. -->
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <version>3.5.0</version>
+        <executions>
+          <execution>
+            <id>build-wasm</id>
+            <phase>initialize</phase>
+            <goals><goal>exec</goal></goals>
+            <configuration>
+              <executable>${go.executable}</executable>
+              <workingDirectory>${project.basedir}/..</workingDirectory>
+              <environmentVariables>
+                <GOOS>wasip1</GOOS>
+                <GOARCH>wasm</GOARCH>
+                <CGO_ENABLED>0</CGO_ENABLED>
+              </environmentVariables>
+              <arguments>
+                <argument>build</argument>
+                <argument>-trimpath</argument>
+                <argument>-buildmode=c-shared</argument>
+                <argument>-o</argument>
+                <argument>${wasm.file}</argument>
+                <argument>./cmd/mediaclean-wasm</argument>
+              </arguments>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <!-- 2. Compile the module to JVM bytecode ahead of time. -->
+      <plugin>
+        <groupId>com.dylibso.chicory</groupId>
+        <artifactId>chicory-compiler-maven-plugin</artifactId>
+        <version>${chicory.version}</version>
+        <executions>
+          <execution>
+            <id>compile-wasm</id>
+            <goals><goal>compile</goal></goals>
+            <configuration>
+              <wasmFile>${wasm.file}</wasmFile>
+              <name>${wasm.entry}</name>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.13.0</version>
+        <configuration>
+          <release>17</release>
+          <compilerArgs>
+            <arg>-Xlint:all</arg>
+            <arg>-Werror</arg>
+          </compilerArgs>
+        </configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>3.5.2</version>
+        <configuration>
+          <systemPropertyVariables>
+            <mediaclean.wasm>${wasm.file}</mediaclean.wasm>
+          </systemPropertyVariables>
+        </configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <version>3.4.2</version>
+      </plugin>
+    </plugins>
+  </build>
+</project>

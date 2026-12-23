@@ -20,6 +20,9 @@ type job struct {
 	// shared is the state every job of one Clean call uses: the decompressed
 	// bytes so far, which MaxDecompressedBytes limits for the whole call.
 	shared *jobShared
+	// pdfImage is set for a JPEG embedded in a PDF. Viewers ignore its EXIF
+	// orientation, so the orientation is removed rather than rebuilt.
+	pdfImage bool
 }
 
 // jobShared is the state shared by a top-level job and the jobs it starts for
