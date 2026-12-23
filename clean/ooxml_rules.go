@@ -160,6 +160,7 @@ func (p *ooxPlan) cleanXMLPart(name string) ([]byte, error) {
 		p.wordRules,
 		p.sheetRules,
 		p.pptRules,
+		extensionStep,
 		vocabularyStep,
 	}
 	for _, step := range steps {

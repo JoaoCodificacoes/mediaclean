@@ -1,0 +1,30 @@
+N	http://schemas.microsoft.com/office/2006/metadata/contentType	contentTypeSchema
+N	http://schemas.microsoft.com/office/2006/metadata/properties	properties
+N	http://schemas.microsoft.com/office/drawing/2010/main	useLocalDpi
+N	http://schemas.microsoft.com/office/drawing/2014/main	rowId
+N	http://schemas.microsoft.com/office/drawing/2016/SVG/main	svgBlip
+N	http://schemas.microsoft.com/office/powerpoint/2010/main	defaultImageDpi discardImageEditData section sectionLst sldId sldIdLst
+N	http://schemas.microsoft.com/office/powerpoint/2012/main	chartTrackingRefBased sldGuideLst
+N	http://schemas.microsoft.com/office/thememl/2012/main	themeFamily
+N	http://schemas.microsoft.com/office/word/2010/wordml	defaultImageDpi
+N	http://schemas.microsoft.com/office/word/2012/wordml	chartTrackingRefBased
+N	http://schemas.microsoft.com/office/word/2016/wordml/cid	commentId commentsIds
+N	http://schemas.microsoft.com/sharepoint/v3/contenttype/forms	Display FormTemplates New
+U	http://schemas.microsoft.com/office/mac/excel/2008/main	drop	Mac platform markers (ArchID, PLV); not needed to render
+U	{05A4C25C-085E-4340-85A3-A5531E510DB2}	keep	
+U	{0D108BD9-81ED-4DB2-BD59-A6C34878D82A}	keep	
+U	{28A0092B-C50C-407E-A947-70E740481C1C}	keep	
+U	{521415D9-36F7-43E2-AB2F-B90AF26B5E84}	keep	PowerPoint sections (p14:sectionLst)
+U	{7626C862-2A13-11E5-B345-FEFF819CDC9F}	keep	
+U	{96DAC541-7B7A-43D3-8B79-37D633B846F1}	keep	SVG picture (asvg:svgBlip)
+U	{9D8B030D-6E8A-4147-A177-3AD203B41FA5}	keep	
+U	{BB962C8B-B14F-4D97-AF65-F5344CB8AC3E}	drop	p14:creationId, a random id that fingerprints the file
+U	{C3380CC4-5D6E-409C-BE32-E72D297353CC}	keep	
+U	{CE6537A1-D6FC-4f65-9D91-7224C49458BB}	keep	
+U	{D31A062A-798A-4329-ABDD-BBA856620510}	keep	
+U	{D42A27DB-BD31-4B8C-83A1-F6EECF244321}	drop	p14 modId, a modification id; not needed to render
+U	{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}	keep	
+U	{E76CE94A-603C-4142-B9EB-6D1370010A27}	keep	
+U	{EFAFB233-063F-42B5-8137-9DF3F51BA10A}	keep	
+U	{FD5EFAAD-0ECE-453E-9831-46B23BE46B34}	keep	
+U	{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236}	drop	a16:creationId, a random id that fingerprints the file
