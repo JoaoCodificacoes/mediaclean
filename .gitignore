@@ -1,0 +1,7 @@
+web/node_modules/
+web/dist/
+*.test
+*.out
+coverage.out
+.env*
+.DS_Store
