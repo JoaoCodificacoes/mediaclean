@@ -334,12 +334,17 @@ func cleanODFPart(j *job, name string, plain []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
-	commonXMLClean(j, name, root)
-	dropRSIDs(j, name, root)
 	doc := root.docElement()
 	if doc == nil {
 		return nil, fmt.Errorf("%w: %s has no root element", ErrMalformed, name)
 	}
+	if path.Base(name) == "content.xml" || path.Base(name) == "styles.xml" {
+		if field, ok := odfMetaField(doc); ok {
+			return nil, fmt.Errorf("%w: %s shows a document property in a field (text:%s); cleaning would change what the document shows", ErrUnsupported, name, field)
+		}
+	}
+	commonXMLClean(j, name, root)
+	dropRSIDs(j, name, root)
 	switch path.Base(name) {
 	case "meta.xml":
 		cleanODFMeta(j, name, doc)
@@ -349,6 +354,29 @@ func cleanODFPart(j *job, name string, plain []byte) ([]byte, error) {
 		cleanODFBody(j, name, doc)
 	}
 	return serializeXML(root), nil
+}
+
+// odfMetaFields are the fields that display a document property this cleaner
+// removes (dates, author, subject, keywords, description, user-defined values,
+// template). Their value comes from meta.xml, so a document that shows one of
+// them would look different after cleaning, and it is refused. The title is
+// kept, so a title field is left alone.
+var odfMetaFields = map[string]bool{
+	"subject": true, "keywords": true, "description": true,
+	"creation-date": true, "creation-time": true, "modification-date": true, "modification-time": true,
+	"print-date": true, "print-time": true, "printed-by": true,
+	"author-name": true, "author-initials": true, "user-defined": true, "template-name": true,
+}
+
+// odfMetaField returns the first metadata field used in the tree, if any.
+func odfMetaField(doc *xnode) (string, bool) {
+	var found string
+	doc.eachElem(func(e *xnode) {
+		if found == "" && e.ns == nsText && odfMetaFields[e.local] {
+			found = e.local
+		}
+	})
+	return found, found != ""
 }
 
 // dropRSIDs removes revision-session identifiers from every element.

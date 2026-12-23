@@ -85,7 +85,7 @@ const odfManifestXML = `<?xml version="1.0" encoding="UTF-8"?>
 
 // odfTestFiles returns the members of a planted package, in order. The
 // mimetype comes first, as the format requires.
-func odfTestFiles(t *testing.T, mime string) (map[string][]byte, []string) {
+func odfTestFiles(t testing.TB, mime string) (map[string][]byte, []string) {
 	t.Helper()
 	png := tinyPNGWithText(t, canary+"-pngtext")
 	files := map[string][]byte{
@@ -118,7 +118,7 @@ func odfTestFiles(t *testing.T, mime string) (map[string][]byte, []string) {
 // odfPackage writes a package with the mimetype stored and every other member
 // deflated, the way the format asks. A comment and trailing bytes are added
 // when trailer is set.
-func odfPackage(t *testing.T, files map[string][]byte, order []string, trailer bool) []byte {
+func odfPackage(t testing.TB, files map[string][]byte, order []string, trailer bool) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	w := zip.NewWriter(&buf)
@@ -341,4 +341,59 @@ func TestODFDeepNestingRefused(t *testing.T) {
 	if !errors.Is(err, ErrLimit) {
 		t.Fatalf("err = %v, want ErrLimit", err)
 	}
+}
+
+// The mimetype must be the first member and stored. A package that breaks
+// either rule is not an OpenDocument file: it is a plain ZIP with a document
+// marker, which is refused.
+func TestODFMimetypeRules(t *testing.T) {
+	files, order := odfTestFiles(t, odtMIME)
+	late := append([]string{"content.xml"}, order[1:]...)
+	late = append(late, "mimetype")
+	cases := map[string][]string{
+		"mimetype not first": late,
+	}
+	for name, ord := range cases {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			w := zip.NewWriter(&buf)
+			for _, n := range ord {
+				method := zip.Deflate
+				if n == "mimetype" {
+					method = zip.Store
+				}
+				fw, err := w.CreateHeader(&zip.FileHeader{Name: n, Method: method})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, _ = fw.Write(files[n])
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Clean(context.Background(), buf.Bytes(), Options{})
+			if !errors.Is(err, ErrUnsupported) && !errors.Is(err, ErrMalformed) {
+				t.Fatalf("err = %v, want a refusal", err)
+			}
+		})
+	}
+}
+
+// A header or footer that shows a document property (here the modification
+// date) reads its value from the metadata that cleaning removes. The document
+// would look different, so it is refused.
+func TestODFMetadataFieldRefused(t *testing.T) {
+	files, order := odfTestFiles(t, odtMIME)
+	files["styles.xml"] = []byte(`<?xml version="1.0"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:master-styles><style:master-page xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"><style:footer><text:p><text:modification-date style:data-style-name="N75"/></text:p></style:footer></style:master-page></office:master-styles></office:document-styles>`)
+	_, err := Clean(context.Background(), odfPackage(t, files, order, false), Options{})
+	if !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("err = %v, want ErrUnsupported", err)
+	}
+}
+
+// The title is kept by the cleaner, so a field that shows it is not a reason to refuse.
+func TestODFTitleFieldAllowed(t *testing.T) {
+	files, order := odfTestFiles(t, odtMIME)
+	files["styles.xml"] = []byte(`<?xml version="1.0"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:master-styles><style:master-page xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"><style:footer><text:p><text:title/></text:p></style:footer></style:master-page></office:master-styles></office:document-styles>`)
+	mustClean(t, odfPackage(t, files, order, false), Options{})
 }
