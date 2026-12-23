@@ -9,6 +9,10 @@ import { prepareFile, FileRefused } from 'mediaclean';
 const { type, body } = await prepareFile(file, { signal, onProgress });
 ```
 
+**This package does not remove metadata from GIFs, or from videos that already fit the limits: they are
+sent unchanged, with any GPS position and comments. Always run the Go package on the server before you
+store or show an upload.**
+
 - Photos are redrawn as JPEG, which shrinks them and drops metadata.
 - GIFs pass through unchanged.
 - An MP4 with H.264 video and AAC or no audio, within the limits, passes through

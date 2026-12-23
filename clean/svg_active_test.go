@@ -3,6 +3,7 @@ package clean
 import (
 	"bytes"
 	"context"
+	"encoding/xml"
 	"errors"
 	"strings"
 	"testing"
@@ -99,6 +100,15 @@ func TestSVGRecognisedHoweverItIsWritten(t *testing.T) {
 	}
 	if _, err := Clean(context.Background(), []byte(`<SVG onload="x()"><SCRIPT>a</SCRIPT></SVG>`), Options{}); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("upper case root: %v, want a refusal", err)
+	}
+}
+
+func TestXMLScriptAttr(t *testing.T) {
+	for value, want := range map[string]bool{"JavaScript:x": true, "\tvb script:x": true, "data:text/html,x": true,
+		"data:image/svg+xml,x": true, "data:image/png;base64,x": false, "https://example.org/": false, "database": false} {
+		if got := xmlScriptAttr(xml.Attr{Name: xml.Name{Local: "href"}, Value: value}); got != want {
+			t.Errorf("%q: %v, want %v", value, got, want)
+		}
 	}
 }
 

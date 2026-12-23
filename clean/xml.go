@@ -309,7 +309,8 @@ func (w *xmlWriter) script(what string) bool {
 }
 
 // xmlScriptAttr reports whether an attribute is an event handler of HTML or SVG, or
-// a javascript: link.
+// a link that runs a script (javascript:, vbscript:, or a data: document that can hold
+// one; a data: image is not).
 func xmlScriptAttr(a xml.Attr) bool {
 	name := asciiLower(a.Name.Local)
 	for _, p := range []string{"onload", "onunload", "onbeforeunload", "onclick", "ondblclick", "onerror", "onmouse", "onfocus",
@@ -320,13 +321,14 @@ func xmlScriptAttr(a xml.Attr) bool {
 		}
 	}
 	// A browser ignores control characters and spaces in the scheme.
-	scheme := strings.Map(func(r rune) rune {
+	link := asciiLower(strings.Map(func(r rune) rune {
 		if r <= ' ' {
 			return -1
 		}
 		return r
-	}, a.Value[:min(len(a.Value), 200)])
-	return strings.HasPrefix(asciiLower(scheme), "javascript:")
+	}, a.Value[:min(len(a.Value), 200)]))
+	return strings.HasPrefix(link, "javascript:") || strings.HasPrefix(link, "vbscript:") ||
+		strings.HasPrefix(link, "data:") && (!strings.HasPrefix(link, "data:image/") || strings.HasPrefix(link, "data:image/svg"))
 }
 
 // writeAttr writes one attribute with its value escaped.
