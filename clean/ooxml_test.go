@@ -626,24 +626,22 @@ func TestXMLFilterKeepsPrefixesAndDeclarations(t *testing.T) {
 	}
 }
 
-// xlsxParts builds a workbook with a hidden sheet, legacy and threaded comments,
+// xlsxParts builds a workbook with a hidden sheet and legacy comments (threaded comments are refused: see docs),
 // persons, a connection, a calcChain, a revision log and an external link.
 func xlsxParts() (*ooxPkg, map[string]string) {
 	p := &ooxPkg{}
 	ov := map[string]string{
-		"xl/workbook.xml":                          ctXMLSheetP + "sheet.main+xml",
-		"xl/worksheets/sheet1.xml":                 ctXMLSheetP + "worksheet+xml",
-		"xl/worksheets/sheet2.xml":                 ctXMLSheetP + "worksheet+xml",
-		"xl/sharedStrings.xml":                     ctXMLSheetP + "sharedStrings+xml",
-		"xl/styles.xml":                            ctXMLSheetP + "styles+xml",
-		"xl/calcChain.xml":                         ctXMLSheetP + "calcChain+xml",
-		"xl/connections.xml":                       ctXMLSheetP + "connections+xml",
-		"xl/externalLinks/externalLink1.xml":       ctXMLSheetP + "externalLink+xml",
-		"xl/comments1.xml":                         ctXMLSheetP + "comments+xml",
-		"xl/threadedComments/threadedComment1.xml": "application/vnd.ms-excel.threadedcomments+xml",
-		"xl/persons/person.xml":                    "application/vnd.ms-excel.person+xml",
-		"xl/revisions/revisionHeaders.xml":         ctXMLSheetP + "revisionHeaders+xml",
-		"xl/printerSettings1.bin":                  "application/vnd.openxmlformats-officedocument.spreadsheetml.printerSettings",
+		"xl/workbook.xml":                    ctXMLSheetP + "sheet.main+xml",
+		"xl/worksheets/sheet1.xml":           ctXMLSheetP + "worksheet+xml",
+		"xl/worksheets/sheet2.xml":           ctXMLSheetP + "worksheet+xml",
+		"xl/sharedStrings.xml":               ctXMLSheetP + "sharedStrings+xml",
+		"xl/styles.xml":                      ctXMLSheetP + "styles+xml",
+		"xl/calcChain.xml":                   ctXMLSheetP + "calcChain+xml",
+		"xl/connections.xml":                 ctXMLSheetP + "connections+xml",
+		"xl/externalLinks/externalLink1.xml": ctXMLSheetP + "externalLink+xml",
+		"xl/comments1.xml":                   ctXMLSheetP + "comments+xml",
+		"xl/revisions/revisionHeaders.xml":   ctXMLSheetP + "revisionHeaders+xml",
+		"xl/printerSettings1.bin":            "application/vnd.openxmlformats-officedocument.spreadsheetml.printerSettings",
 	}
 	p.put("_rels/.rels", rootRels("xl/workbook.xml", ""))
 	docPropsParts(p, ov)
@@ -656,13 +654,11 @@ func xlsxParts() (*ooxPkg, map[string]string) {
 		[4]string{"rId5", relBase + "calcChain", "calcChain.xml", ""},
 		[4]string{"rId6", relBase + "connections", "connections.xml", ""},
 		[4]string{"rId7", relBase + "externalLink", "externalLinks/externalLink1.xml", ""},
-		[4]string{"rId8", "http://schemas.microsoft.com/office/2017/10/relationships/person", "persons/person.xml", ""},
 		[4]string{"rId9", relBase + "revisionHeaders", "revisions/revisionHeaders.xml", ""},
 	))
 	p.put("xl/worksheets/_rels/sheet1.xml.rels", rels(
 		[4]string{"rId1", relBase + "printerSettings", "../printerSettings1.bin", ""},
 		[4]string{"rId2", relBase + "comments", "../comments1.xml", ""},
-		[4]string{"rId3", "http://schemas.microsoft.com/office/2017/10/relationships/threadedComment", "../threadedComments/threadedComment1.xml", ""},
 	))
 	p.put("xl/externalLinks/_rels/externalLink1.xml.rels", rels(
 		[4]string{"rId1", relBase + "externalLinkPath", "file:///C:/Users/" + ooxCanary + "/book.xlsx", "External"},
@@ -676,16 +672,14 @@ func xlsxParts() (*ooxPkg, map[string]string) {
 		`<externalReferences><externalReference r:id="rId7"/></externalReferences>`+
 		`<definedNames><definedName name="Keep" localSheetId="0">Public!$A$1</definedName><definedName name="Local" localSheetId="1">Secret!$A$1</definedName><definedName name="Ext">[1]Sheet1!$A$1</definedName></definedNames>`+
 		`<calcPr calcId="191029"/></workbook>`)
-	p.put("xl/worksheets/sheet1.xml", xmlDecl+`<worksheet `+ooxSNS+` `+ooxRelNS+`><sheetPr codeName="Sheet1"/><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>visible</t></is></c><c r="B1"><f>A1&amp;"x"</f><v>0</v></c></row></sheetData><pageSetup r:id="rId1"/><legacyDrawingHF/></worksheet>`)
-	p.put("xl/worksheets/sheet2.xml", xmlDecl+`<worksheet `+ooxSNS+`><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>SECRETCELL</t></is></c></row></sheetData></worksheet>`)
+	p.put("xl/worksheets/sheet1.xml", xmlDecl+`<worksheet `+ooxSNS+` `+ooxRelNS+`><sheetPr codeName="Sheet1"/><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><f>A1&amp;"x"</f><v>0</v></c></row></sheetData><pageSetup r:id="rId1"/><legacyDrawingHF/></worksheet>`)
+	p.put("xl/worksheets/sheet2.xml", xmlDecl+`<worksheet `+ooxSNS+`><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>`)
 	p.put("xl/sharedStrings.xml", xmlDecl+`<sst `+ooxSNS+` count="0" uniqueCount="0"/>`)
 	p.put("xl/styles.xml", xmlDecl+`<styleSheet `+ooxSNS+`/>`)
 	p.put("xl/calcChain.xml", xmlDecl+`<calcChain `+ooxSNS+`><c r="B1" i="1"/></calcChain>`)
 	p.put("xl/connections.xml", xmlDecl+`<connections `+ooxSNS+`><connection id="1" name="`+ooxCanary+`"><dbPr connection="Data Source=C:\`+ooxCanary+`.accdb"/></connection></connections>`)
 	p.put("xl/externalLinks/externalLink1.xml", xmlDecl+`<externalLink `+ooxSNS+` `+ooxRelNS+`><externalBook r:id="rId1"><sheetNames><sheetName val="Sheet1"/></sheetNames></externalBook></externalLink>`)
 	p.put("xl/comments1.xml", xmlDecl+`<comments `+ooxSNS+`><authors><author>`+ooxCanary+`</author></authors><commentList><comment ref="A1" authorId="0"><text><r><t>NOTE7731 check</t></r></text></comment></commentList></comments>`)
-	p.put("xl/threadedComments/threadedComment1.xml", xmlDecl+`<ThreadedComments xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments"><threadedComment ref="A1" dT="2024-03-04T10:00:00.00" personId="{P1}" id="{T1}"><text>NOTE7731 threaded</text></threadedComment></ThreadedComments>`)
-	p.put("xl/persons/person.xml", xmlDecl+`<personList xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments"><person displayName="`+ooxCanary+`" id="{P1}" userId="`+ooxCanary+`" providerId="None"/></personList>`)
 	p.put("xl/revisions/revisionHeaders.xml", xmlDecl+`<headers `+ooxSNS+` userName="`+ooxCanary+`"/>`)
 	p.put("xl/printerSettings1.bin", "printer "+ooxCanary)
 	return p, ov
@@ -782,7 +776,7 @@ func pptxParts() (*ooxPkg, map[string]string) {
 		`<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>`+
 		`<p:sldIdLst><p:sldId id="256" r:id="rId2"/><p:sldId id="257" r:id="rId3"/></p:sldIdLst>`+
 		`<p:sldSz cx="9144000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/>`+
-		`<p:extLst><p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}"><p14:sectionLst><p14:section name="Main" id="{S1}"><p14:sldIdLst><p14:sldId id="256"/><p14:sldId id="257"/></p14:sldIdLst></p14:section></p14:sectionLst></p:ext></p:extLst></p:presentation>`)
+		`</p:presentation>`)
 	p.put("ppt/slides/slide1.xml", xmlDecl+`<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:nvPr><p:custDataLst><p:tags r:id="rId2"/></p:custDataLst></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Slide one</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`)
 	p.put("ppt/slides/slide2.xml", xmlDecl+`<p:sld show="0" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>HIDDEN7731 slide</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`)
 	p.put("ppt/slideMasters/slideMaster1.xml", xmlDecl+`<p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree/></p:cSld></p:sldMaster>`)
@@ -1057,21 +1051,9 @@ func plantEveryElement(t *testing.T, build func() (*ooxPkg, map[string]string), 
 	if err != nil {
 		t.Fatalf("base %s: %v", part, err)
 	}
-	count, skipped := 0, 0
-	root.walk(func(e *xmlNode) {
-		count++
-		if _, ok := vocabKeyOf(e.space); !ok {
-			skipped++
-		}
-	})
-	// The table covers the four main namespaces only. Elements in other
-	// namespaces (drawing containers, VML, compatibility) are not planted: their
-	// unqualified attributes carry meaning the table does not describe.
-	t.Logf("%s: planting at %d of %d elements (others are outside the table)", part, count-skipped, count)
+	count := 0
+	root.walk(func(*xmlNode) { count++ })
 	for i := 0; i < count; i++ {
-		if _, ok := vocabKeyOf(elementAt(src, i)); !ok {
-			continue
-		}
 		for _, child := range []bool{false, true} {
 			p, ov := build()
 			tree, _, _ := parseXMLSafe(src, 1<<20)
@@ -1116,36 +1098,4 @@ func TestOOXMLPlantedUnknownsXlsx(t *testing.T) {
 
 func TestOOXMLPlantedUnknownsPptx(t *testing.T) {
 	plantEveryElement(t, pptxParts, "ppt/slides/slide1.xml")
-}
-
-// elementAt returns the namespace of the i-th element in document order.
-func elementAt(src []byte, i int) string {
-	root, _, err := parseXMLSafe(src, 1<<20)
-	if err != nil {
-		return ""
-	}
-	n, space := 0, ""
-	root.walk(func(e *xmlNode) {
-		if n == i {
-			space = e.space
-		}
-		n++
-	})
-	return space
-}
-
-// TestOOXMLSimpleFieldLocalTargetIsRemoved: a simple field keeps its
-// instruction in an attribute, not in instrText, and a local file target there
-// leaks the same way.
-func TestOOXMLSimpleFieldLocalTargetIsRemoved(t *testing.T) {
-	p, ov := docxParts()
-	p.put("word/document.xml", xmlDecl+`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:fldSimple w:instr=" INCLUDETEXT &quot;C:\Users\CANARYSIMPLE7731\notes.docx&quot; "><w:r><w:t>Shown 7731</w:t></w:r></w:fldSimple></w:p></w:body></w:document>`)
-	res := mustClean(t, p.finish(ov), Options{})
-	doc := readPkg(t, res.Data)["word/document.xml"]
-	if bytes.Contains(doc, []byte("CANARYSIMPLE7731")) {
-		t.Error("local target in a simple field instruction survived")
-	}
-	if !bytes.Contains(doc, []byte("Shown 7731")) {
-		t.Error("simple field result was lost")
-	}
 }

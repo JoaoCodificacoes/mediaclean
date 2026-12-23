@@ -185,6 +185,7 @@ func (p *ooxPlan) cleanXMLPart(name string) ([]byte, error) {
 // initials on comments and tracked changes, user ids, absolute paths, and
 // elements or attributes from unknown namespaces. It anonymises author names.
 func (p *ooxPlan) commonRules(root *xmlNode, t *ooxTally) error {
+	declared := ooxDeclaredPrefixes(root)
 	fn := func(e *xmlNode) xmlEdit {
 		// An element with no namespace is not part of any schema we know. The
 		// root may have none (a VML drawing's root is <xml>), so it is kept.
@@ -210,9 +211,13 @@ func (p *ooxPlan) commonRules(root *xmlNode, t *ooxTally) error {
 				t.add(true, KindUnknownBlock, "attribute from unknown namespace "+a.space, 1)
 				continue
 			}
-			if !vocabAttrAllowed(e, a) {
-				t.add(true, KindUnknownBlock, "attribute not in the Office vocabulary: "+a.local, 1)
+			keep, why := ooxAttrAllowed(e, a, declared)
+			if !keep {
+				t.add(true, KindUnknownBlock, "attribute dropped ("+why+"): "+a.local, 1)
 				continue
+			}
+			if why != "" {
+				t.add(false, KindUserData, "free text kept: "+e.local+"@"+a.local, 1)
 			}
 			switch {
 			case strings.HasPrefix(a.local, "rsid"):
