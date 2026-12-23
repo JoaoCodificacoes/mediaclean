@@ -15,7 +15,7 @@ public final class Formats {
     /** Every format name, in Go's order. */
     public static final List<String> NAMES = List.of(
             "JPEG", "PNG", "GIF", "WEBP", "BMP", "PNM", "SVG", "SVGZ", "GZIP", "TAR.GZ",
-            "MP4", "MOV", "M4A", "M4V", "M4B", "3GP", "F4V", "MP3", "AAC", "WAV", "AVI",
+            "MP4", "MOV", "M4A", "M4V", "M4B", "3GP", "F4V", "MP3", "AAC", "WAV", "AVI", "ASF",
             "AIFF", "FLAC", "ZIP", "TORRENT", "TAR", "XML", "CSS", "JP2", "J2K", "JPEG XL",
             "PDF", "MKV", "MKA", "WEBM", "OGG", "TIFF", "PSD", "HEIC", "AVIF");
 

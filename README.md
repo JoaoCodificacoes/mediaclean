@@ -160,6 +160,7 @@ is refused with a typed error; nothing is passed through unchecked.
 | JPEG XL (`.jxl`) | Exif, XMP and other boxes; bytes after the last frame | codestream, unchanged; frames walked to the end | frame or extra-channel names; ICC profile inside the codestream; permuted table of contents | jpegxl.md |
 | HEIC, HEIF, AVIF (`.heic`, `.heif`, `.avif`) | Exif and XMP items, thumbnails, depth and matte items, content type strings | the primary picture and the items it needs | image sequences; compact `mini` header; uncompressed items | heif.md |
 | AVI (`.avi`) | Exif and comments in frames, MPEG-4 user data | encoder strings where the decoder needs them, listed | RIFF sizes past the end of the file | avi.md |
+| WMV, WMA (`.wmv`, `.wma`, `.asf`) | titles, authors, tags, dates, file ID, codec descriptions, padding, MPEG-4 user data | playback values (shape, volume range), the seek index, Windows Media video data (not inspected, listed) | protected (DRM) files | asf.md |
 | Matroska, WebM, MKA (`.mkv`, `.webm`, `.mka`) | tags, attachments (except fonts needed by ASS subtitles), Void and CRC elements, unknown elements | packets, unchanged; fonts needed by subtitles, listed | encrypted tracks; laced video; two Segments; Segment past the end of the file | matroska.md |
 | Ogg, Vorbis, Opus, Speex, Theora, OGA (`.ogg`, `.oga`, `.ogv`, `.opus`) | comment packets, padding, application and picture blocks | audio and video packets, granules, streams | page checksum wrong; truncated; a non-standard header layout | ogg.md |
 | PDF (`.pdf`) | Info, XMP, document ID (rewritten), thumbnails, attachments, JavaScript, unreferenced objects | page content and fonts; colour profiles (an unparseable one is replaced by its `/Alternate` device space) | encrypted files; JPX images; inline images; content filters not on the list | pdf.md |
@@ -177,7 +178,7 @@ ZIP cleaner would keep them and report success; raw Sony ARW, Panasonic RW2, Can
 the cleaner does not decode) and the other RAW makers listed in raw.md. Each of these returns a typed error.
 
 <!-- In progress, not in this release: left out until each family has a result file.
-     Office (OOXML), OpenDocument, EPUB, WMV and WMA (ASF), raw ADTS AAC, rare audio
+     Office (OOXML), OpenDocument, EPUB, raw ADTS AAC, rare audio
      (APE, WavPack, Musepack, OptimFROG, TAK), and the other RAW makers (ORF, PEF, SRW, RAF). -->
 
 Not supported: RAR, and any format not in the table above. The cleaner refuses such a file with a typed error.

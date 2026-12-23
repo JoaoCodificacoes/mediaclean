@@ -1,4 +1,4 @@
-# ADTS results (family 5 of the v0.6 swarm)
+# ADTS results
 
 Scope: raw ADTS AAC, the frame-by-frame AAC stream that has no container. Status: **refused**.
 
@@ -18,7 +18,7 @@ would keep it silently, so every ADTS file is refused with the reason
 "raw ADTS AAC (encoder names can sit in AAC fill elements)".
 
 The codebook tables are data from the standard, not code. Adding them requires a source that can be
-checked against the standard; none was available to this family, so the format stays refused until one
+checked against the standard; none was available, so the format stays refused until one
 is found and checked.
 
 Requirements to lift the refusal (all must hold):
@@ -58,4 +58,4 @@ new coverage inputs, no failures.
 
 - The format is refused. No ADTS file is cleaned, and ID3 or APE tags around an ADTS stream are not
   removed either, because the stream as a whole is refused.
-- The mutation and the fuzz target test only the refusal path of this family.
+- The mutation and the fuzz target test only the refusal path.

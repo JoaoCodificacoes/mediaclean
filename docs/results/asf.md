@@ -1,4 +1,4 @@
-# ASF results (family 4 of the v0.6 swarm)
+# ASF results
 
 Scope: ASF files, the container of Windows Media video (WMV) and audio (WMA). The cleaner keeps the
 header's stream properties, the simple index and the data packets with their size and number. It
@@ -11,7 +11,7 @@ refused.
 | Set | Pass | Refused | Fail |
 |---|---|---|---|
 | Real public samples (18 files) | 11 | 7 | 0 |
-| Adversarial files built for this family (9) | 9 | 0 | 0 |
+| Adversarial files built for these tests (9) | 9 | 0 | 0 |
 
 The cleaned real samples and the adversarial files pass two gates:
 - the frame gate (`scripts/gates/matroska_check.py`): ffmpeg packets or decoded frames of every stream
@@ -19,7 +19,7 @@ The cleaned real samples and the adversarial files pass two gates:
 - the playback-properties gate (`scripts/gates/props_check.py`): ffprobe's view of every kept stream
   (codec, dimensions, sample and display aspect ratio, pixel format, colour, rotation, dispositions,
   sample rate, channel layout, frame rates) and the duration are unchanged. The frame gate alone
-  missed a lost aspect ratio (`adv/asf5/wide.wmv`, 64:45), which is why this gate exists.
+  missed a lost aspect ratio (a 64:45 video), which is why this gate exists.
 
 Not inspected, listed in the report by FourCC (copied, with a finding):
 - `MP43` (Microsoft MPEG-4 v3, no cleaner): 4 real samples. Copied with a finding
@@ -128,8 +128,8 @@ Refused (7), each with its reason:
 
 ## Known limits
 
-- No standalone `.wma` sample was found in the corpus; `b.wma` is an adversarial file built for the
-  family. Audio-only ASF is covered by the adversarial file only.
+- No standalone `.wma` sample was found in the corpus; `b.wma` is an adversarial file built for these
+  tests. Audio-only ASF is covered by the adversarial file only.
 - The gate checks decoded streams with ffmpeg. It does not check the header parts the decoder ignores;
   those are removed by the allow-list and listed.
 - The index object is dropped without a layout check. Players may seek more slowly on a file whose index
@@ -140,5 +140,5 @@ Refused (7), each with its reason:
 - Saolin-type files (compressed payloads without a size) are refused rather than checked.
 - Four real samples are truncated on the public server and their full versions were not obtained, so
   their cleaning is untested (refused, not failed).
-- Not handled: DRM-protected files (refused); XWMA (a different container, not cleaned by this family);
+- Not handled: DRM-protected files (refused); XWMA (a different container, not cleaned);
   damaged headers (refused, not repaired).
