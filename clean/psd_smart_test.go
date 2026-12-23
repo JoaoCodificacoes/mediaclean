@@ -220,3 +220,26 @@ func TestPSDSmartObjectTrailingDataRefused(t *testing.T) {
 		t.Fatalf("data after descriptor: want ErrMalformed, got %v", err)
 	}
 }
+
+// Smart objects normally sit in a layer, not at document level. The same checks
+// apply there: a good block is accepted, one with an unknown key is refused.
+func TestPSDLayerSmartObjectChecked(t *testing.T) {
+	file := func(items []psdItem) []byte {
+		blk := psdSmartBlock(items)
+		extra := []byte{0, 0, 0, 0, 0, 0, 0, 0} // empty mask and blending data
+		extra = append(extra, 1, 'a', 0, 0)     // name "a", padded to four bytes
+		extra = append(extra, "8BIMSoLd"...)
+		extra = binary.BigEndian.AppendUint32(extra, uint32(len(blk)))
+		extra = append(extra, blk...)
+		return buildPSD(psdSpec{layerInfo: psdLayerInfo(extra), merged: psdRawMerged()})
+	}
+	good := []psdItem{{"Idnt", psdText(psdTestGUID)}}
+	if _, err := Clean(context.Background(), file(good), Options{}); err != nil {
+		t.Fatalf("valid smart object in a layer: %v", err)
+	}
+	bad := append(good, psdItem{"Nm  ", psdLong(1)})
+	_, err := Clean(context.Background(), file(bad), Options{})
+	if !errors.Is(err, ErrUnsupported) || !strings.Contains(err.Error(), "Nm  ") {
+		t.Fatalf("unknown key in a layer: want ErrUnsupported naming it, got %v", err)
+	}
+}
