@@ -51,7 +51,9 @@ def framemd5(path, args):
     for line in r.stdout.decode("utf-8", "replace").splitlines():
         if line.startswith("#"):
             continue
-        lines.append(line.split(",", 1)[-1])
+        # Side data (for example Vorbis comments carried as metadata) is not
+        # the packet payload; it is compared by the metadata gate instead.
+        lines.append(line.split(",", 1)[-1].split(", S=", 1)[0])
     return lines, ""
 
 
@@ -175,7 +177,11 @@ def check_file(cli, src):
             details.append("seek: %s (%s)" % ("PASS" if ok2 else "FAIL", msgs2))
             if not ok2:
                 return "FAIL", details
-        if have("mkvinfo"):
+        with open(src, "rb") as f:
+            is_ebml = f.read(4) == b"\x1a\x45\xdf\xa3"
+        if not is_ebml:
+            details.append("mkvinfo: NOT APPLICABLE (not Matroska)")
+        elif have("mkvinfo"):
             r = run(["mkvinfo", out])
             details.append("mkvinfo: %s" % ("PASS" if r.returncode == 0 else "FAIL"))
             if r.returncode != 0:

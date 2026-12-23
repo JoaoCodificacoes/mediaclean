@@ -162,6 +162,20 @@ MUTATIONS = [
     ("Matroska damaged element ends the list silently", "clean/matroska.go",
      'e, err := ebmlNext(b, off)\n\t\t\tif err != nil {\n\t\t\t\treturn nil, err',
      'e, err := ebmlNext(b, off)\n\t\t\tif err != nil {\n\t\t\t\treturn out, nil'),
+    ("Ogg comment packet kept", "clean/ogg.go",
+     'oggReplacePacket(&pages[p.page], p.seg0, p.seg1, oggEmptyComments(prefix, framed))',
+     'oggReplacePacket(&pages[p.page], p.seg0, p.seg1, p.data)'),
+    ("Ogg serial number kept", "clean/ogg.go",
+     'out = oggEncodePage(out, pg, serials[pg.serial])', 'out = oggEncodePage(out, pg, pg.serial)'),
+    ("Ogg comment spanning two pages accepted", "clean/ogg.go",
+     'if p.page != p.endPage {', 'if false && p.page != p.endPage {'),
+    ("Ogg unrecognised codec accepted", "clean/ogg.go",
+     'if codec == "" {', 'if false && codec == "" {'),
+    ("Ogg granule position zeroed", "clean/ogg.go",
+     'binary.LittleEndian.AppendUint64(out, pg.granule)', 'binary.LittleEndian.AppendUint64(out, 0)'),
+    ("Ogg page checksum not recomputed", "clean/ogg.go",
+     'binary.LittleEndian.PutUint32(out[start+22:], oggCRC(out[start:]))',
+     'binary.LittleEndian.PutUint32(out[start+22:], 0)'),
 ]
 
 def go_test(dst):
