@@ -131,7 +131,34 @@ func gifExtension(j *job, data []byte, pos int, out *[]byte) (int, error) {
 	// application extension is the 11-byte application identifier.
 	payload := gifPayload(data, pos+2, end)
 	switch label {
-	case 0xF9, 0xFF:
+	case 0xF9:
+		// The decoder reads a 4-byte body (disposal, delay, transparent index).
+		// That body is rebuilt as one block; any other bytes are dropped and listed.
+		if len(payload) < 4 {
+			j.remove(KindUnknownBlock, "short GIF graphic control extension", 1)
+			return end, nil
+		}
+		if len(payload) > 4 {
+			j.remove(KindUnknownBlock, "GIF graphic control extension extra bytes", len(payload)-4)
+		}
+		j.keep(KindStructure, "GIF graphic control extension (frame timing and transparency)", 1)
+		*out = append(*out, 0x21, 0xF9, 0x04)
+		*out = append(*out, payload[:4]...)
+		*out = append(*out, 0x00)
+		return end, nil
+	case 0xFF:
+		if bytes.HasPrefix(payload, []byte("ICCRGBG1012")) {
+			// The ICC application extension carries a colour profile, which decides
+			// how the colours are shown. The profile is scrubbed like one in a JPEG.
+			scrubbed, ok := scrubICC(j, payload[11:])
+			if !ok {
+				j.remove(KindColorProfile, "GIF ICC profile (unparseable, dropped)", 1)
+				return end, nil
+			}
+			j.keep(KindColorProfile, "GIF ICC profile (scrubbed, colour decides the display)", 1)
+			*out = append(*out, gifApplicationBlock("ICCRGBG1012", scrubbed)...)
+			return end, nil
+		}
 		if label == 0xFF && !gifKnownApp(payload) {
 			j.remove(KindUnknownBlock, "GIF application extension", 1)
 			return end, nil
@@ -180,4 +207,19 @@ func gifKnownApp(payload []byte) bool {
 	return bytes.HasPrefix(payload, []byte("NETSCAPE2.0")) ||
 		bytes.HasPrefix(payload, []byte("ANIMEXTS1.0")) ||
 		bytes.HasPrefix(payload, []byte("XMP DataXMP"))
+}
+
+// gifApplicationBlock writes an application extension with the given 8-byte
+// identifier and 3-byte authentication code (11 bytes together), followed by
+// data split into sub-blocks of at most 255 bytes.
+func gifApplicationBlock(ident string, data []byte) []byte {
+	out := []byte{0x21, 0xFF, 0x0B}
+	out = append(out, ident...)
+	for len(data) > 0 {
+		n := min(255, len(data))
+		out = append(out, byte(n))
+		out = append(out, data[:n]...)
+		data = data[n:]
+	}
+	return append(out, 0)
 }

@@ -34,9 +34,14 @@ func cleanWAV(j *job, data []byte) ([]byte, error) {
 		case "data":
 			sawData = true
 			body = appendRIFFChunk(body, c.typ, c.body)
-		case "fact", "cue ", "smpl", "inst", "ds64":
+		case "fact", "cue ", "smpl", "inst", "ds64", "chna":
 			if c.typ == "ds64" {
 				return nil, fmt.Errorf("%w: RF64 files are not supported", ErrUnsupported)
+			}
+			if c.typ == "chna" {
+				// chna maps tracks to channels for multichannel playback. Its ids
+				// only point at the ADM XML, which is removed; they name no person.
+				j.keep(KindStructure, "WAV chna channel allocation (playback routing)", 1)
 			}
 			body = appendRIFFChunk(body, c.typ, c.body)
 		case "LIST":

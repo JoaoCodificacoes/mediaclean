@@ -91,7 +91,13 @@ func cleanAIFF(j *job, data []byte) ([]byte, error) {
 		case "SSND":
 			sawSound = true
 			body = appendAIFFChunk(body, c.id, c.body)
-		case "MARK", "INST", "FVER", "CHAN", "SKIP":
+		case "MARK":
+			marks, err := scrubMARK(j, c.body)
+			if err != nil {
+				return nil, err
+			}
+			body = appendAIFFChunk(body, c.id, marks)
+		case "INST", "FVER", "CHAN", "SKIP":
 			body = appendAIFFChunk(body, c.id, c.body)
 		case "NAME":
 			j.remove(KindComment, "AIFF NAME text", 1)
@@ -118,4 +124,40 @@ func cleanAIFF(j *job, data []byte) ([]byte, error) {
 	out = append(out, form...)
 	j.keep(KindStructure, "AIFF COMM and SSND chunks", 1)
 	return append(out, body...), nil
+}
+
+// scrubMARK keeps the marker ids and positions, which INST loops refer to, and
+// empties the marker names, which are text. Each name is a Pascal string padded
+// to an even length; an empty one is two zero bytes.
+func scrubMARK(j *job, body []byte) ([]byte, error) {
+	if len(body) < 2 {
+		return nil, fmt.Errorf("%w: short AIFF MARK chunk", ErrMalformed)
+	}
+	n := int(binary.BigEndian.Uint16(body[0:2]))
+	out := []byte{body[0], body[1]}
+	pos := 2
+	for i := 0; i < n; i++ {
+		if pos+7 > len(body) {
+			return nil, fmt.Errorf("%w: AIFF MARK table runs past the chunk", ErrMalformed)
+		}
+		nameLen := int(body[pos+6])
+		padded := 1 + nameLen
+		if padded%2 == 1 {
+			padded++
+		}
+		end := pos + 6 + padded
+		if end > len(body) {
+			return nil, fmt.Errorf("%w: AIFF MARK name runs past the chunk", ErrMalformed)
+		}
+		out = append(out, body[pos:pos+6]...)
+		out = append(out, 0, 0)
+		if nameLen > 0 {
+			j.remove(KindComment, "AIFF MARK name", 1)
+		}
+		pos = end
+	}
+	if pos < len(body) {
+		j.remove(KindTrailing, "after the AIFF MARK table", len(body)-pos)
+	}
+	return out, nil
 }

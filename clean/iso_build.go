@@ -89,7 +89,14 @@ func buildTrak(j *job, data []byte, trak isoBox, t *isoTrack, offs []uint64, kep
 			}
 			payload = appendBox(payload, "mdia", mb)
 		case "udta":
-			removeChildren(j, data, k, "track user data")
+			if ub := trackUDTA(j, data, k); len(ub) > 0 {
+				payload = appendBox(payload, "udta", ub)
+			}
+		case "tapt":
+			// The display aperture (clef, prof, enof) sizes a non-square-pixel
+			// picture. It holds no identity, so it is kept as it is.
+			j.keep(KindStructure, "track display aperture (tapt)", 1)
+			payload = append(payload, data[k.start:k.end]...)
 		case "meta":
 			j.remove(KindProvenance, "track metadata box", 1)
 		default:
@@ -255,7 +262,24 @@ func handlerBox(j *job, data []byte, k isoBox) []byte {
 		j.remove(KindProvenance, "hdlr component manufacturer field", 1)
 	}
 	out[at], out[at+1], out[at+2], out[at+3] = 0, 0, 0, 0
+	// The name after the component fields is a display string (for example the
+	// track's handler name). Players select tracks by the handler type, not by it.
+	name := at + 12
+	if name < len(out) && !allZero(out[name:]) {
+		j.remove(KindProvenance, "hdlr handler name", 1)
+		clear(out[name:])
+	}
 	return out
+}
+
+// allZero reports whether every byte of b is zero.
+func allZero(b []byte) bool {
+	for _, c := range b {
+		if c != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // sampleDescriptionBox copies an stsd box and clears the fields that name the
@@ -376,6 +400,27 @@ func zeroTimes(j *job, p []byte, name string) []byte {
 		j.remove(KindDates, name+" creation and modification times", 1)
 	}
 	return out
+}
+
+// trackUDTA keeps the kind boxes of a track's user data. A kind box names the
+// track's role (for example "main" or "commentary"), which players use to choose
+// tracks. The other items are removed and listed as removeChildren does.
+func trackUDTA(j *job, data []byte, box isoBox) []byte {
+	kids, err := parseBoxes(j, data, box.start+box.hdr, box.end, 2)
+	if err != nil {
+		j.remove(KindUnknownBlock, "track user data (unreadable, dropped)", 1)
+		return nil
+	}
+	var keep []byte
+	for _, k := range kids {
+		if k.typ == "kind" {
+			j.keep(KindStructure, "track role (kind)", 1)
+			keep = append(keep, data[k.start:k.end]...)
+			continue
+		}
+		j.remove(mediaKindForUDTA(k.typ), "track user data item", 1)
+	}
+	return keep
 }
 
 // removeChildren lists each child of a container box that is removed with it,
