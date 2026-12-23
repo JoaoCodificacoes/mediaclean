@@ -50,6 +50,8 @@ const (
 	FormatTAR     Format = "TAR"
 	FormatXML     Format = "XML"
 	FormatCSS     Format = "CSS"
+	FormatJP2     Format = "JP2"
+	FormatJ2K     Format = "J2K"
 	FormatPDF     Format = "PDF"
 	FormatMKV     Format = "MKV"
 	FormatMKA     Format = "MKA"

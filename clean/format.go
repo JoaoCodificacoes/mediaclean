@@ -8,6 +8,10 @@ func runFormat(j *job, data []byte) ([]byte, error) {
 	switch j.format {
 	case FormatJPEG:
 		return cleanJPEG(j, data)
+	case FormatJP2:
+		return cleanJP2(j, data)
+	case FormatJ2K:
+		return cleanJ2KCodestream(j, data)
 	case FormatPNG:
 		return cleanPNG(j, data)
 	case FormatGIF:

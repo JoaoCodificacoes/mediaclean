@@ -374,6 +374,19 @@ MUTATIONS = [
      'if strings.Contains(s, "[") {', 'if false && strings.Contains(s, "[") {'),
     ("XML undeclared prefix written bare", "clean/xml.go",
      '\tw.undeclared = true\n\treturn n.Local', '\treturn n.Local'),
+    ("JPEG 2000 unknown top-level box kept", "clean/jp2.go",
+     '\t\tdefault:\n\t\t\tjp2DropBox(j, b, "")', '\t\tdefault:\n\t\t\tout.Write(b.raw)'),
+    ("JPEG 2000 main-header comment kept", "clean/j2k.go",
+     'j.remove(KindComment, "JPEG 2000 comment marker (COM) in the main header", 1)',
+     'j.remove(KindComment, "JPEG 2000 comment marker (COM) in the main header", 1)\n\t\t\tmain = append(main, cs[p:next]...)'),
+    ("JPEG 2000 Psot not rewritten", "clean/j2k.go",
+     'binary.BigEndian.PutUint32(part[6:], uint32(len(part)))', '_ = part[6]'),
+    ("JPEG 2000 TLM 2-byte length not patched", "clean/j2k.go",
+     'binary.BigEndian.PutUint16(main[ptlm:], uint16(parts[k].length))', '_ = main[ptlm]'),
+    ("JPEG 2000 TLM 4-byte length not patched", "clean/j2k.go",
+     'binary.BigEndian.PutUint32(main[ptlm:], uint32(parts[k].length))', '_ = main[ptlm]'),
+    ("JPEG 2000 JPX brand accepted", "clean/jp2.go",
+     'if string(b.body[:4]) == "jpx " {', 'if false && string(b.body[:4]) == "jpx " {'),
 ]
 
 def go_test(dst):

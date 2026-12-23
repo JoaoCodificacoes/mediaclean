@@ -15,6 +15,10 @@ func detect(data []byte, o Options) (Format, error) {
 		return FormatJPEG, nil
 	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
 		return FormatPNG, nil
+	case bytes.HasPrefix(data, []byte("\x00\x00\x00\x0cjP  \x0d\x0a\x87\x0a")):
+		return FormatJP2, nil
+	case bytes.HasPrefix(data, []byte{0xFF, 0x4F, 0xFF, 0x51}):
+		return FormatJ2K, nil
 	case bytes.HasPrefix(data, []byte("GIF87a")), bytes.HasPrefix(data, []byte("GIF89a")):
 		return FormatGIF, nil
 	case len(data) >= 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WEBP":
