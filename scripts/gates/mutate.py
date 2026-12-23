@@ -428,6 +428,8 @@ MUTATIONS = [
     ("ADTS refusal replaced by pass-through", "clean/adts.go",
      'return nil, fmt.Errorf("%w: raw ADTS AAC (encoder names can sit in AAC fill elements)", ErrUnsupported)',
      '_ = fmt.Sprint(j)\n\treturn data, nil'),
+    ("APE refusal removed", "clean/rare.go",
+     '\t{"MAC ", "APE (Monkey\'s Audio)",', '\t{"XXXX", "APE (Monkey\'s Audio)",'),
     ("ASF top-level encryption not refused", "clean/asf.go",
      'return nil, fmt.Errorf("%w: ASF %s object", ErrEncrypted, name)\n\t\tcase "content description":',
      'j.remove(KindUnknownBlock, "enc", 1)\n\t\tcase "content description":'),

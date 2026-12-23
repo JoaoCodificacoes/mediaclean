@@ -10,6 +10,9 @@ import (
 // declared type are never consulted. Signatures are checked in order from the
 // most specific to the least; an ID3 tag is skipped before audio is recognised.
 func detect(data []byte, o Options) (Format, error) {
+	if err := rareAudioRefusal(data); err != nil {
+		return "", err
+	}
 	switch {
 	case bytes.HasPrefix(data, []byte{0xFF, 0xD8, 0xFF}):
 		return FormatJPEG, nil
@@ -252,6 +255,9 @@ func detectAfterID3(data []byte) (Format, error) {
 		return "", fmt.Errorf("%w: bad ID3 tag size", ErrMalformed)
 	}
 	rest := data[n:]
+	if err := rareAudioRefusal(rest); err != nil {
+		return "", err
+	}
 	if bytes.HasPrefix(rest, []byte("fLaC")) {
 		return FormatFLAC, nil
 	}
