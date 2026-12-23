@@ -162,10 +162,15 @@ type tiffParser struct {
 	seen   map[int]bool
 	// camera is set when a tag or the Make shows a camera raw file.
 	camera string
+	// dng is set when a page has DNGVersion; the file is then cleaned by the DNG keep list.
+	dng bool
 }
 
 // cleanTIFF checks the TIFF, rebuilds it from the allow-list and returns it.
 func cleanTIFF(j *job, data []byte) ([]byte, error) {
+	if len(data) >= 10 && string(data[8:10]) == "CR" && string(data[0:4]) == "II*\x00" {
+		return cleanCR2(j, data) // Canon CR2: cleaned in place, see cr2.go
+	}
 	p, err := newTIFFParser(j, data)
 	if err != nil {
 		return nil, err
@@ -174,13 +179,16 @@ func cleanTIFF(j *job, data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p.dng && p.camera == "sensor (CFA)" {
+		p.camera = "" // a DNG has CFA tags by design; it is cleaned by the DNG keep list
+	}
 	if p.camera != "" {
 		return nil, fmt.Errorf("%w: %s camera raw file (TIFF based); it is not cleaned as a plain TIFF", ErrUnsupported, p.camera)
 	}
 	if err := p.reportUnusedBytes(); err != nil {
 		return nil, err
 	}
-	r := &tiffRebuild{j: j, data: data, bo: p.bo, big: p.big}
+	r := &tiffRebuild{j: j, data: data, bo: p.bo, big: p.big, dng: p.dng}
 	return r.rebuild(top)
 }
 
@@ -199,7 +207,7 @@ func newTIFFParser(j *job, data []byte) (*tiffParser, error) {
 	default:
 		return nil, fmt.Errorf("%w: TIFF byte-order mark is not II or MM", ErrMalformed)
 	}
-	if string(data[0:4]) == "IIRO" || string(data[0:4]) == "IIRS" {
+	if m := string(data[0:4]); m == "IIRO" || m == "IIRS" || m == "MMOR" {
 		return nil, fmt.Errorf("%w: Olympus ORF camera raw file", ErrUnsupported)
 	}
 	if string(data[0:4]) == "IIU\x00" {
@@ -374,10 +382,12 @@ func (p *tiffParser) parseChain(off int, where string, depth int) (*tiffIFD, err
 		if err := p.parseChildren(n, depth); err != nil {
 			return nil, err
 		}
-		if err := p.checkStrips(n); err != nil {
+		// The camera check comes first: a raw file names its sensor before any
+		// strip reason, so a CFA file with old-style JPEG strips is refused as raw.
+		if err := p.checkCamera(n, depth, idx); err != nil {
 			return nil, err
 		}
-		if err := p.checkCamera(n, depth, idx); err != nil {
+		if err := p.checkStrips(n); err != nil {
 			return nil, err
 		}
 		if head == nil {
@@ -487,7 +497,7 @@ func (p *tiffParser) stripRefs(n *tiffIFD) ([]uint64, []uint64, error) {
 // checkCamera looks at the tags of a page for the signs of a camera raw file.
 func (p *tiffParser) checkCamera(n *tiffIFD, depth, idx int) error {
 	if _, ok := n.get(tiffTagDNGVersion); ok {
-		p.setCamera("DNG")
+		p.dng = true
 	}
 	if _, ok := n.get(tiffTagCFAPattern); ok {
 		p.setCamera("sensor (CFA)")
@@ -629,6 +639,7 @@ func cleanJPEGTables(j *job, data []byte) ([]byte, error) {
 
 // tiffRebuild writes the cleaned file.
 type tiffRebuild struct {
+	dng   bool
 	j     *job
 	data  []byte
 	bo    binary.ByteOrder
@@ -775,6 +786,8 @@ func (r *tiffRebuild) buildIFD(n *tiffIFD, primary bool) (*tiffOut, error) {
 			continue
 		case e.tag == tiffTagExifIFD || e.tag == tiffTagGPSIFD || e.tag == tiffTagInterop:
 			continue // reported with the private IFD below
+		case r.dng && r.dngEntry(n, e, out):
+			continue
 		case tiffKeepTags[e.tag]:
 			out.ents = append(out.ents, rawOut(e))
 			continue

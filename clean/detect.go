@@ -21,6 +21,8 @@ func detect(data []byte, o Options) (Format, error) {
 		return FormatGIF, nil
 	case len(data) >= 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WEBP":
 		return FormatWebP, nil
+	case len(data) >= 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "AVI ":
+		return FormatAVI, nil
 	case len(data) >= 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WAVE":
 		return FormatWAV, nil
 	case len(data) >= 12 && string(data[0:4]) == "FORM" && (string(data[8:12]) == "AIFF" || string(data[8:12]) == "AIFC"):
@@ -31,6 +33,8 @@ func detect(data []byte, o Options) (Format, error) {
 		return detectOgg(newJob(context.Background(), o, FormatOGG), data)
 	case bytes.HasPrefix(data, []byte{0x1A, 0x45, 0xDF, 0xA3}):
 		return detectMatroska(data, o)
+	case bytes.HasPrefix(data, []byte("FUJIFILMCCD-RAW")):
+		return "", fmt.Errorf("%w: Fujifilm RAF camera raw file is not cleaned: its raw data and embedded JPEG are not checked", ErrUnsupported)
 	case isTIFF(data):
 		return FormatTIFF, nil
 	case bytes.HasPrefix(data, []byte("8BPS\x00\x01")), bytes.HasPrefix(data, []byte("8BPS\x00\x02")):
@@ -41,6 +45,8 @@ func detect(data []byte, o Options) (Format, error) {
 		return FormatPNM, nil
 	case len(data) >= 2 && data[0] == 0x1F && data[1] == 0x8B:
 		return detectGzip(data, o)
+	case len(data) >= 12 && string(data[4:8]) == "ftyp" && string(data[8:12]) == "crx ":
+		return "", fmt.Errorf("%w: Canon CR3 raw file is not cleaned: its Canon metadata box (CMT1-4, THMB) holds the white balance and maker-note data, and removing it changes the decoded image", ErrUnsupported)
 	case isHEIFBrand(data):
 		return detectHEIF(data), nil
 	case isISOBMFF(data):
@@ -122,7 +128,7 @@ func isTIFF(data []byte) bool {
 		return false
 	}
 	switch string(data[0:4]) {
-	case "IIRO", "IIRS", "IIU\x00": // camera raw magic numbers, refused by cleanTIFF
+	case "IIRO", "IIRS", "MMOR", "IIU\x00": // camera raw magic numbers, refused by cleanTIFF
 		return true
 	}
 	switch string(data[0:2]) {
