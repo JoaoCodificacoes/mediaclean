@@ -160,6 +160,7 @@ func (p *ooxPlan) cleanXMLPart(name string) ([]byte, error) {
 		p.wordRules,
 		p.sheetRules,
 		p.pptRules,
+		vocabularyStep,
 	}
 	for _, step := range steps {
 		if err := step(root, t); err != nil {
@@ -184,7 +185,7 @@ func (p *ooxPlan) cleanXMLPart(name string) ([]byte, error) {
 // initials on comments and tracked changes, user ids, absolute paths, and
 // elements or attributes from unknown namespaces. It anonymises author names.
 func (p *ooxPlan) commonRules(root *xmlNode, t *ooxTally) error {
-	editTree(root, func(e *xmlNode) xmlEdit {
+	fn := func(e *xmlNode) xmlEdit {
 		// An element with no namespace is not part of any schema we know. The
 		// root may have none (a VML drawing's root is <xml>), so it is kept.
 		if e != root && e.space == "" {
@@ -207,6 +208,10 @@ func (p *ooxPlan) commonRules(root *xmlNode, t *ooxTally) error {
 			}
 			if a.space != "" && !ooxKnownNS[a.space] {
 				t.add(true, KindUnknownBlock, "attribute from unknown namespace "+a.space, 1)
+				continue
+			}
+			if !vocabAttrAllowed(e, a) {
+				t.add(true, KindUnknownBlock, "attribute not in the Office vocabulary: "+a.local, 1)
 				continue
 			}
 			switch {
@@ -232,7 +237,11 @@ func (p *ooxPlan) commonRules(root *xmlNode, t *ooxTally) error {
 		}
 		e.attrs = out
 		return xmlKeep
-	})
+	}
+	// editTree visits children only, so the root's attributes go through the
+	// same rules here. The root's element-level result is ignored.
+	fn(root)
+	editTree(root, fn)
 	return nil
 }
 

@@ -1043,3 +1043,93 @@ func TestOOXMLConnectionIDIsRemovedNotRefused(t *testing.T) {
 		t.Errorf("connection id not removed or cached value lost: %s", sheet)
 	}
 }
+
+// plantEveryElement rebuilds a package once per element of part, with a
+// canary attribute on that element and, separately, a canary child element in
+// the main Word namespace. The canary must never reach the output. An element
+// in a main namespace that the table does not list must refuse the file.
+func plantEveryElement(t *testing.T, build func() (*ooxPkg, map[string]string), part string) {
+	t.Helper()
+	const canary = "CANARYPLANT7731"
+	base, _ := build()
+	src := base.data[part]
+	root, _, err := parseXMLSafe(src, 1<<20)
+	if err != nil {
+		t.Fatalf("base %s: %v", part, err)
+	}
+	count, skipped := 0, 0
+	root.walk(func(e *xmlNode) {
+		count++
+		if _, ok := vocabKeyOf(e.space); !ok {
+			skipped++
+		}
+	})
+	// The table covers the four main namespaces only. Elements in other
+	// namespaces (drawing containers, VML, compatibility) are not planted: their
+	// unqualified attributes carry meaning the table does not describe.
+	t.Logf("%s: planting at %d of %d elements (others are outside the table)", part, count-skipped, count)
+	for i := 0; i < count; i++ {
+		if _, ok := vocabKeyOf(elementAt(src, i)); !ok {
+			continue
+		}
+		for _, child := range []bool{false, true} {
+			p, ov := build()
+			tree, _, _ := parseXMLSafe(src, 1<<20)
+			n := 0
+			tree.walk(func(e *xmlNode) {
+				if n == i {
+					if child {
+						e.kids = append(e.kids, &xmlNode{kind: xmlElem, space: root.space, prefix: root.prefix, local: "zzplant",
+							kids: []*xmlNode{{kind: xmlText, text: canary}}})
+					} else {
+						e.attrs = append(e.attrs, xmlAttr{local: "zzplant", value: canary})
+					}
+				}
+				n++
+			})
+			p.putBytes(part, marshalXML(tree))
+			data := p.finish(ov)
+			res, err := Clean(context.Background(), data, Options{})
+			if child {
+				if !errors.Is(err, ErrUnsupported) {
+					t.Fatalf("%s element %d: planted main-namespace element: err = %v, want ErrUnsupported", part, i, err)
+				}
+				continue
+			}
+			if err != nil {
+				continue // refusing the file is also safe
+			}
+			if bytes.Contains(readPkg(t, res.Data)[part], []byte(canary)) {
+				t.Fatalf("%s element %d: planted attribute survived", part, i)
+			}
+		}
+	}
+}
+
+func TestOOXMLPlantedUnknownsDocx(t *testing.T) {
+	plantEveryElement(t, docxParts, "word/document.xml")
+}
+
+func TestOOXMLPlantedUnknownsXlsx(t *testing.T) {
+	plantEveryElement(t, xlsxParts, "xl/worksheets/sheet1.xml")
+}
+
+func TestOOXMLPlantedUnknownsPptx(t *testing.T) {
+	plantEveryElement(t, pptxParts, "ppt/slides/slide1.xml")
+}
+
+// elementAt returns the namespace of the i-th element in document order.
+func elementAt(src []byte, i int) string {
+	root, _, err := parseXMLSafe(src, 1<<20)
+	if err != nil {
+		return ""
+	}
+	n, space := 0, ""
+	root.walk(func(e *xmlNode) {
+		if n == i {
+			space = e.space
+		}
+		n++
+	})
+	return space
+}
