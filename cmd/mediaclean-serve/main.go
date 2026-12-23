@@ -178,7 +178,7 @@ func httpStatus(rec []byte) int {
 // by the client's timeout_ms when that is smaller.
 func (s *server) budget(r *http.Request) time.Duration {
 	d := s.timeout
-	if v, err := strconv.Atoi(r.URL.Query().Get("timeout_ms")); err == nil && v > 0 {
+	if v, err := strconv.Atoi(r.URL.Query().Get("timeout_ms")); err == nil && v > 0 && int64(v) < d.Milliseconds() {
 		if c := time.Duration(v) * time.Millisecond; c < d {
 			d = c
 		}
@@ -196,8 +196,8 @@ func (s *server) options(r *http.Request) clean.Options {
 	o.DropColorProfile = flag1(q.Get("drop_profile"))
 	o.MaxInputBytes = lower(q.Get("max_input"), o.MaxInputBytes)
 	o.MaxDecompressedBytes = lower(q.Get("max_decompressed"), o.MaxDecompressedBytes)
-	o.MaxEntries = int(lower(q.Get("max_entries"), int64(o.MaxEntries)))
-	o.MaxDepth = int(lower(q.Get("max_depth"), int64(o.MaxDepth)))
+	o.MaxEntries = lowerInt(q.Get("max_entries"), o.MaxEntries)
+	o.MaxDepth = lowerInt(q.Get("max_depth"), o.MaxDepth)
 	o.MaxPixels = lower(q.Get("max_pixels"), o.MaxPixels)
 	return o
 }
@@ -206,6 +206,16 @@ func (s *server) options(r *http.Request) clean.Options {
 // service's own, and the service's own otherwise.
 func lower(v string, service int64) int64 {
 	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n <= 0 || n > service {
+		return service
+	}
+	return n
+}
+
+// lowerInt is lower for a limit held as an int. Atoi refuses a number that does not
+// fit one.
+func lowerInt(v string, service int) int {
+	n, err := strconv.Atoi(v)
 	if err != nil || n <= 0 || n > service {
 		return service
 	}

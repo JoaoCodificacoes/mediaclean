@@ -223,7 +223,7 @@ func (l *pdfLexer) value(depth, maxDepth int, tick func() error) (pdfObj, error)
 		if isPDFInteger(tok) {
 			if n, err := strconv.ParseInt(pdfIntText(tok), 10, 64); err == nil {
 				// "N G R" is a reference: look ahead for the generation and R.
-				if n >= 0 && n <= 1<<31 {
+				if n >= 0 && n < 1<<31 {
 					if ref, ok := l.tryRef(); ok {
 						return ref, nil
 					}

@@ -256,6 +256,14 @@ func (w *xmlWriter) start(t xml.StartElement) error {
 		w.names = append(w.names, "")
 		return nil
 	}
+	if strings.EqualFold(t.Name.Local, "script") && !w.script("XML script element") {
+		if len(w.scopes) == 1 {
+			w.rootGone = true
+		}
+		w.cut++
+		w.names = append(w.names, "")
+		return nil
+	}
 	name := w.qname(t.Name, scope, true)
 	w.names = append(w.names, name)
 	w.countVocab(t.Name.Space)
@@ -273,6 +281,9 @@ func (w *xmlWriter) start(t xml.StartElement) error {
 			w.j.remove(kind, "XML attribute of a metadata vocabulary "+w.qname(a.Name, scope, false), 1)
 			continue
 		}
+		if xmlScriptAttr(a) && !w.script("XML attribute that holds a script") {
+			continue
+		}
 		if a.Name.Space != "" {
 			if _, std := xmlStandardSpaces[a.Name.Space]; !std {
 				w.countVocab(a.Name.Space)
@@ -284,6 +295,40 @@ func (w *xmlWriter) start(t xml.StartElement) error {
 	}
 	w.out.WriteString(">")
 	return nil
+}
+
+// script reports a script and returns whether it stays. A document of an unknown
+// vocabulary may need it, so it is kept and listed, and removed only on request.
+func (w *xmlWriter) script(what string) bool {
+	if w.j.opts.RemoveHiddenContent {
+		w.j.remove(KindScript, what, 1)
+		return false
+	}
+	w.j.keep(KindScript, what+" kept (it can run when the document is opened)", 1)
+	return true
+}
+
+// xmlScriptAttr reports whether an attribute is an event handler of HTML or SVG, or
+// a link that runs a script (javascript:, vbscript:, or a data: document that can hold
+// one; a data: image is not).
+func xmlScriptAttr(a xml.Attr) bool {
+	name := asciiLower(a.Name.Local)
+	for _, p := range []string{"onload", "onunload", "onbeforeunload", "onclick", "ondblclick", "onerror", "onmouse", "onfocus",
+		"onblur", "onkey", "onpointer", "ontouch", "ondrag", "ondrop", "onanimation", "ontransition", "ontoggle", "onbegin",
+		"onend", "onrepeat", "onactivate", "onwheel", "onscroll", "onsubmit", "onchange", "oninput", "onpage", "onhash", "onmessage"} {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	// A browser ignores control characters and spaces in the scheme.
+	link := asciiLower(strings.Map(func(r rune) rune {
+		if r <= ' ' {
+			return -1
+		}
+		return r
+	}, a.Value[:min(len(a.Value), 200)]))
+	return strings.HasPrefix(link, "javascript:") || strings.HasPrefix(link, "vbscript:") ||
+		strings.HasPrefix(link, "data:") && (!strings.HasPrefix(link, "data:image/") || strings.HasPrefix(link, "data:image/svg"))
 }
 
 // writeAttr writes one attribute with its value escaped.

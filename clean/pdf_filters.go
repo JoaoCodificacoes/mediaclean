@@ -92,7 +92,7 @@ func pdfDecodeStep(j *job, s pdfFilterStep, in []byte) ([]byte, error) {
 		early := 1
 		if s.parms != nil {
 			if v, ok := s.parms.int("EarlyChange"); ok {
-				early = int(v)
+				early = pdfClamp(v)
 			}
 		}
 		out, err = pdfLZW(j, in, early)
