@@ -121,6 +121,36 @@ data). The cause was not traced; compressed NEFs may read their curve from the m
 Encrypted maker notes: the older bodies are not encrypted here. The newer High Efficiency
 files are not decodable by this LibRaw, so their encryption could not be checked.
 
+## Sony ARW (cleaned for four bodies)
+
+Cleaned in place (`clean/arw.go`, `clean/arw_sr2.go`). Bodies tested with the LibRaw gate
+(all nine facts the same on each, fresh output): DSC-HX95 (DSC00018.ARW, bdb84386), DSC-RX100M7
+(DSC00601.ARW), DSLR-A700 (DSC07249.ARW), DSLR-A900 (_DSC7969.ARW, 37.9 MB). DSLR-A100 is refused
+by name: its raw pointer (0x14a) does not lead to a sub-IFD, so its layout is not known.
+Any other Sony body is refused.
+
+Bisection (`ddmin` over the non-structural tags of the raw IFD, IFD0 and Exif of the four
+bodies): the decoder needs IFD0 tag 0xc634 (the SR2Private table), raw-IFD tags 0x7010 and
+0xc61d, and, inside the SR2 sub-IFD, only 0x7313 (white balance). Black level (0x7310) and
+white balance (0x7313) are also kept in the raw IFD.
+
+SR2Private (tag 0xc634): the sub-IFD is encrypted with the published Sony keystream. The key
+is stored in the file (tag 0x7221) and is the same constant (1144201745) on all four bodies, so
+it is not a serial number or a shutter count. Decrypted, the sub-IFD holds numeric calibration
+data only: no ASCII entries were found on any body. The cleaner keeps the block, zeroes every
+sub-IFD tag except 0x7313 and re-encrypts it.
+
+Kept: make, model, orientation and the image structure; the raw strip; the raw-IFD tags above;
+the SR2 block with 0x7313. Zeroed: the software string, the Exif date and other Exif tags, the
+Sony maker note (the pointer stays, its bytes are zeroed), the GPS block, IFD1 and every
+unclaimed byte; the tail is cut. Dangling-looking pointers are intentional: the maker-note
+pointer keeps pointing at zeroed bytes.
+
+Tests: `TestARW*` (canaries in software, Exif date, maker note, GPS, a gap, the tail, a raw-IFD
+string and an encrypted SR2 string; decoding entries and white balance kept; refusal of an
+unlisted body; idempotence; hostile offsets; mutation sweep). `FuzzARW` ran three fresh 60 s
+passes after one fix (a zero-entry SR2 sub-IFD is valid; the first run found it).
+
 ## Other makers: decisions (refused)
 
 Each maker below was tried on one real sample (raw.pixls.us, the CC0 index; per-file
@@ -130,7 +160,6 @@ cleaner refuses each one, and the reason is the one shown.
 | Maker and format | Sample (SHA-256 prefix) | Current result and reason |
 |---|---|---|
 | Canon CR3 | `Canon EOS M200 _MG_2233.CR3` (0585a468) | refused by ftyp brand `crx`. Before this, it was cleaned as MP4: the Canon uuid box (CMT1-4, THMB) was removed and LibRaw changed camera white balance, colour matrix and render. A CR3 cleaner must keep the Canon metadata; not done. |
-| Sony ARW | `DSC-HX95 DSC00018.ARW` (bdb84386) | refused: sensor (CFA) raw file. The maker note is not analysed, so no private decoding key is known; not cleaned. |
 | Panasonic RW2 | `DMC-GH4 P1010607.RW2` (3764eb2f) | refused: Panasonic RW2 raw file (magic IIU). Not analysed. |
 | Olympus ORF | `E-10 P7198607.ORF` (2bfdade7) | refused: Olympus ORF raw file. The big-endian header MMOR was missed before and is now recognised. Not analysed. |
 | Pentax PEF | `K-5 II s _JAK3781.PEF` (e579e736) | refused: sensor (CFA) raw file. The reason was the JPEG strip before; the camera check now comes first. Not analysed. |
@@ -140,7 +169,7 @@ cleaner refuses each one, and the reason is the one shown.
 Reasons in one line each: Nikon NEF is refused because its serial number and shutter count
 decode the white balance; NRW is refused on that assumption. Canon CR3 is refused because removing its Canon metadata box
 changes the decoded image. The others are refused because they have not been analysed,
-so no safe set of kept fields is known. No raw maker has been cleaned except DNG and CR2.
+so no safe set of kept fields is known. Sony ARW is cleaned for the four bodies above. No other raw maker has been cleaned except DNG and CR2.
 
 ## Limits
 

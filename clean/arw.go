@@ -1,0 +1,236 @@
+package clean
+
+import (
+	"encoding/binary"
+	"fmt"
+)
+
+// Sony ARW files. The cleaner works in place, like the CR2 cleaner (cr2.go), on a
+// TIFF whose raw IFD is at the SubIFD pointer (tag 0x14a) and whose private block
+// is the SR2Private table (IFD0 tag 0xc634). Everything the decoder does not read
+// is zeroed: the Exif IFD and the Sony maker note, the GPS and dates, the
+// preview JPEG and the thumbnail (IFD1), and the sub-IFD tags other than the
+// structure the decoder needs. The rules were found by bisecting with the LibRaw
+// gate (scripts/gates/dng_libraw.py), see docs/results/raw.md.
+//
+// Only the bodies in arwBodies are cleaned. Any other body is refused by name:
+// the bisection was run on those bodies only.
+
+// arwBodies are the camera models the bisection was run on.
+var arwBodies = keySet([]string{"DSC-HX95", "DSC-RX100M7", "DSLR-A700", "DSLR-A900"})
+
+// arwIFD0Keep are the IFD0 tags kept: the make and model, orientation, the image
+// structure, the raw IFD pointer and the SR2Private pointer.
+var arwIFD0Keep = keySet([]uint16{
+	0x0100, 0x0101, 0x0102, 0x0103, 0x0106, 0x010f, 0x0110, 0x0111, 0x0112,
+	0x0115, 0x0116, 0x0117, 0x011a, 0x011b, 0x011c, 0x0128, 0x014a, 0x8769, 0xc634,
+})
+
+// arwExifKeep are the Exif IFD tags kept: only the maker-note pointer. The Exif
+// IFD itself is kept as a table so the pointer stays valid; its other entries
+// (dates, lens, serials) are zeroed, and the maker note bytes it points to are
+// zeroed as well.
+var arwExifKeep = keySet([]uint16{0x927c})
+
+// arwSubKeep are the raw IFD tags kept: the image structure, the black level and
+// white balance (0x7310, 0x7313, which the decoder reads from the raw IFD), and
+// the two tags the bisection showed it needs there (0x7010, 0xc61d).
+var arwSubKeep = keySet([]uint16{
+	0x0100, 0x0101, 0x0102, 0x0103, 0x0106, 0x0111, 0x0115, 0x0116, 0x0117,
+	0x011a, 0x011b, 0x011c, 0x0128, 0x7010, 0x7310, 0x7313, 0xc61d,
+})
+
+// isSonyARW reports whether data is a Sony raw file this cleaner is for: a TIFF
+// whose IFD0 has make "SONY" and the SR2Private pointer.
+func isSonyARW(data []byte) bool {
+	if len(data) < 8 || string(data[0:4]) != "II*\x00" {
+		return false
+	}
+	c := &cr2Cleaner{out: data, seen: map[int]bool{}}
+	off := int(binary.LittleEndian.Uint32(data[4:8]))
+	ents, _, err := c.entries(off)
+	if err != nil {
+		return false
+	}
+	maker := c.stringTag(ents, cr2TagMake)
+	if len(maker) < 4 || maker[:4] != "SONY" {
+		return false
+	}
+	for _, e := range ents {
+		if e.tag == arwSR2TagPrivate {
+			return true
+		}
+	}
+	return false
+}
+
+// cleanARW cleans a Sony ARW file in place.
+func cleanARW(j *job, data []byte) ([]byte, error) {
+	c := &cr2Cleaner{j: j, out: append([]byte(nil), data...), seen: map[int]bool{}}
+	c.live = append(c.live, cr2Span{from: 0, to: 8})
+	ifd0 := int(binary.LittleEndian.Uint32(data[4:8]))
+	ents, next0, err := c.entries(ifd0)
+	if err != nil {
+		return nil, err
+	}
+	model := c.stringTag(ents, cr2TagModel)
+	for len(model) > 0 && model[len(model)-1] == 0 {
+		model = model[:len(model)-1]
+	}
+	if !arwBodies[model] {
+		return nil, fmt.Errorf("%w: Sony body %q is not covered by the tests (tested: DSC-HX95, DSC-RX100M7, DSLR-A700, DSLR-A900); DSLR-A100 files have no sub-IFD at the raw pointer, so their layout is not known", ErrUnsupported, model)
+	}
+	j.keep(KindDevice, "IFD0 camera make and model, kept", 1)
+
+	var keep0 []cr2Entry
+	var sr2 int = -1
+	for _, e := range ents {
+		if !arwIFD0Keep[e.tag] {
+			continue
+		}
+		if e.tag == arwSR2TagPrivate {
+			sr2 = int(e.val)
+		}
+		keep0 = append(keep0, e)
+	}
+	for _, e := range keep0 {
+		if e.tag == arwSR2TagPrivate || e.tag == 0x014a {
+			continue
+		}
+		if err := c.claimEntry(e, "IFD0"); err != nil {
+			return nil, err
+		}
+	}
+	if sr2 < 0 {
+		return nil, fmt.Errorf("%w: Sony SR2Private pointer is missing", ErrMalformed)
+	}
+	if err := c.arwPrivate(sr2); err != nil {
+		return nil, err
+	}
+	if err := c.arwRaw(keep0); err != nil {
+		return nil, err
+	}
+	if err := c.arwExif(keep0); err != nil {
+		return nil, err
+	}
+	// The Exif IFD, the maker note and IFD1 are not kept: the next pointer is zero,
+	// so IFD1 is unreachable and its bytes are zeroed by the sweep.
+	_ = next0
+	if err := c.writeTable(ifd0, ifd0+2+12*len(ents), keep0, 0); err != nil {
+		return nil, err
+	}
+	return cr2Finish(j, c.out, c.live)
+}
+
+// arwPrivate keeps the SR2Private table and its values, and rewrites the sub-IFD.
+func (c *cr2Cleaner) arwPrivate(tp int) error {
+	ents, nextPos, err := c.entries(tp)
+	if err != nil {
+		return err
+	}
+	for _, e := range ents {
+		if err := c.claimEntry(e, "SR2Private"); err != nil {
+			return err
+		}
+	}
+	next, err := c.u32(nextPos)
+	if err != nil {
+		return err
+	}
+	if err := c.writeTable(tp, nextPos, ents, next); err != nil {
+		return err
+	}
+	dropped, err := c.arwSR2(tp)
+	if err != nil {
+		return err
+	}
+	off, _ := c.findTag(ents, arwSR2TagSubOff)
+	length, _ := c.findTag(ents, arwSR2TagSubLen)
+	if err := c.claim(cr2Span{from: int(off), to: int(off) + int(length)}, "SR2 sub-IFD"); err != nil {
+		return err
+	}
+	c.j.remove(KindUserData, fmt.Sprintf("Sony SR2 sub-IFD: %d tags zeroed; only white balance (0x7313) is kept", dropped), dropped)
+	c.j.keep(KindUserData, "Sony SR2 private block kept: encrypted with a key that is the same constant in every tested body; its one kept tag is white balance", 1)
+	return nil
+}
+
+// findTag returns the value of the entry with tag in ents, and whether it exists.
+func (c *cr2Cleaner) findTag(ents []cr2Entry, tag uint16) (uint32, bool) {
+	for _, e := range ents {
+		if e.tag == tag {
+			return e.val, true
+		}
+	}
+	return 0, false
+}
+
+// arwRaw keeps the raw IFD, its values and the raw strip, and zeroes the rest of
+// the raw IFD's tags.
+func (c *cr2Cleaner) arwRaw(keep0 []cr2Entry) error {
+	var sub int = -1
+	for _, e := range keep0 {
+		if e.tag == 0x014a {
+			sub = int(e.val)
+		}
+	}
+	if sub < 0 {
+		return fmt.Errorf("%w: Sony raw IFD pointer (0x14a) is missing", ErrMalformed)
+	}
+	ents, nextPos, err := c.entries(sub)
+	if err != nil {
+		return err
+	}
+	var keep []cr2Entry
+	for _, e := range ents {
+		if arwSubKeep[e.tag] {
+			keep = append(keep, e)
+		}
+	}
+	for _, e := range keep {
+		if err := c.claimEntry(e, "raw IFD"); err != nil {
+			return err
+		}
+	}
+	strip, ok := c.findTag(keep, 0x0111)
+	count, okc := c.findTag(keep, 0x0117)
+	if !ok || !okc {
+		return fmt.Errorf("%w: Sony raw IFD has no strip offset or byte count", ErrMalformed)
+	}
+	if err := c.claim(cr2Span{from: int(strip), to: int(uint64(strip) + uint64(count))}, "raw strip"); err != nil {
+		return err
+	}
+	if n := len(ents) - len(keep); n > 0 {
+		c.j.remove(KindUserData, fmt.Sprintf("Sony raw IFD: %d tags zeroed", n), n)
+	}
+	return c.writeTable(sub, nextPos, keep, 0)
+}
+
+// arwExif keeps the Exif IFD table with the maker-note pointer only, and zeroes
+// the rest. The maker-note bytes are not claimed, so the sweep zeroes them.
+func (c *cr2Cleaner) arwExif(keep0 []cr2Entry) error {
+	var off int = -1
+	for _, e := range keep0 {
+		if e.tag == 0x8769 {
+			off = int(e.val)
+		}
+	}
+	if off < 0 {
+		return nil
+	}
+	ents, nextPos, err := c.entries(off)
+	if err != nil {
+		return err
+	}
+	var keep []cr2Entry
+	for _, e := range ents {
+		if arwExifKeep[e.tag] {
+			keep = append(keep, e)
+		}
+	}
+	// The maker-note pointer is kept but its value (the maker-note bytes) is not
+	// claimed, so the sweep zeroes the maker note.
+	if n := len(ents) - len(keep); n > 0 {
+		c.j.remove(KindDates, fmt.Sprintf("Exif IFD: %d tags zeroed (dates, lens, serial and camera settings)", n), n)
+	}
+	return c.writeTable(off, nextPos, keep, 0)
+}
