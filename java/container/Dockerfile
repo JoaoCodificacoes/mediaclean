@@ -14,8 +14,9 @@ FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/mediaclean-serve /usr/local/bin/mediaclean-serve
 COPY LICENSE /licenses/LICENSE
 COPY --from=build /go/pkg/mod/golang.org/x/image@v0.42.0/LICENSE /licenses/golang-x-image-LICENSE
-# Soft memory limit for the Go runtime. Set the container memory limit a little above it.
+# A request can hold several copies of its file, so two at once of at most 64 MiB fit in
+# this soft limit. Raise all three together. Set the container's own limit a little above it.
 ENV GOMEMLIMIT=1GiB
 EXPOSE 8080
 USER nonroot:nonroot
-ENTRYPOINT ["/usr/local/bin/mediaclean-serve", "-addr", ":8080", "-max-concurrent", "4"]
+ENTRYPOINT ["/usr/local/bin/mediaclean-serve", "-addr", ":8080", "-max-concurrent", "2", "-max-bytes", "67108864"]

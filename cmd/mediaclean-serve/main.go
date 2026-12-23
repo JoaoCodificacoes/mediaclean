@@ -18,12 +18,11 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"io"
 	"log"
+	"net"
 	"net/http"
-	"os"
 	"os/signal"
 	"runtime"
 	"strconv"
@@ -51,24 +50,58 @@ func main() {
 	s := &server{
 		timeout: *timeout,
 		slots:   make(chan struct{}, max(*maxConcurrent, 1)),
-		base:    clean.Options{MaxInputBytes: *maxBytes},
+		base:    serviceLimits(*maxBytes),
 	}
 	srv := &http.Server{
-		Addr:              *addr,
 		Handler:           s.routes(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       2 * time.Minute,
 		WriteTimeout:      2 * time.Minute,
 	}
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-stop
-		_ = srv.Shutdown(context.Background())
-	}()
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
 		log.Fatal(err)
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if err := serveUntil(ctx, srv, ln); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// serviceLimits are the most a request may use. They are spelled out, not left
+// at zero, so a limit from a client can be compared with them. The values are the
+// clean package's defaults.
+func serviceLimits(maxBytes int64) clean.Options {
+	if maxBytes <= 0 {
+		maxBytes = 256 << 20
+	}
+	return clean.Options{
+		MaxInputBytes:        maxBytes,
+		MaxDecompressedBytes: 64 << 20,
+		MaxEntries:           100000,
+		MaxDepth:             32,
+		MaxPixels:            100_000_000,
+	}
+}
+
+// shutdownGrace is how long requests in progress may take after a stop signal.
+const shutdownGrace = 30 * time.Second
+
+// serveUntil serves until ctx is done, then waits for the requests in progress.
+// Serve returns as soon as Shutdown starts, so returning at that point would cut
+// them off.
+func serveUntil(ctx context.Context, srv *http.Server, ln net.Listener) error {
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ln) }()
+	select {
+	case err := <-served:
+		return err
+	case <-ctx.Done():
+	}
+	grace, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+	defer cancel()
+	return srv.Shutdown(grace)
 }
 
 func (s *server) routes() *http.ServeMux {
@@ -91,6 +124,11 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request, inspect bool) {
 		return
 	}
 
+	// The slot is held while the body arrives, so the body must arrive within the
+	// request's time.
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = http.NewResponseController(w).SetReadDeadline(deadline)
+	}
 	opts := s.options(r)
 	data, tooLarge, err := readBody(r, opts.MaxInputBytes)
 	if err != nil {
@@ -156,22 +194,20 @@ func (s *server) options(r *http.Request) clean.Options {
 	o.RemoveHiddenContent = flag1(q.Get("hidden"))
 	o.IncludeValues = flag1(q.Get("values"))
 	o.DropColorProfile = flag1(q.Get("drop_profile"))
-	o.MaxDecompressedBytes = lower(q.Get("max_decompressed"), 0)
-	o.MaxEntries = int(lower(q.Get("max_entries"), 0))
-	o.MaxDepth = int(lower(q.Get("max_depth"), 0))
-	o.MaxPixels = lower(q.Get("max_pixels"), 0)
-	if v := lower(q.Get("max_input"), 0); v > 0 && (o.MaxInputBytes == 0 || v < o.MaxInputBytes) {
-		o.MaxInputBytes = v
-	}
+	o.MaxInputBytes = lower(q.Get("max_input"), o.MaxInputBytes)
+	o.MaxDecompressedBytes = lower(q.Get("max_decompressed"), o.MaxDecompressedBytes)
+	o.MaxEntries = int(lower(q.Get("max_entries"), int64(o.MaxEntries)))
+	o.MaxDepth = int(lower(q.Get("max_depth"), int64(o.MaxDepth)))
+	o.MaxPixels = lower(q.Get("max_pixels"), o.MaxPixels)
 	return o
 }
 
-// lower parses a client limit. It returns def when the value is absent or not
-// positive; the clean package then applies its own default.
-func lower(v string, def int64) int64 {
+// lower returns the client's limit when it is a positive number below the
+// service's own, and the service's own otherwise.
+func lower(v string, service int64) int64 {
 	n, err := strconv.ParseInt(v, 10, 64)
-	if err != nil || n <= 0 {
-		return def
+	if err != nil || n <= 0 || n > service {
+		return service
 	}
 	return n
 }
@@ -181,9 +217,6 @@ func flag1(v string) bool { return v == "1" || v == "true" }
 // readBody reads at most limit bytes. A body over the limit is reported, not
 // read to the end.
 func readBody(r *http.Request, limit int64) ([]byte, bool, error) {
-	if limit <= 0 {
-		limit = 256 << 20
-	}
 	data, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
 		return nil, false, err

@@ -15,7 +15,7 @@ import (
 
 // newTestServer returns a server with the given budget and a 4-slot bound.
 func newTestServer(timeout time.Duration) *server {
-	return &server{timeout: timeout, slots: make(chan struct{}, 4)}
+	return &server{timeout: timeout, slots: make(chan struct{}, 4), base: serviceLimits(0)}
 }
 
 func status(rec []byte) uint32 { return binary.LittleEndian.Uint32(rec[4:8]) }
