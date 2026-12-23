@@ -151,6 +151,7 @@ func (p *ooxPlan) cleanXMLPart(name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	p.renameRefs(root, name)
 	t := newTally(p.j, name)
 	t.add(true, KindComment, "XML comments", st.comments)
 	t.add(true, KindUnknownBlock, "processing instructions", st.procs)
@@ -188,6 +189,9 @@ func (p *ooxPlan) cleanXMLPart(name string) ([]byte, error) {
 // elements or attributes from unknown namespaces. It anonymises author names.
 func (p *ooxPlan) commonRules(root *xmlNode, t *ooxTally) error {
 	declared := ooxDeclaredPrefixes(root)
+	renameGuides(root)
+	renameVMLTypes(root)
+	p.typeErr = nil
 	fn := func(e *xmlNode) xmlEdit {
 		// An element with no namespace is not part of any schema we know. The
 		// root may have none (a VML drawing's root is <xml>), so it is kept.
@@ -197,6 +201,12 @@ func (p *ooxPlan) commonRules(root *xmlNode, t *ooxTally) error {
 		}
 		if e.space != "" && !ooxKnownNS[e.space] {
 			t.add(true, KindUnknownBlock, "element from unknown namespace "+e.space, 1)
+			return xmlDrop
+		}
+		if e.is(nsS, "webPublishItem") {
+			// Web publishing settings name the source range and the destination
+			// file. They are not needed to read the workbook.
+			t.add(true, KindAttachment, "web publishing settings removed", 1)
 			return xmlDrop
 		}
 		if e.is(nsX15AC, "absPath") {
@@ -213,11 +223,12 @@ func (p *ooxPlan) commonRules(root *xmlNode, t *ooxTally) error {
 				t.add(true, KindUnknownBlock, "attribute from unknown namespace "+a.space, 1)
 				continue
 			}
-			keep, why := ooxAttrAllowed(e, a, declared)
+			value, keep, why := p.attrValue(e, a, declared)
 			if !keep {
 				t.add(true, KindUnknownBlock, "attribute dropped ("+why+"): "+a.local, 1)
 				continue
 			}
+			a.value = value
 			if why != "" {
 				t.add(false, KindUserData, "free text kept: "+e.local+"@"+a.local, 1)
 			}
@@ -243,13 +254,13 @@ func (p *ooxPlan) commonRules(root *xmlNode, t *ooxTally) error {
 			out = append(out, a)
 		}
 		e.attrs = out
-		return xmlKeep
+		return p.textSlots(e, t)
 	}
 	// editTree visits children only, so the root's attributes go through the
 	// same rules here. The root's element-level result is ignored.
 	fn(root)
 	editTree(root, fn)
-	return nil
+	return p.typeErr
 }
 
 // wordRules handles WordprocessingML: tracked changes, comment anchors, hidden

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"path"
+	"strconv"
 	"strings"
 )
 
@@ -138,6 +139,13 @@ type ooxPlan struct {
 	removedID map[string]bool                   // hidden slides removed, by slide id
 	removedNm map[string]bool                   // names of hidden sheets removed
 	macroGone bool
+
+	freshIDs  map[string]string // replacement ids by kind and old value
+	nextFresh int
+	styleMap  map[string]string            // output name of each style id in the package
+	dgmMap    map[string]string            // output name of each diagram layout and style label name
+	relMap    map[string]map[string]string // relationship ids by source part: input id -> output id
+	typeErr   error                        // a required value that no replacement can keep
 }
 
 // cleanOOXML cleans an Office Open XML package. arc is the parsed ZIP directory of
@@ -160,9 +168,19 @@ func cleanOOXML(j *job, data []byte, arc *zipArchive) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	styles, err := buildStyleMap(pkg, j.opts.MaxEntries*50)
+	if err != nil {
+		return nil, err
+	}
+	dgm, err := buildDiagramNames(pkg, j.opts.MaxEntries*50)
+	if err != nil {
+		return nil, err
+	}
 	p := &ooxPlan{
 		j:         j,
 		ids:       ids,
+		styleMap:  styles,
+		dgmMap:    dgm,
 		pkg:       pkg,
 		info:      info,
 		main:      mainName,
@@ -512,11 +530,15 @@ func (p *ooxPlan) traverse() error {
 	for len(queue) > 0 {
 		src := queue[0]
 		queue = queue[1:]
-		for _, r := range p.pkg.rels[src] {
-			d, err := p.decide(src, r)
+		for _, old := range p.pkg.rels[src] {
+			d, err := p.decide(src, old)
 			if err != nil {
 				return err
 			}
+			// The output names each relationship rIdN in document order; the
+			// references in the part are renamed when the part is cleaned.
+			r := old
+			r.id = p.newRelID(src, old.id)
 			if d.drop {
 				p.dropRels[src] = append(p.dropRels[src], r.id)
 				p.j.remove(d.kind, locOf(src)+": "+d.text, 1)
@@ -879,6 +901,10 @@ func (p *ooxPlan) appPart(name string) ([]byte, error) {
 			continue
 		}
 		if k.space == nsExtProps && (k.local == "Application" || k.local == "AppVersion") {
+			if !ooxGeneratorOK(k.local, k.textContent()) {
+				p.j.remove(KindSoftware, name+": "+k.local+" not a generator name or version", 1)
+				continue
+			}
 			kept.WriteString("<" + k.local + ">")
 			_ = xml.EscapeText(&kept, []byte(k.textContent()))
 			kept.WriteString("</" + k.local + ">")
@@ -983,4 +1009,69 @@ func cleanMetafilePart(p *ooxPlan, name string, data []byte) ([]byte, bool, erro
 	}
 	t.flush()
 	return out, true, nil
+}
+
+// newRelID returns the output id of a relationship of src with input id old. An
+// id already in the rIdN form keeps its value, so a second clean changes
+// nothing. Any other id gets a number from a range no file uses for ids.
+func (p *ooxPlan) newRelID(src, old string) string {
+	if p.relMap == nil {
+		p.relMap = map[string]map[string]string{}
+	}
+	if p.relMap[src] == nil {
+		p.relMap[src] = map[string]string{}
+	}
+	if v, ok := p.relMap[src][old]; ok {
+		return v
+	}
+	v := old
+	if !(strings.HasPrefix(old, "rId") && ooxDigits(old[3:])) {
+		v = "rId" + strconv.Itoa(900000000+len(p.relMap[src])+1)
+	}
+	p.relMap[src][old] = v
+	return v
+}
+
+// renameRefs points the relationship references of a part at the output ids.
+func (p *ooxPlan) renameRefs(root *xmlNode, src string) {
+	m := p.relMap[src]
+	if len(m) == 0 {
+		return
+	}
+	root.walk(func(e *xmlNode) {
+		for i, a := range e.attrs {
+			if a.space == nsRel {
+				if v, ok := m[a.value]; ok {
+					e.attrs[i].value = v
+				}
+			}
+		}
+	})
+}
+
+// ooxGeneratorOK checks the generator name and version kept in the app properties.
+// The name must start with a known generator; the version is dotted digits.
+// Anything else is removed.
+func ooxGeneratorOK(local, value string) bool {
+	if local == "AppVersion" {
+		return ooxNumberish(value) && len(value) <= 16
+	}
+	for _, g := range []string{"Microsoft ", "LibreOffice", "OpenOffice", "Google", "Apache ", "WPS "} {
+		if strings.HasPrefix(value, g) && len(value) <= 80 {
+			return ooxFreeNameOK(value)
+		}
+	}
+	return false
+}
+
+// ooxFreeNameOK accepts a short product name of letters, digits, spaces and . - _ ( ).
+func ooxFreeNameOK(value string) bool {
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+		if !ok && !strings.ContainsRune(" .-_()", rune(c)) {
+			return false
+		}
+	}
+	return true
 }

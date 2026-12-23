@@ -16,23 +16,39 @@ import (
 var ooxTextReviewText string
 
 var (
-	reviewOnce sync.Once
-	reviewMap  map[string]string // "element attribute" -> kept, neutralised, removed
+	reviewOnce   sync.Once
+	reviewMap    map[string]string // "element attribute" -> kept, neutralised, removed
+	reviewReason map[string]string // "element attribute" -> the reason in the table
 )
 
 // ooxReview returns the reviewed decision for an attribute, or "".
 func ooxReview(element, attribute string) string {
+	ooxReviewLoad()
+	return reviewMap[element+" "+attribute]
+}
+
+// ooxReviewReason returns the reason the reviewed text table gives for a pair.
+func ooxReviewReason(element, attribute string) string {
+	ooxReviewLoad()
+	return reviewReason[element+" "+attribute]
+}
+
+// ooxReviewLoad reads the reviewed text table once.
+func ooxReviewLoad() {
 	reviewOnce.Do(func() {
 		reviewMap = map[string]string{}
+		reviewReason = map[string]string{}
 		for _, line := range strings.Split(ooxTextReviewText, "\n") {
 			f := strings.Split(line, "\t")
 			if len(f) < 3 || f[0] == "element" {
 				continue
 			}
 			reviewMap[f[0]+" "+f[1]] = f[2]
+			if len(f) > 3 {
+				reviewReason[f[0]+" "+f[1]] = f[3]
+			}
 		}
 	})
-	return reviewMap[element+" "+attribute]
 }
 
 // vocabularyStep refuses an element of a known namespace that no name list
@@ -74,16 +90,23 @@ func ooxAttrAllowed(e *xmlNode, a xmlAttr, declared map[string]bool) (bool, stri
 	if a.space == nsRel && ooxXMLNameOK(a.value) {
 		return true, ""
 	}
-	switch ooxReview(e.local, a.local) {
-	case "removed":
+	decision := ooxReview(e.local, a.local)
+	if decision == "removed" {
 		return false, "reviewed: removed"
-	case "neutralised":
+	}
+	if decision == "neutralised" {
 		return true, ""
-	case "kept":
-		if !ooxValueOK(a.local, a.value, declared) {
-			return true, "kept free text"
+	}
+	// A typed value must satisfy its kind; free text is kept and listed.
+	t := ooxTypeOf(e, a, ooxReviewReason(e.local, a.local))
+	if t != tyFree {
+		if ooxTypeOK(t, a.value) || ooxReplaceable(t) {
+			return true, ""
 		}
-		return true, ""
+		return false, "value not in its kind"
+	}
+	if decision == "kept" {
+		return true, "kept free text"
 	}
 	if ooxValueOK(a.local, a.value, declared) {
 		return true, ""

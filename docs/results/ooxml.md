@@ -1,6 +1,6 @@
 # OOXML results
 
-Family: Office Open XML. Formats: DOCX, DOCM, DOTX (Word), XLSX, XLSM, XLTX
+Format group: Office Open XML. Formats: DOCX, DOCM, DOTX (Word), XLSX, XLSM, XLTX
 (Excel), PPTX, PPTM, PPSX, POTX (PowerPoint). Macros are kept and listed by
 default; hidden content is kept and listed by default, with authors, initials
 and dates anonymised. `RemoveHiddenContent` removes hidden slides and sheets,
@@ -82,8 +82,8 @@ its cleaned copy:
 
 Exit 2 means not checked and never counts as a pass.
 
-Content gate on the final HEAD (after the release merge and the fixes of this
-round). Each line is PASS / REFUSED / FAIL; NOT CHECKED is zero in every set.
+Content gate on the final code of the typed-value round (the same five sets as
+before; NOT CHECKED is zero in every set). Each line is PASS / REFUSED / FAIL; NOT CHECKED is zero in every set.
 
 | Set | PASS | REFUSED | FAIL |
 | --- | ---: | ---: | ---: |
@@ -325,6 +325,102 @@ The free-text review is recorded in the table above and in
 `clean/ooxml_text_review.txt`. The older sample review of 96 attributes is
 superseded by it.
 
+## Typed values and hidden text
+
+Every attribute and text slot that the cleaner keeps has a type, in
+`clean/ooxml_types.go`. A value that does not fit its type is replaced by the
+schema default, renamed consistently with the references to it, or dropped. A
+file is refused only when a required value has no legal replacement
+(`fldCharType` on a field character is the case). Text in an element whose
+schema has no text is removed.
+
+Types and what the cleaner does with a value outside them:
+
+- identifiers (`id` of bookmarks, drawing objects, notes, comments and so on)
+  are renumbered; VML shape ids keep the `_x0000_s` form;
+- VML shape types are renamed per part, and the shapes that use them follow;
+  a reference to an undefined shape type is dropped;
+- relationship ids are renamed `rIdN` in document order, and every reference
+  in the part follows; an id that is already `rIdN` keeps its number, so a
+  second clean changes nothing;
+- style ids are renamed (`StyleN`) through one map for the package; built-in
+  style names keep their names; a style reference to an undefined style is
+  dropped;
+- diagram layout and style label names are renamed through one map for the
+  package, so a name used in two diagram parts keeps one output name;
+- custom DrawingML guides are renamed per part with their formulas; preset
+  adjust names (`adj`) are fixed by the specification and are not renamed;
+- enumerations come from a table (placeholder type, arrow and line ends, dash
+  styles, field character type, width types, cell types, workbook application,
+  border styles); an unlisted value takes the first word of the list, and a
+  required one refuses the file;
+- theme, colour scheme, font scheme and format scheme names are replaced by
+  `Office`;
+- formulas in guides are replaced by `val 0`; chart references that name no
+  sheet are replaced by `Sheet1!$A$1`;
+- languages, colours (hex or a system colour with a tint), URIs (known
+  namespaces, kept extensions, graphic data URIs), coordinates, CSS declarations
+  (VML `style`), VML path data, GUIDs and decimal tints each have a grammar; a
+  value outside it is dropped or replaced as above;
+- the generator name and version in the app properties are kept only for known
+  generators (Microsoft, LibreOffice, OpenOffice, Google, Apache, WPS) and
+  dotted numbers; anything else is removed;
+- object names (`cNvPr`, `docPr`) are numbered by position (`Object N`), so
+  no input value reaches the output;
+- web publishing settings in a workbook are removed.
+
+Free text that stays is shown to the reader or is needed to work, and is listed
+in the report as kept:
+
+- visible body text: `w:t`, `w:delText`, `m:t`, `a:t`, shared strings, cell
+  values, header and footer text, chart cache values;
+- font names: `rFonts`, `font` names and typefaces, `sym` font, `altName`,
+  `mathFont`, `rFont`, `name` in the workbook styles;
+- style and gallery display names: `w:name`, `aliases`, `docPartGallery`, the
+  table style display name in slides, cell style names;
+- field instructions and formulas: `instrText`, `fldSimple` instructions, cell
+  formulas, shared and data validation formulas, defined names, and the
+  `formula1` and `formula2` expressions; formulas must stay to work;
+- alt text and titles written by the author: `descr`, `o:title`;
+- names that formulas refer to: sheet names, table names and display names,
+  column names and unique names, protected range names;
+- number formats (`formatCode`, `numFmt`), list level text (`lvlText`), list
+  separators, hyperlink tooltips;
+- data validation prompt and error messages.
+
+Planted canaries in real files. The canary `CANARY7731` is written into each
+distinct (part, element, attribute or text) slot of the real DOCX, XLSX and PPTX
+files, the files are cleaned, and each slot where the canary survives is
+counted. The budget was 240 s per type; no slot was left unrun.
+
+| Files | Slots | Gone | Refused | Kept | Not run |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| DOCX (425 files) | 2005 | 1462 | 480 | 63 | 0 |
+| PPTX (147 files) | 1250 | 1134 | 75 | 41 | 0 |
+| XLSX (106 files) | 860 | 743 | 76 | 41 | 0 |
+
+Before this change, on the earlier binary: DOCX 2005 slots, gone 739, refused
+256, kept 118, not run 892 (budget 120 s); PPTX 1250 slots, gone 494, refused
+33, kept 57, not run 666 (budget 120 s); XLSX 860 slots, gone 659, refused 76,
+kept 125, not run 0 (budget 300 s).
+
+Each kept canary is a free-text slot from the list above:
+
+- DOCX 63: visible text 9; font names 34; style and gallery names 5; field
+  instructions 6; alt text and titles 6; list text and tooltips 3.
+- PPTX 41: visible text 10; font names 24; alt text 4; number formats 2; table
+  style display name 1.
+- XLSX 41: visible text 9; font names 10; alt text 1; formulas and validation
+  formulas 4; defined names 2; sheet, table and column names 6; validation
+  messages 4; number formats 3; cell style name 1; chart cache value 1.
+
+A smaller version of the check is a Go test in `clean/ooxml_typed_test.go`:
+`TestOOXMLTypedSlotsHoldNoCanary` (DOCX with canaries in typed slots and a font
+table), `TestOOXMLRequiredEnumerationRefuses`, `TestOOXMLTypedValuesReplaced`
+(each value type called directly), `TestOOXMLChartReferenceReplaced`,
+`TestOOXMLGeneratorNameAndVersionChecked` and
+`TestOOXMLVMLTypeReferencesFollowTheRename`.
+
 ## Active content
 
 Each kind of active content, and what the cleaner does with it:
@@ -361,14 +457,19 @@ could be cleaned.
 
 ## Fuzzing
 
-`FuzzOOXML` ran three times for 60 s each with `-test.fuzzminimizetime 0` and
-a fresh build cache: 201,084, 215,728 and 419,004 executions, no failure.
+`FuzzOOXML` ran three times for 60 s each on the final code, with
+`-test.fuzzminimizetime 0` and a fresh build cache: 827,069, 966,024 and 934,991
+executions, no failure.
 
 ## Mutations
 
-The eight OOXML mutations in `scripts/gates/mutate.py` were run on this HEAD:
-all eight CAUGHT. The mutation harness did not copy the review table because
-it was a `.tsv` file; the table is now `clean/ooxml_text_review.txt`.
+The 21 OOXML mutations in `scripts/gates/mutate.py` were run on the final code:
+all 21 CAUGHT. Twelve are new, one for each typed rule (identifiers, theme
+names, style ids, enumerations, guide formulas, diagram names, VML paths, text
+outside the schema, chart references, relationship ids, generator names, object
+names) and one for the VML shape-type references. The mutation harness did not
+copy the review table because it was a `.tsv` file; the table is now
+`clean/ooxml_text_review.txt`.
 
 ## Java
 
@@ -410,8 +511,8 @@ names (DOCX to POTX), in Go's order.
 
 ## Not done
 
-- Merging `main` at f73c321: that commit is not in this clone; the release
-  branch `release/v0.4.0` was merged instead.
+- Merged `origin/main` (f22a428, PR #16, the v0.4.0 fixes) into this branch in
+  564357a. The release branch was merged earlier in 97250e9.
 - The name lists are not a schema source. Names not in the lists refuse the
   file; the owner must choose a schema source to widen them.
 - Threaded comments: not handled beyond the existing comment rules (see

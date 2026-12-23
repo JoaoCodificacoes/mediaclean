@@ -3,6 +3,7 @@ package clean
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -23,16 +24,19 @@ func (p *ooxPlan) leakRules(root *xmlNode, t *ooxTally) error {
 	macro := strings.Contains(p.ctOf(p.main), "macroEnabled")
 	dropFormFieldText(root, t)
 	neutraliseFields(root, t)
+	objects := 0
 	editTree(root, func(e *xmlNode) xmlEdit {
 		if e.kind != xmlElem {
 			return xmlKeep
 		}
 		// Picture, shape and object names: Word writes the inserted file's name
-		// or full path here. Alternative text (descr, title) is kept and listed.
+		// or full path here. The name is numbered by position, not taken from the
+		// id, so no input value reaches the output. Alternative text (descr,
+		// title) is kept and listed.
 		if e.local == "cNvPr" || e.local == "docPr" {
 			if cur, ok := e.attr("", "name"); ok {
-				id, _ := e.attr("", "id")
-				if want := neutralName(id); cur != want {
+				objects++
+				if want := "Object " + strconv.Itoa(objects); cur != want {
 					e.setAttr("", "name", want)
 					t.add(true, KindUserData, "picture and object names replaced", 1)
 				}
@@ -125,14 +129,6 @@ func dropFormFieldText(root *xmlNode, t *ooxTally) {
 		}
 		e.kids = kept
 	})
-}
-
-// neutralName is a generated picture or object name that carries no file name.
-func neutralName(id string) string {
-	if id == "" {
-		return "Object"
-	}
-	return "Object " + id
 }
 
 // fieldState is one field being read: its instruction fragments, in order, and

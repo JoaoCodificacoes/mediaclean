@@ -205,6 +205,10 @@ func ooxCSSOK(value string) bool {
 			}
 		}
 		for _, part := range strings.Fields(decl[colon+1:]) {
+			// A "#" reference names a shape of the same part (text box chains).
+			if strings.HasPrefix(part, "#") && ooxXMLNameOK(part[1:]) {
+				continue
+			}
 			if !(ooxNumberish(part) || ooxHexish(part) || ooxTokenListed(part)) {
 				return false
 			}
