@@ -91,27 +91,34 @@ func id3FrameKind(id string) Kind {
 // (128 bytes starting with "TAG"), an APEv2 tag and a Lyrics3v2 block. It returns
 // the offset where the audio ends.
 func removeTail(j *job, data []byte, start int) int {
+	return removeTailAfter(j, data, start, start)
+}
+
+// removeTailAfter is removeTail for a file whose audio ends at floor: a tag is
+// looked for only after floor, so bytes of the audio that look like a tag are
+// never cut.
+func removeTailAfter(j *job, data []byte, start, floor int) int {
 	end := len(data)
-	if end-start >= 128 && string(data[end-128:end-125]) == "TAG" {
+	if end-floor >= 128 && string(data[end-128:end-125]) == "TAG" {
 		j.remove(KindTags, "ID3v1 tag", 1)
 		end -= 128
 	}
-	if end-start >= 32 && string(data[end-32:end-24]) == "APETAGEX" {
+	if end-floor >= 32 && string(data[end-32:end-24]) == "APETAGEX" {
 		// The footer size counts the items and the footer, not a header. A
 		// header is present when bit 31 of the footer flags is set.
 		size := int(le32(data, end-32+12))
 		if le32(data, end-32+20)&(1<<31) != 0 {
 			size += 32
 		}
-		if size >= 32 && size <= end-start {
+		if size >= 32 && size <= end-floor {
 			j.remove(KindTags, "APEv2 tag", 1)
 			end -= size
 		}
 	}
-	if end-start >= 15 && string(data[end-9:end]) == "LYRICS200" {
-		if i := bytes.LastIndex(data[start:end], []byte("LYRICSBEGIN")); i >= 0 {
+	if end-floor >= 15 && string(data[end-9:end]) == "LYRICS200" {
+		if i := bytes.LastIndex(data[floor:end], []byte("LYRICSBEGIN")); i >= 0 {
 			j.remove(KindTags, "Lyrics3v2 block", 1)
-			end = start + i
+			end = floor + i
 		}
 	}
 	return end

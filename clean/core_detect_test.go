@@ -41,3 +41,24 @@ func TestMP4ZeroSampleEntriesRefused(t *testing.T) {
 		t.Fatal("zero sample entries accepted")
 	}
 }
+
+// The bytes "TAG" 128 bytes before the end of an MP3 frame look like an ID3v1
+// tag once the bytes after the last frame are gone. The cleaner used to cut the
+// frame as if it were the tag, so the second pass found no audio (FuzzMP3 seed
+// 1f1fc2bb70db7f00). A tag is only looked for after the last audio frame.
+func TestMP3TagInsideFrameNotCut(t *testing.T) {
+	frame := make([]byte, 523) // 160 kbit/s, layer III, with padding
+	copy(frame, []byte{0xFF, 0xFB, 0xA3, 0x00})
+	copy(frame[395:], "TAG")
+	in := append(append([]byte{}, frame...), []byte("junk!!")...)
+	res, err := Clean(context.Background(), in, Options{})
+	if err != nil {
+		t.Fatalf("clean: %v", err)
+	}
+	if len(res.Data) != len(frame) {
+		t.Fatalf("output %d bytes, want the frame of %d", len(res.Data), len(frame))
+	}
+	if _, err := Clean(context.Background(), res.Data, Options{}); err != nil {
+		t.Fatalf("second pass: %v", err)
+	}
+}

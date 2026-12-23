@@ -35,7 +35,9 @@ func cleanMP3(j *job, data []byte) ([]byte, error) {
 		}
 		start = n
 	}
-	end := removeTail(j, data, start)
+	// Tags are looked for only after the last audio frame, so frame bytes that
+	// look like a tag are not cut.
+	end := removeTailAfter(j, data, start, mp3AudioEnd(data, start))
 	out := make([]byte, 0, end-start)
 	pos := start
 	frames := 0
@@ -74,6 +76,27 @@ func cleanMP3(j *job, data []byte) ([]byte, error) {
 	}
 	j.keep(KindStructure, "MPEG audio frames (layer III)", frames)
 	return out, nil
+}
+
+// mp3AudioEnd returns the end of the last MPEG audio frame that the walk in
+// cleanMP3 accepts, or start when there is none. It walks the frames the same way.
+func mp3AudioEnd(data []byte, start int) int {
+	last := start
+	pos := start
+	for pos < len(data) {
+		n, ok := mp3FrameLen(data[pos:])
+		if ok {
+			last = pos + n
+			pos = last
+			continue
+		}
+		next, found := mp3NextFrame(data, pos, len(data))
+		if !found {
+			break
+		}
+		pos = next
+	}
+	return last
 }
 
 // mp3FrameLen reads the header at the start of b and returns the frame length.

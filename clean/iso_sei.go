@@ -211,8 +211,12 @@ func reportSEI(j *job, c nalCodec, nal []byte) error {
 	if err != nil {
 		return err
 	}
-	if n.removed > 0 {
-		j.remove(KindEncoder, seiLocation(c, n.replaced), n.removed)
+	// A unit that is replaced by filler is removed. A unit with messages the
+	// picture needs stays as it is, so its user data is kept and listed as kept.
+	if n.replaced {
+		j.remove(KindEncoder, seiLocation(c, true), n.removed)
+	} else if n.removed > 0 {
+		j.keep(KindEncoder, seiLocation(c, false), n.removed)
 	}
 	if n.kept > 0 {
 		j.keep(KindStructure, "SEI messages the picture or captions need (kept)", n.kept)

@@ -3,6 +3,7 @@ package clean
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"strings"
 	"testing"
 )
@@ -151,5 +152,34 @@ func TestGIFGraphicControlExtraBytesRemoved(t *testing.T) {
 	}
 	if _, ok := findKind(res.Report.Removed, KindUnknownBlock); !ok {
 		t.Fatal("extra bytes not listed under Removed")
+	}
+}
+
+// An SEI NAL unit that mixes user data with a message the picture needs is left
+// unchanged (its length cannot change), so the user data is in the output. It
+// must be listed as kept, not removed. The fuzzer found the mismatch
+// (FuzzMP4 seed 0b0fcf31ff0b0727): the second pass removed it again.
+func TestSEIMixedNALReportedAsKept(t *testing.T) {
+	userData := append(make([]byte, 16), []byte("CANARY-SEI-MIXED")...)
+	nal := []byte{0x06, 0x05, byte(len(userData))}
+	nal = append(nal, userData...)
+	nal = append(nal, 0x01, 0x01, 0x00) // pic timing message, one byte
+	nal = append(nal, 0x80)
+	sample := append(binary.BigEndian.AppendUint32(nil, uint32(len(nal))), nal...)
+	sample = append(sample, 0, 0, 0, 2, 0x65, 0x88)
+	res := mustCleanCore(t, mfFile(sample, false))
+	for _, f := range res.Report.Removed {
+		if strings.Contains(f.Location, "H.264 SEI user data") {
+			t.Fatalf("user data reported removed while it stays in the output: %q", f.Location)
+		}
+	}
+	found := false
+	for _, f := range res.Report.Kept {
+		if strings.Contains(f.Location, "H.264 SEI user data") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("user data in a mixed NAL unit not listed as kept")
 	}
 }
