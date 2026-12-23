@@ -599,8 +599,13 @@ def main():
     results = []
     try:
         only = os.environ.get("MUTATE_ONLY", "")
+        # MUTATE_PATHS limits the run to mutations whose file starts with one of
+        # the comma-separated prefixes, for example clean/odf,clean/epub.
+        paths = [x for x in os.environ.get("MUTATE_PATHS", "").split(",") if x]
         for name, rel, old, new in MUTATIONS:
             if only and only not in name:
+                continue
+            if paths and not any(rel.startswith(x) for x in paths):
                 continue
             dst = os.path.join(base, "repo")
             if os.path.exists(dst):
