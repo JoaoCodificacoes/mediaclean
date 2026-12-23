@@ -12,6 +12,7 @@ func FuzzSVGCSS(f *testing.F) {
 		`@media screen{.m{fill:red}}`, `@font-face{src:url(f.woff);font-family:"a;b"}`,
 		`@keyframes k{from{opacity:0}to{opacity:1}}`, `.x{-inkscape-label:y;fill:red}`,
 		`.s{fill:"unterminated}`, `.t{fill:red`, `}{`, `a{b:c}}`, `@page{margin:0}`,
+		"{fill:0/\\\n}",
 	} {
 		f.Add(s)
 	}

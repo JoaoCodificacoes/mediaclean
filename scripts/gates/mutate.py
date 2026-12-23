@@ -101,6 +101,8 @@ MUTATIONS = [
     ("SVG class names not reported", "clean/svg.go",
      '\t\tw.j.keep(KindStructure, "class attribute (names are kept as written, not renamed, see Known limits)", 1)',
      '\t\t_ = 0'),
+    ("CSS value ending in an escape not dropped", "clean/svg_css.go",
+     '\tif oddTrailingBackslash(value) {', '\tif false && oddTrailingBackslash(value) {'),
     ("JPEG ICC profile dropped silently", "clean/jpeg.go",
      'j.keep(KindColorProfile, "APP2 ICC profile (identifying fields scrubbed)", 1)',
      'j.keep(KindColorProfile, "APP2 ICC profile (identifying fields scrubbed)", 1)\n\t\tif len(body) > 0 {\n\t\t\treturn out\n\t\t}'),

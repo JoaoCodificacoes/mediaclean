@@ -130,3 +130,17 @@ func TestSVGClassNamesAreReported(t *testing.T) {
 		t.Fatalf("class names not listed under Kept: %+v", res.Report.Kept)
 	}
 }
+
+// TestSVGStyleTrailingEscapeCannotEatABrace: a declaration value that ends in an
+// odd backslash would make the closing brace written after it an escaped
+// character, so the output would be malformed CSS. Such a declaration is dropped.
+func TestSVGStyleTrailingEscapeCannotEatABrace(t *testing.T) {
+	in := svgWrap("<style>.a{fill:0/\\\n} .b{stroke:#123}</style>")
+	res := mustClean(t, in, Options{})
+	if bytes.Contains(res.Data, []byte(`\}`)) {
+		t.Fatalf("a backslash now escapes the closing brace: %s", res.Data)
+	}
+	if !bytes.Contains(res.Data, []byte(".b{stroke:#123}")) {
+		t.Fatalf("the next rule was lost: %s", res.Data)
+	}
+}

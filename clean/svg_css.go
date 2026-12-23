@@ -307,6 +307,11 @@ func cssOneDeclaration(piece string) (string, *cssDrop) {
 	if dn == "" || value == "" {
 		return "", &cssDrop{KindUnknownBlock, "malformed declaration (empty name or value)"}
 	}
+	if oddTrailingBackslash(value) {
+		// The writer puts a brace after the value; a backslash before it would
+		// escape that brace.
+		return "", &cssDrop{KindUnknownBlock, "malformed declaration (value ends in an escape)"}
+	}
 	if strings.HasPrefix(dn, "--") {
 		if !cssValueLocal(value) {
 			return "", &cssDrop{KindProvenance, "CSS custom property with an external reference"}
@@ -438,6 +443,16 @@ func cssAtRule(s string, i int, b *strings.Builder, drops *[]cssDrop) (int, erro
 		*drops = append(*drops, cssDrop{KindUnknownBlock, "CSS at-rule @" + name})
 	}
 	return end + 1, nil
+}
+
+// oddTrailingBackslash reports whether s ends in an escape that has no character
+// after it, which is a backslash preceded by an even number of backslashes.
+func oddTrailingBackslash(s string) bool {
+	n := 0
+	for i := len(s) - 1; i >= 0 && s[i] == '\\'; i-- {
+		n++
+	}
+	return n%2 == 1
 }
 
 func isCSSSpace(c byte) bool {
