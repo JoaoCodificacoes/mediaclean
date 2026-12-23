@@ -22,6 +22,8 @@ type cssEnv struct {
 	// drops and keeps are the findings for the report.
 	drops []cssDrop
 	keeps []string
+	// depth is how many at-rules cssRules is inside.
+	depth int
 }
 
 func (e *cssEnv) add(d cssDrop) { e.drops = append(e.drops, d) }
