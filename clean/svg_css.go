@@ -410,8 +410,20 @@ func cssSheet(text string, env *cssEnv) (string, error) {
 	return b.String(), nil
 }
 
+// cssMaxDepth bounds at-rules inside at-rules. Every level reads its body again,
+// so without a bound the time grows with the square of the depth.
+const cssMaxDepth = 32
+
+// errCSSDepth is returned for a sheet nested deeper than cssMaxDepth.
+var errCSSDepth = errors.New("CSS nested too deeply")
+
 // cssRules writes the kept rules of s into b, and records drops in env.
 func cssRules(s string, b *strings.Builder, env *cssEnv) error {
+	env.depth++
+	defer func() { env.depth-- }()
+	if env.depth > cssMaxDepth {
+		return errCSSDepth
+	}
 	for i := 0; ; {
 		for i < len(s) && isCSSSpace(s[i]) {
 			i++
