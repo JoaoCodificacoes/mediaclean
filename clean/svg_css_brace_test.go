@@ -22,3 +22,19 @@ func TestSVGCSSBraceInValueDropped(t *testing.T) {
 		t.Errorf("%q became %q, %v", ok, out, err)
 	}
 }
+
+// TestCSSPropertyNameMustBeAnIdentifier: text that is not a name was kept in
+// front of the colon of a custom property.
+func TestCSSPropertyNameMustBeAnIdentifier(t *testing.T) {
+	for in, want := range map[string]string{
+		".a{--x//evil.example:y;fill:red}":     ".a{fill:red}",
+		".a{--x CANARY7731:y;fill:red}":        ".a{fill:red}",
+		".a{--x\\/\\/evil.example:y;fill:red}": ".a{fill:red}",
+		".a{--gap-1\\.5:2px}":                  ".a{--gap-1\\.5:2px}",
+	} {
+		got, err := cssSheet(in, &cssEnv{allVars: true})
+		if err != nil || got != want {
+			t.Errorf("%q -> %q, %v; want %q", in, got, err, want)
+		}
+	}
+}
