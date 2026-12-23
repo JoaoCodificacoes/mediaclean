@@ -141,7 +141,15 @@ func neutraliseFieldText(e *xmlNode, t *ooxTally) {
 		if len(fields) < 2 {
 			return
 		}
+		// Word can split one instruction across runs. A fragment with an open
+		// quote has no whole target, and blanking it breaks the fields around it.
+		if strings.Count(instr, "\"")%2 == 1 {
+			return
+		}
 		target := strings.Trim(fields[1], "\"")
+		if target == "" {
+			return
+		}
 		if strings.HasPrefix(target, "\\l") || strings.HasPrefix(target, "\\") && len(target) == 2 {
 			return // an internal bookmark jump names no file
 		}

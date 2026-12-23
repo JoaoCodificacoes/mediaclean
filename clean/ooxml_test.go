@@ -964,3 +964,15 @@ func TestOOXMLPictureHoldingPDFIsRefused(t *testing.T) {
 		t.Fatalf("err = %v, want ErrUnsupported", err)
 	}
 }
+
+// TestOOXMLSplitFieldFragmentIsLeftAlone: Word can split one field instruction
+// across runs. A fragment with an open quote has no whole target, and it must
+// not be blanked, because that breaks the result that follows.
+func TestOOXMLSplitFieldFragmentIsLeftAlone(t *testing.T) {
+	p, ov := docxParts()
+	p.put("word/document.xml", xmlDecl+`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> HYPERLINK "</w:instrText></w:r><w:r><w:instrText xml:space="preserve">\l "Table8"</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>10</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:body></w:document>`)
+	res := mustClean(t, p.finish(ov), Options{})
+	if !bytes.Contains(readPkg(t, res.Data)["word/document.xml"], []byte("<w:t>10</w:t>")) {
+		t.Error("field result was lost")
+	}
+}
