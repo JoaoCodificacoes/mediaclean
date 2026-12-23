@@ -140,16 +140,47 @@ Command line: `mediaclean [--inspect] [--hidden] [--json] [--include-values] [--
 writes `NAME.cleaned.EXT` next to each input and never overwrites. Exit status: 0 cleaned,
 1 usage or file error, 2 refused.
 
-Supported since v0.2.0: JPEG (including MPO, first picture only), PNG, GIF, WebP, BMP, PNM
-(P2 to P7), SVG and SVGZ, MP4, MOV, M4A, M4V, M4B, 3GP, 3G2, F4V, WAV, AIFF and AIFC
-(listed compression types), FLAC, MP3.
+Supported formats. "Removed" and "kept" are the classes of data the cleaner acts on; the result file
+named in the last column lists every item, its finding and the evidence. A file that cannot be checked
+is refused with a typed error; nothing is passed through unchecked.
 
-Supported since v0.3.0: plain ZIP archives. Members of a supported type are cleaned; other members
-(including a Word or PDF file inside the archive) are kept as they are and listed under Kept, so
-check the report. ZIP64, encrypted, multi-disk and damaged archives are refused.
+| Format (extensions) | Removed | Kept, and why | Refused | Result file |
+| --- | --- | --- | --- | --- |
+| JPEG, MPO (`.jpg`, `.jpeg`) | Exif, XMP, IPTC and comment segments | picture data; colour profile with device text scrubbed | MPO second picture is dropped and reported, not refused | v0.2.0.md |
+| PNG, APNG (`.png`) | text and metadata chunks | picture data; colour profile with device text scrubbed | unknown critical chunks | v0.2.0.md |
+| GIF, BMP, WebP, PNM (`.gif`, `.bmp`, `.webp`, `.pnm`, `.ppm`, `.pgm`, `.pbm`) | metadata blocks | picture data | PNM P1 (ASCII bitmap) | v0.2.0.md |
+| SVG, SVGZ (`.svg`, `.svgz`) | scripts, editor namespaces, comments, title and description, external references | drawing attributes; fragments; id, class and aria attributes (listed) | — | v0.2.0.md, xml-css.md |
+| MP4, MOV, M4V, M4A, M4B, 3GP, 3G2, F4V | identifying text in sample entries; timed GPS and metadata tracks; chapter tracks; SEI encoder text | video and audio packets, unchanged; decoded output identical | QuickTime PCM sound version 1 and 2; undescribed media beyond 64 bytes | v0.2.0.md |
+| WAV, AIFF, AIFC, FLAC, MP3 | tags, ID3, APE, Lyrics3 tails, Vorbis comments, pictures, FLAC cue sheet ISRC and catalogue numbers | audio frames, unchanged; AIFC compression types on a list; FLAC speaker layout number, seek table and cue sheet positions | DWVW; FLAC damaged frame; gaps between frames | v0.2.0.md |
+| ZIP, ZIP64 (`.zip`) | times, comments, extra fields; members cleaned recursively | member bytes of unknown types, listed under Kept | encrypted, multi-disk, duplicate or unsafe names, bad CRC, extensible ZIP64 records | v0.3.0.md, zip64.md |
+| TAR (`.tar`, `.tar.gz`, `.tgz` by content) | owner names, ids, times, PAX and GNU extras | member data, unchanged; members cleaned as files | character and block devices, FIFOs | archives-text.md |
+| gzip (`.gz`, `.gzip`, `.svgz`) | file name, comment, time, platform byte, extra field | the content, cleaned as a file of its own | content of an unknown type; bombs past the size limit; bad trailer | archives-text.md |
+| Torrent (`.torrent`) | creation date, creator, comment, publisher, unknown keys | the `info` dictionary byte for byte, so the info-hash does not change | — | archives-text.md |
+| JPEG 2000 (`.jp2`, `.j2k`) | XML and XMP boxes, unknown boxes, COM markers | codestream data; tile-part lengths rewritten | JPX (Part 2) files | jpeg2000.md |
+| JPEG XL (`.jxl`) | Exif, XMP and other boxes; bytes after the last frame | codestream, unchanged; frames walked to the end | frame or extra-channel names; ICC profile inside the codestream; permuted table of contents | jpegxl.md |
+| HEIC, HEIF, AVIF (`.heic`, `.heif`, `.avif`) | Exif and XMP items, thumbnails, depth and matte items, content type strings | the primary picture and the items it needs | image sequences; compact `mini` header; uncompressed items | heif.md |
+| AVI (`.avi`) | Exif and comments in frames, MPEG-4 user data | encoder strings where the decoder needs them, listed | RIFF sizes past the end of the file | avi.md |
+| Matroska, WebM, MKA (`.mkv`, `.webm`, `.mka`) | tags, attachments (except fonts needed by ASS subtitles), Void and CRC elements, unknown elements | packets, unchanged; fonts needed by subtitles, listed | encrypted tracks; laced video; two Segments; Segment past the end of the file | matroska.md |
+| Ogg, Vorbis, Opus, Speex, Theora, OGA (`.ogg`, `.oga`, `.ogv`, `.opus`) | comment packets, padding, application and picture blocks | audio and video packets, granules, streams | page checksum wrong; truncated; a non-standard header layout | ogg.md |
+| PDF (`.pdf`) | Info, XMP, document ID (rewritten), thumbnails, attachments, JavaScript, unreferenced objects | page content and fonts; colour profiles (an unparseable one is replaced by its `/Alternate` device space) | encrypted files; JPX images; inline images; content filters not on the list | pdf.md |
+| TIFF (`.tif`, `.tiff`) | Exif, XMP, IPTC, Photoshop resources, text tags | strips and tiles, unchanged; slack cut only where uncompressed | junk before the header; old-style JPEG compression; RAW markers (DNG, CFA) | tiff-psd.md |
+| PSD, PSB (`.psd`, `.psb`) | XMP, IPTC, Exif, thumbnails, URLs, history, file info, resource names | layer structure, pixels, colour profile; smart objects only when the whole structure is checked | descriptor values outside the checked list | tiff-psd.md |
+| DNG (`.dng`) | serial number, unique IDs, original file name, dates, owner | image structure and the tags a decoder needs | — | raw.md |
+| Canon CR2 (`.cr2`) | bytes no live structure uses (zeroed and counted) | Canon structures in place, so offsets stay valid | — | raw.md |
+| XML (`.xml`) | metadata vocabularies (XMP, RDF, IPTC, Adobe, Inkscape, Sodipodi), comments | element structure and attributes not in those vocabularies | non-UTF-8 encoding | xml-css.md |
+| CSS (`.css`) | comments; external `url()` and `@import` | rules and declarations that stay local | malformed rules (dropped and reported) | xml-css.md |
 
-Not supported: raw ADTS AAC, RAR, Office, OpenDocument, EPUB, PDF, HEIF, AVIF, Matroska, camera
-RAW. Each refusal returns a typed error; nothing is passed through unchecked.
+Refused, not cleaned: XPS and OXPS (`.xps`, `.oxps`); OOXML (`.docx`, `.xlsx`, `.pptx`) and OpenDocument
+(`.odt`, `.ods`, `.odp`) packages, and EPUB, all of which are ZIP packages; iWork packages (`.pages`,
+`.numbers`, `.key`), because their authors and history sit in `.iwa` data this version does not parse and a plain
+ZIP cleaner would keep them and report success; raw Sony ARW, Panasonic RW2, Canon CR3, Nikon NEF (sensor data
+the cleaner does not decode) and the other RAW makers listed in raw.md. Each of these returns a typed error.
+
+<!-- In progress, not in this release: left out until each family has a result file.
+     Office (OOXML), OpenDocument, EPUB, WMV and WMA (ASF), raw ADTS AAC, rare audio
+     (APE, WavPack, Musepack, OptimFROG, TAK), and the other RAW makers (ORF, PEF, SRW, RAF). -->
+
+Not supported: RAR, and any format not in the table above. The cleaner refuses such a file with a typed error.
 
 What was tested, what was refused and the known limits: `docs/results/`.
 Proof procedure: `.claude/skills/verify-mediaclean/SKILL.md`.

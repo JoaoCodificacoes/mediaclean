@@ -631,7 +631,7 @@ func jxlFrameHeader(r *jxlBits, img jxlImage) (jxlFrame, error) {
 	blendMode := uint32(jxlBlendReplace)
 	if regular {
 		for i := uint32(0); i <= img.numExtra; i++ {
-			mode, err := jxlBlending(r, img.numExtra)
+			mode, err := jxlBlending(r, img.numExtra, isPartial)
 			if err != nil {
 				return f, err
 			}
@@ -824,7 +824,7 @@ func jxlEdgePreserving(r *jxlBits, isModular bool) error {
 
 // jxlBlending reads one blending bundle: mode, alpha channel, clamp and source.
 // It returns the blend mode, which decides whether the frame can be referenced.
-func jxlBlending(r *jxlBits, numExtra uint32) (uint32, error) {
+func jxlBlending(r *jxlBits, numExtra uint32, partial bool) (uint32, error) {
 	mode, err := r.u32(jxlBlendOpts)
 	if err != nil {
 		return 0, err
@@ -843,7 +843,7 @@ func jxlBlending(r *jxlBits, numExtra uint32) (uint32, error) {
 			return 0, err
 		}
 	}
-	if mode != jxlBlendReplace {
+	if mode != jxlBlendReplace || partial {
 		if err := r.skip(2); err != nil {
 			return 0, err
 		}

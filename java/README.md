@@ -66,7 +66,7 @@ MediaClean cleaner = MediaClean.builder()
 Options options = Options.builder()
         .timeout(Duration.ofSeconds(20))             // default 30 s; the work is stopped when it runs out
         .maxInputBytes(64L << 20)                    // default 25 MiB, hard ceiling 256 MiB
-        .removeHiddenContent(true)                   // default; set false to keep comments and tracked changes
+        .removeHiddenContent(true)                   // default false: comments, notes and tracked changes stay
         .build();
 ```
 
@@ -112,6 +112,9 @@ All failures extend `MediaCleanException` (unchecked). A refusal of the file ext
 
 Messages never contain file contents. A refusal leaves the cleaner usable for the next call.
 
+`Formats.NAMES` lists the formats the cleaner recognises, with the names `Report.format()`
+returns. Any other file is refused with `UnsupportedFormatException`.
+
 ## Memory and sizing
 
 Each cleaner holds one WebAssembly instance. An instance's memory grows with the
@@ -126,8 +129,8 @@ docs/results/java.md):
 |---|---|---|
 | 1.4 MB | 6 MB | 44 MB |
 | 4.8 MB | 13 MB | 52 MB |
-| 23.8 MB | 51 MB | 111 MB |
-| 95.3 MB | 195 MB | 463 MB |
+| 23.8 MB | 53 MB | 155 MB |
+| 95.3 MB | 196 MB | 494 MB |
 | 192.8 MB (MP4) | 391 MB | 866 MB |
 
 With the defaults (two cleaners, 25 MiB input) a 512 MB heap is enough. Largest
@@ -136,14 +139,32 @@ threads share a pool: size the heap for `poolSize` times the memory of the large
 input, and check with the load test in docs/results/java.md. A call that does not
 fit gets `LimitExceededException`, not an `OutOfMemoryError`.
 
+## Method size
+
+The cleaner's Go code is compiled to Java bytecode at build time, and the JVM
+refuses any method over 64 KB. So each Go function must fit one JVM method. The
+build stops when one does not.
+
+The limit is hit by large literal tables and by pulling in the big Unicode tables,
+so in the Go code (not the tests):
+
+- no `regexp`, and nothing else that loads `unicode.Categories` or `unicode.Scripts`;
+- no large map literals. Write the table as a slice of plain structs and build the
+  map in a loop, as `clean/pdf_schema.go` does.
+
+The compiler can also run such a function in an interpreter instead of stopping.
+Do not turn that on: it is far slower, and nothing would show it. `GeneratedMethodLimitTest`
+fails if it happens.
+
 ## Build and test
 
 ```sh
 cd java
-mvn verify           # builds the module with Go, compiles it with Chicory, runs 36 tests
+mvn verify           # builds the module with Go, compiles it with Chicory, runs the tests
 ```
 
-`mvn verify` also checks that the hot functions stay under HotSpot's compile limit.
+`mvn verify` also checks that the hot functions stay under HotSpot's compile limit, and
+that every Go function fits one JVM method (see "Method size").
 Two scripts are run by hand: `scripts/gate_cli.py` compares the in-process output
 with the native command byte for byte, and `scripts/bench-commons.sh` benchmarks
 against Apache Commons Imaging (a test-scope dependency only).

@@ -24,6 +24,7 @@ run_quick() {
 
 run_gates() {
   python3 -I scripts/gates/selftest.py
+  python3 -I scripts/gates/mutate.py --check
   python3 -I scripts/gates/torrent.py --selftest
   python3 -I scripts/gates/tar.py --selftest
   python3 -I scripts/gates/gzip.py --selftest
