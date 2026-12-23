@@ -856,3 +856,13 @@ func TestHEIFTrailerCoveringPictureRefused(t *testing.T) {
 		t.Fatalf("err = %v, want ErrMalformed", err)
 	}
 }
+
+// TestHEIFPictureWithoutDataRefused: a picture item with no bytes has no
+// picture. Accepting it once wrote an extent past the end of the output.
+func TestHEIFPictureWithoutDataRefused(t *testing.T) {
+	data := tFile{brand: "avif", items: []tItem{{id: 1, typ: "av01", data: nil}},
+		props: [][]byte{tBox("av1C", []byte{0x81, 0, 0x0C, 0})}}.bytes()
+	if _, err := Clean(context.Background(), data, Options{}); !errors.Is(err, ErrMalformed) {
+		t.Fatalf("err = %v, want ErrMalformed", err)
+	}
+}

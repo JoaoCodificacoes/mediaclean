@@ -13,7 +13,12 @@ type job struct {
 	format  Format
 	removed []Finding
 	kept    []Finding
-	ticks   int
+	// ridx and kidx index removed and kept by kind and location, so a merge is
+	// a map lookup. A linear search made an archive of many unknown members
+	// quadratic.
+	ridx  map[findKey]int
+	kidx  map[findKey]int
+	ticks int
 	// depth is the nesting level: 0 for the file itself, 1 for a member of an
 	// archive, and so on. It is checked against Options.MaxDepth.
 	depth int
@@ -74,7 +79,7 @@ func (j *job) tick() error {
 // remove records count items of kind dropped from location. Findings with the
 // same kind and location are merged, so the report stays short.
 func (j *job) remove(kind Kind, location string, count int) {
-	j.removed = addFinding(j.removed, Finding{Kind: kind, Location: location, Count: count})
+	j.addRemoved(Finding{Kind: kind, Location: location, Count: count})
 }
 
 // removeValue records a removed text value. The text is kept in the report only
@@ -84,12 +89,12 @@ func (j *job) removeValue(kind Kind, location string, value string) {
 	if j.opts.IncludeValues {
 		f.Value = value
 	}
-	j.removed = addFinding(j.removed, f)
+	j.addRemoved(f)
 }
 
 // keep records count items kept on purpose, with the reason in location.
 func (j *job) keep(kind Kind, location string, count int) {
-	j.kept = addFinding(j.kept, Finding{Kind: kind, Location: location, Count: count})
+	j.addKept(Finding{Kind: kind, Location: location, Count: count})
 }
 
 // report returns a copy of the findings, so the caller cannot alter the job.
@@ -100,19 +105,41 @@ func (j *job) report() Report {
 	return r
 }
 
-// addFinding merges f into list when a finding with the same kind and location
-// already exists. Otherwise it appends. A linear search is fine: a file has
-// only a few dozen distinct findings.
-func addFinding(list []Finding, f Finding) []Finding {
-	for i := range list {
-		if list[i].Kind == f.Kind && list[i].Location == f.Location {
-			list[i].Count += f.Count
-			if list[i].Value == "" {
-				list[i].Value = f.Value
-			}
-			return list
-		}
+// findKey identifies a finding for merging: its kind and location.
+type findKey struct {
+	kind Kind
+	loc  string
+}
+
+// addRemoved merges f into the removed findings: a finding with the same kind
+// and location is added to, otherwise f is appended.
+func (j *job) addRemoved(f Finding) {
+	if j.ridx == nil {
+		j.ridx = map[findKey]int{}
 	}
+	j.removed = mergeFinding(j.removed, j.ridx, f)
+}
+
+// addKept is addRemoved for the kept findings.
+func (j *job) addKept(f Finding) {
+	if j.kidx == nil {
+		j.kidx = map[findKey]int{}
+	}
+	j.kept = mergeFinding(j.kept, j.kidx, f)
+}
+
+// mergeFinding adds f to list, or to the existing finding with the same key, which
+// idx locates. The index is kept in step with list.
+func mergeFinding(list []Finding, idx map[findKey]int, f Finding) []Finding {
+	k := findKey{f.Kind, f.Location}
+	if i, ok := idx[k]; ok {
+		list[i].Count += f.Count
+		if list[i].Value == "" {
+			list[i].Value = f.Value
+		}
+		return list
+	}
+	idx[k] = len(list)
 	return append(list, f)
 }
 
@@ -120,9 +147,9 @@ func addFinding(list []Finding, f Finding) []Finding {
 // result is the result of this job.
 func (j *job) absorb(t *job) {
 	for _, f := range t.removed {
-		j.removed = addFinding(j.removed, f)
+		j.addRemoved(f)
 	}
 	for _, f := range t.kept {
-		j.kept = addFinding(j.kept, f)
+		j.addKept(f)
 	}
 }

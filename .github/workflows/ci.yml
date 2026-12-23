@@ -55,7 +55,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: go.mod
+          # Go 1.26 gives the WebAssembly module 37 MB of initial memory; 1.27 gives 3.5 MB.
+          go-version: 1.27.5
       - name: build and test the in-process library
         working-directory: java
         run: |

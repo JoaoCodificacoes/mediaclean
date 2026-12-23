@@ -60,6 +60,7 @@ func mcRun(n, flags uint32, maxInput, maxDecompressed int64, maxEntries, maxDept
 		// within a small multiple of the file and removes most of that work.
 		debug.SetGCPercent(400)
 		useHostChecksum()
+		useHostScan()
 		gcTuned = true
 	}
 	if int(n) > len(in) {

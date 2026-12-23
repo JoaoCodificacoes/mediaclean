@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"sort"
 	"strings"
 )
@@ -16,7 +17,10 @@ const (
 	zipLocalSig   = 0x04034b50
 	zipCentralSig = 0x02014b50
 	zipEndSig     = 0x06054b50
-	zipZip64Sig   = 0x07064b50
+	zipZip64Sig   = 0x07064b50 // ZIP64 end locator
+	zipZip64End   = 0x06064b50 // ZIP64 end of central directory record
+	zip64RecLen   = 56         // the record, with no extensible data
+	zip64LocLen   = 20
 	zipLocalLen   = 30
 	zipCentralLen = 46
 	zipEndLen     = 22
@@ -52,8 +56,9 @@ type zipMember struct {
 type zipArchive struct {
 	members    []zipMember
 	comment    []byte
-	afterEnd   int // bytes after the end record and its comment
-	unreferred int // bytes between members or the directory that no member uses
+	afterEnd   int  // bytes after the end record and its comment
+	unreferred int  // bytes between members or the directory that no member uses
+	zip64      bool // the input carried ZIP64 records; the output does too
 }
 
 // cleanZIP rewrites a ZIP archive. Members are cleaned by their content: a
@@ -81,9 +86,6 @@ func cleanZIP(j *job, data []byte) ([]byte, error) {
 	}
 	out := make([]zipOut, 0, len(arc.members))
 	for _, m := range arc.members {
-		if err := j.tick(); err != nil {
-			return nil, err
-		}
 		reportZIPMetadata(j, m)
 		o, err := cleanZIPMember(j, m)
 		if err != nil {
@@ -91,7 +93,7 @@ func cleanZIP(j *job, data []byte) ([]byte, error) {
 		}
 		out = append(out, o)
 	}
-	return zipWrite(out)
+	return zipWrite(out, arc.zip64)
 }
 
 // documentPackage names the document format whose marker member is at the root of
@@ -99,6 +101,14 @@ func cleanZIP(j *job, data []byte) ([]byte, error) {
 // dates and history in members the plain ZIP cleaner leaves alone, so it must
 // not be reported as cleaned.
 func documentPackage(members []zipMember) string {
+	// XPS and OXPS parts are looked for first, in every member: an XPS package
+	// usually also has [Content_Types].xml, which alone would read as Office.
+	for _, m := range members {
+		name := strings.ToLower(m.name)
+		if strings.HasSuffix(name, ".fdseq") || strings.HasSuffix(name, ".fdoc") || strings.HasSuffix(name, ".fpage") {
+			return "XPS or OXPS"
+		}
+	}
 	for _, m := range members {
 		name := strings.ToLower(m.name)
 		switch {
@@ -180,27 +190,22 @@ func parseZIP(j *job, data []byte) (*zipArchive, error) {
 	if eocd < 0 {
 		return nil, fmt.Errorf("%w: no ZIP end record", ErrMalformed)
 	}
-	if eocd >= 20 && le32(data, eocd-20) == zipZip64Sig {
-		return nil, fmt.Errorf("%w: ZIP64 archives are not supported", ErrUnsupported)
-	}
-	commentLen := int(le16(data, eocd+20))
 	if le16(data, eocd+4) != 0 || le16(data, eocd+6) != 0 {
 		return nil, fmt.Errorf("%w: multi-disk ZIP archives are not supported", ErrUnsupported)
 	}
-	count := int(le16(data, eocd+10))
-	cdSize := int(le32(data, eocd+12))
-	cdOff := int(le32(data, eocd+16))
-	if count == 0xFFFF || cdSize == 0xFFFFFFFF || cdOff == 0xFFFFFFFF {
-		return nil, fmt.Errorf("%w: ZIP64 archives are not supported", ErrUnsupported)
+	commentLen := int(le16(data, eocd+20))
+	count, _, cdOff, cdEnd, z64, err := zipDirectory(data, eocd)
+	if err != nil {
+		return nil, err
 	}
 	if count > j.opts.MaxEntries {
 		return nil, fmt.Errorf("%w: %d members, limit %d", ErrLimit, count, j.opts.MaxEntries)
 	}
-	cdEnd := cdOff + cdSize
 	if cdEnd > eocd || cdOff > cdEnd {
 		return nil, fmt.Errorf("%w: central directory lies outside the file", ErrMalformed)
 	}
 	arc := &zipArchive{
+		zip64:    z64,
 		comment:  append([]byte(nil), data[eocd+zipEndLen:eocd+zipEndLen+commentLen]...),
 		afterEnd: len(data) - (eocd + zipEndLen + commentLen),
 	}
@@ -236,6 +241,9 @@ func parseZIP(j *job, data []byte) (*zipArchive, error) {
 	}
 	sort.Slice(spans, func(a, b int) bool { return spans[a].start < spans[b].start })
 	used := cdEnd - cdOff + zipEndLen + commentLen
+	if z64 {
+		used += zip64RecLen + zip64LocLen
+	}
 	for i, s := range spans {
 		if i > 0 && s.start < spans[i-1].end {
 			return nil, fmt.Errorf("%w: ZIP members overlap", ErrMalformed)
@@ -274,6 +282,11 @@ func readCentral(data []byte, pos, cdEnd int) (zipMember, int, error) {
 		extra:   data[pos+zipCentralLen+nlen : pos+zipCentralLen+nlen+xlen],
 		comment: data[pos+zipCentralLen+nlen+xlen : next],
 	}
+	if m.usize == 0xFFFFFFFF || m.csize == 0xFFFFFFFF || m.locOff == 0xFFFFFFFF {
+		if err := zip64CentralSizes(data, &m); err != nil {
+			return zipMember{}, 0, err
+		}
+	}
 	if m.flags&1 != 0 {
 		return zipMember{}, 0, ErrEncrypted
 	}
@@ -299,7 +312,14 @@ func checkLocal(data []byte, m *zipMember, cdOff int) error {
 		return fmt.Errorf("%w: local header method does not match", ErrMalformed)
 	}
 	if m.flags&8 == 0 {
-		if le32(data, loc+14) != m.crc || le32(data, loc+18) != m.csize || le32(data, loc+22) != m.usize {
+		if le32(data, loc+14) != m.crc {
+			return fmt.Errorf("%w: local header sizes do not match", ErrMalformed)
+		}
+		lusize, lcsize, err := localSizes(data, loc, nlen, xlen, cdOff)
+		if err != nil {
+			return err
+		}
+		if lcsize != uint64(m.csize) || lusize != uint64(m.usize) {
 			return fmt.Errorf("%w: local header sizes do not match", ErrMalformed)
 		}
 	}
@@ -345,6 +365,8 @@ func reportZIPMetadata(j *job, m zipMember) {
 			j.remove(KindDates, fmt.Sprintf("ZIP extra field 0x%04x (times)", id), 1)
 		case 0x7875, 0x7855:
 			j.remove(KindDevice, fmt.Sprintf("ZIP extra field 0x%04x (owner ids)", id), 1)
+		case 0x0001:
+			j.remove(KindStructure, "ZIP64 extra field (sizes and offsets are written as the 32-bit fields)", 1)
 		default:
 			j.remove(KindUnknownBlock, fmt.Sprintf("ZIP extra field 0x%04x", id), 1)
 		}
@@ -359,12 +381,12 @@ func mergeMemberReport(j *job, name string, r Report) {
 	for _, f := range r.Removed {
 		g := f
 		g.Location = "member " + name + ": " + f.Location
-		j.removed = addFinding(j.removed, g)
+		j.addRemoved(g)
 	}
 	for _, f := range r.Kept {
 		g := f
 		g.Location = "member " + name + ": " + f.Location
-		j.kept = addFinding(j.kept, g)
+		j.addKept(g)
 	}
 }
 
@@ -428,9 +450,9 @@ func zipDeflate(method uint16, plain []byte) ([]byte, error) {
 // zipWrite writes the archive: each member's local header and data, the central
 // directory and the end record. Every timestamp is zero, the extra
 // fields and comments are empty, and the host system is set to a fixed value.
-func zipWrite(members []zipOut) ([]byte, error) {
-	if len(members) > 0xFFFF {
-		return nil, fmt.Errorf("%w: too many members for ZIP", ErrLimit)
+func zipWrite(members []zipOut, zip64 bool) ([]byte, error) {
+	if len(members) > 0xFFFF && !zip64 {
+		return nil, fmt.Errorf("%w: too many members for ZIP without ZIP64", ErrLimit)
 	}
 	var out bytes.Buffer
 	offsets := make([]int, len(members))
@@ -474,16 +496,39 @@ func zipWrite(members []zipOut) ([]byte, error) {
 		out.WriteString(m.name)
 	}
 	cdLen := out.Len() - cdStart
-	if out.Len()+zipEndLen > 0xFFFFFFFF {
+	if out.Len()+zipEndLen+zip64RecLen+zip64LocLen > 0xFFFFFFFF && !zip64 {
 		return nil, fmt.Errorf("%w: archive too large for ZIP", ErrLimit)
+	}
+	count := uint16(len(members))
+	cdLen32, cdStart32 := uint32(cdLen), uint32(cdStart)
+	if zip64 {
+		// ZIP64 record directly after the central directory, then its locator,
+		// then the end record with sentinel values for the fields the record holds.
+		recOff := out.Len()
+		out.Write(putLE32(nil, zipZip64End))
+		out.Write(binary.LittleEndian.AppendUint64(nil, zip64RecLen-12))
+		out.Write(le16Bytes(45))
+		out.Write(le16Bytes(45))
+		out.Write(putLE32(nil, 0))
+		out.Write(putLE32(nil, 0))
+		out.Write(binary.LittleEndian.AppendUint64(nil, uint64(len(members))))
+		out.Write(binary.LittleEndian.AppendUint64(nil, uint64(len(members))))
+		out.Write(binary.LittleEndian.AppendUint64(nil, uint64(cdLen)))
+		out.Write(binary.LittleEndian.AppendUint64(nil, uint64(cdStart)))
+		out.Write(putLE32(nil, zipZip64Sig))
+		out.Write(putLE32(nil, 0))
+		out.Write(binary.LittleEndian.AppendUint64(nil, uint64(recOff)))
+		out.Write(putLE32(nil, 1))
+		count = 0xFFFF
+		cdLen32, cdStart32 = 0xFFFFFFFF, 0xFFFFFFFF
 	}
 	out.Write(putLE32(nil, zipEndSig))
 	out.Write(le16Bytes(0))
 	out.Write(le16Bytes(0))
-	out.Write(le16Bytes(uint16(len(members))))
-	out.Write(le16Bytes(uint16(len(members))))
-	out.Write(putLE32(nil, uint32(cdLen)))
-	out.Write(putLE32(nil, uint32(cdStart)))
+	out.Write(le16Bytes(count))
+	out.Write(le16Bytes(count))
+	out.Write(putLE32(nil, cdLen32))
+	out.Write(putLE32(nil, cdStart32))
 	out.Write(le16Bytes(0))
 	return out.Bytes(), nil
 }
@@ -493,21 +538,162 @@ func le16Bytes(v uint16) []byte {
 	return binary.LittleEndian.AppendUint16(nil, v)
 }
 
-// cleanEmbedded cleans a file found inside another file. It returns the
-// cleaned bytes and the job that cleaned them, whose report says what was
-// removed and kept. It returns ErrUnsupported when no cleaner handles the bytes.
-func cleanEmbedded(j *job, data []byte) ([]byte, *job, error) {
-	format, err := detect(data, j.opts)
-	if err != nil {
-		return nil, nil, err
+// zipLE64 reads a little-endian uint64 at off, returning 0 when out of range.
+func zipLE64(b []byte, off int) uint64 {
+	if off < 0 || off > len(b)-8 {
+		return 0
 	}
-	c, err := j.child(format)
-	if err != nil {
-		return nil, nil, err
+	return binary.LittleEndian.Uint64(b[off:])
+}
+
+// zipDirectory reads the entry count, the central directory size and offset, and
+// where the directory ends. Without a ZIP64 locator these are the end record's
+// 16 and 32-bit fields. With one, the ZIP64 record gives them. The record must sit
+// directly after the central directory and directly before the locator; any other
+// layout is refused as unsupported, so no byte of it is treated as data.
+func zipDirectory(data []byte, eocd int) (count, cdSize, cdOff, cdEnd int, z64 bool, err error) {
+	count16 := int(le16(data, eocd+10))
+	size32 := le32(data, eocd+12)
+	off32 := le32(data, eocd+16)
+	if eocd < zip64LocLen || le32(data, eocd-zip64LocLen) != zipZip64Sig {
+		if count16 == 0xFFFF || size32 == 0xFFFFFFFF || off32 == 0xFFFFFFFF {
+			return 0, 0, 0, 0, false, fmt.Errorf("%w: ZIP64 values without a ZIP64 record", ErrMalformed)
+		}
+		cdOff = int(off32)
+		cdSize = int(size32)
+		return count16, cdSize, cdOff, cdOff + cdSize, false, nil
 	}
-	out, err := runFormat(c, data)
-	if err != nil {
-		return nil, nil, err
+	loc := eocd - zip64LocLen
+	if le32(data, loc+4) != 0 || le32(data, loc+16) != 1 {
+		return 0, 0, 0, 0, false, fmt.Errorf("%w: multi-disk ZIP archives are not supported", ErrUnsupported)
 	}
-	return out, c, nil
+	recRaw := zipLE64(data, loc+8)
+	if recRaw > uint64(loc) {
+		return 0, 0, 0, 0, false, fmt.Errorf("%w: ZIP64 record lies outside the file", ErrMalformed)
+	}
+	rec := int(recRaw)
+	if le32(data, rec) != zipZip64End {
+		return 0, 0, 0, 0, false, fmt.Errorf("%w: bad ZIP64 record signature", ErrMalformed)
+	}
+	if zipLE64(data, rec+4) != zip64RecLen-12 {
+		return 0, 0, 0, 0, false, fmt.Errorf("%w: ZIP64 record with extensible data is not supported", ErrUnsupported)
+	}
+	if rec+zip64RecLen != loc {
+		return 0, 0, 0, 0, false, fmt.Errorf("%w: ZIP64 record is not directly before its locator", ErrUnsupported)
+	}
+	if le32(data, rec+16) != 0 || le32(data, rec+20) != 0 {
+		return 0, 0, 0, 0, false, fmt.Errorf("%w: multi-disk ZIP archives are not supported", ErrUnsupported)
+	}
+	entries := zipLE64(data, rec+24)
+	if entries != zipLE64(data, rec+32) {
+		return 0, 0, 0, 0, false, fmt.Errorf("%w: ZIP64 entry counts disagree", ErrMalformed)
+	}
+	size := zipLE64(data, rec+40)
+	off := zipLE64(data, rec+48)
+	if size > uint64(rec) || off > uint64(rec) || off+size > uint64(rec) {
+		return 0, 0, 0, 0, false, fmt.Errorf("%w: ZIP64 directory runs past its record", ErrMalformed)
+	}
+	if off+size != uint64(rec) {
+		return 0, 0, 0, 0, false, fmt.Errorf("%w: ZIP64 record is not directly after the central directory", ErrUnsupported)
+	}
+	if entries > uint64(math.MaxInt32) {
+		return 0, 0, 0, 0, false, fmt.Errorf("%w: ZIP64 entry count %d", ErrLimit, entries)
+	}
+	if (count16 != 0xFFFF && uint64(count16) != entries) ||
+		(size32 != 0xFFFFFFFF && uint64(size32) != size) ||
+		(off32 != 0xFFFFFFFF && uint64(off32) != off) {
+		return 0, 0, 0, 0, false, fmt.Errorf("%w: end record disagrees with the ZIP64 record", ErrMalformed)
+	}
+	return int(entries), int(size), int(off), rec, true, nil
+}
+
+// zip64Values returns the ZIP64 extra field values in the order they are wanted:
+// each true entry in want takes the next value. The field is the first extra
+// field with id 0x0001 in extra.
+func zip64Values(extra []byte, want ...bool) ([]uint64, error) {
+	for p := 0; p+4 <= len(extra); {
+		id := le16(extra, p)
+		n := int(le16(extra, p+2))
+		p += 4
+		if p+n > len(extra) {
+			break
+		}
+		if id == 0x0001 {
+			vals := make([]uint64, 0, len(want))
+			q := p
+			for _, w := range want {
+				if !w {
+					continue
+				}
+				if q+8 > p+n {
+					return nil, fmt.Errorf("%w: ZIP64 extra field is too short", ErrMalformed)
+				}
+				vals = append(vals, zipLE64(extra, q))
+				q += 8
+			}
+			return vals, nil
+		}
+		p += n
+	}
+	return nil, fmt.Errorf("%w: ZIP64 sizes without a ZIP64 extra field", ErrMalformed)
+}
+
+// zip64CentralSizes takes the sizes and offset of a member from its ZIP64 extra
+// field, for each 32-bit field that holds the sentinel 0xFFFFFFFF. A value must
+// lie inside the file; an uncompressed size above 4 GiB is beyond this package.
+func zip64CentralSizes(data []byte, m *zipMember) error {
+	vals, err := zip64Values(m.extra, m.usize == 0xFFFFFFFF, m.csize == 0xFFFFFFFF, m.locOff == 0xFFFFFFFF)
+	if err != nil {
+		return err
+	}
+	i := 0
+	if m.usize == 0xFFFFFFFF {
+		if vals[i] > 0xFFFFFFFF {
+			return fmt.Errorf("%w: member larger than 4 GiB", ErrLimit)
+		}
+		m.usize = uint32(vals[i])
+		i++
+	}
+	if m.csize == 0xFFFFFFFF {
+		if vals[i] > uint64(len(data)) {
+			return fmt.Errorf("%w: ZIP64 compressed size runs past the file", ErrMalformed)
+		}
+		m.csize = uint32(vals[i])
+		i++
+	}
+	if m.locOff == 0xFFFFFFFF {
+		if vals[i] > uint64(len(data)) {
+			return fmt.Errorf("%w: ZIP64 offset runs past the file", ErrMalformed)
+		}
+		m.locOff = int(vals[i])
+	}
+	return nil
+}
+
+// localSizes returns the uncompressed and compressed sizes of a local header. A
+// 32-bit field holding the sentinel takes its value from the local ZIP64 extra
+// field, in the order uncompressed, compressed.
+func localSizes(data []byte, loc, nlen, xlen, limit int) (usize, csize uint64, err error) {
+	usize = uint64(le32(data, loc+22))
+	csize = uint64(le32(data, loc+18))
+	if usize != 0xFFFFFFFF && csize != 0xFFFFFFFF {
+		return usize, csize, nil
+	}
+	start := loc + zipLocalLen + nlen
+	if start+xlen > limit {
+		return 0, 0, fmt.Errorf("%w: local header extra field runs past the directory", ErrMalformed)
+	}
+	vals, err := zip64Values(data[start:start+xlen], usize == 0xFFFFFFFF, csize == 0xFFFFFFFF)
+	if err != nil {
+		return 0, 0, err
+	}
+	i := 0
+	if usize == 0xFFFFFFFF {
+		usize = vals[i]
+		i++
+	}
+	if csize == 0xFFFFFFFF {
+		csize = vals[i]
+	}
+	return usize, csize, nil
 }
