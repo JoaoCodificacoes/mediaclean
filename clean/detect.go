@@ -26,6 +26,8 @@ func detect(data []byte, o Options) (Format, error) {
 		return FormatAIFF, nil
 	case bytes.HasPrefix(data, []byte("fLaC")):
 		return FormatFLAC, nil
+	case isTIFF(data):
+		return FormatTIFF, nil
 	case isBMP(data):
 		return FormatBMP, nil
 	case isPNM(data):
@@ -45,6 +47,22 @@ func detect(data []byte, o Options) (Format, error) {
 		return f, nil
 	}
 	return "", fmt.Errorf("%w: no known signature", ErrUnsupported)
+}
+
+// isTIFF checks the byte-order mark and the version: 42 for classic TIFF, 43
+// for BigTIFF. The camera raw formats that use other magic numbers (CR2, RW2,
+// ORF) are recognised by cleanTIFF, which refuses them.
+func isTIFF(data []byte) bool {
+	if len(data) < 8 {
+		return false
+	}
+	switch string(data[0:2]) {
+	case "II":
+		return data[2] == 42 && data[3] == 0 || data[2] == 43 && data[3] == 0
+	case "MM":
+		return data[2] == 0 && data[3] == 42 || data[2] == 0 && data[3] == 43
+	}
+	return false
 }
 
 // isBMP checks the BITMAPFILEHEADER and the size of the DIB header that follows
