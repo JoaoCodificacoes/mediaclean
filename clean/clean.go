@@ -170,11 +170,15 @@ func Clean(ctx context.Context, data []byte, opts Options) (Result, error) {
 	if int64(len(data)) > o.MaxInputBytes {
 		return Result{}, fmt.Errorf("%w: input is %d bytes, limit is %d", ErrLimit, len(data), o.MaxInputBytes)
 	}
+	data, converted := decodeUTF16Text(data)
 	format, err := detect(data, o)
 	if err != nil {
 		return Result{}, err
 	}
 	j := newJob(ctx, o, format)
+	if converted {
+		j.keep(KindStructure, "UTF-16 text converted to UTF-8 (the encoding declaration is rewritten)", 1)
+	}
 	out, err := runFormat(j, data)
 	if err != nil {
 		return Result{}, err

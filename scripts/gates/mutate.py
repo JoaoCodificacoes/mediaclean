@@ -362,6 +362,10 @@ MUTATIONS = [
     ("standalone CSS data URI written back uncleaned", "clean/css_refs.go",
      '\t\tmergeMemberReport(j, "CSS data URI ("+mime+")", sub.report())\n\t\treturn "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(cleaned), nil',
      '\t\t_, _ = cleaned, sub\n\t\treturn "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(raw), nil'),
+    ("UTF-16 XML declaration not rewritten", "clean/utf16.go",
+     '\tb.WriteString(`"UTF-8"`)', '\tb.WriteString(`"UTF-16"`)'),
+    ("XML UTF-8 byte order mark kept", "clean/xml.go",
+     '\tdata = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})\n\tif enc, bad', '\tif enc, bad'),
 ]
 
 def go_test(dst):

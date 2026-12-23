@@ -71,6 +71,9 @@ type xmlWriter struct {
 // comments and most processing instructions are dropped, and DTDs with entities
 // or an internal subset are refused.
 func cleanXML(j *job, data []byte) ([]byte, error) {
+	// A UTF-8 byte order mark is not part of the document. It is dropped here, as
+	// the CSS and SVG cleaners drop it, so the output reads back as XML.
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	if enc, bad := xmlEncodingProblem(skipBOMSpace(data)); bad {
 		return nil, fmt.Errorf("%w: XML encoding %q is not UTF-8", ErrUnsupported, enc)
 	}

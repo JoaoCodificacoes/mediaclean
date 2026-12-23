@@ -53,6 +53,8 @@ var svgElementsRemoved = map[string]Kind{
 // cleaned with this package. Input that uses DTD entities or a non-UTF-8
 // encoding is refused.
 func cleanSVG(j *job, data []byte) ([]byte, error) {
+	// A UTF-8 byte order mark is not part of the document (see cleanXML).
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	// A custom property is written only when the output reads it with var().
 	// Dropping one can leave another unread, so the pass is repeated with the
 	// names the last output reads until that set stops changing. The first pass
