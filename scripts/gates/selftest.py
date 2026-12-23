@@ -94,6 +94,20 @@ def main():
             results.append(expect("render: identical SVG", 0, probe))
             results.append(expect("render: recoloured drawing", 1, gate("render", red, blue)))
 
+        # Media: a WAV with a different tone must fail the same-media gate; a copy must pass.
+        if subprocess.run(["ffmpeg", "-version"], stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode == 0:
+            tone = os.path.join(d, "tone440.wav")
+            other = os.path.join(d, "tone880.wav")
+            copy = os.path.join(d, "copy.wav")
+            for path, freq in ((tone, 440), (other, 880)):
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                                "sine=frequency=%d:duration=1" % freq, path], check=True)
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", tone, "-c", "copy", copy], check=True)
+            results.append(expect("same media: identical copy", 0, gate("same", tone, copy, "media")))
+            results.append(expect("same media: different audio", 1, gate("same", tone, other, "media")))
+        else:
+            print("skip same-media cases: ffmpeg not installed")
+
         # Recovery: bytes after the PNG IEND must fail; a clean PNG must pass.
         tail = os.path.join(d, "tail.png")
         with open(orig, "rb") as f, open(tail, "wb") as g:

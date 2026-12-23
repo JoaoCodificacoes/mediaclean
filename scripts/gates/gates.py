@@ -130,14 +130,34 @@ def same_media(orig, out):
         unable("no audio or video stream found in the original")
     if len(a) != len(b):
         fail("stream count differs: %d in the original, %d in the output" % (len(a), len(b)))
+    notes = []
     for n, (sa, sb) in enumerate(zip(a, b)):
         if sa.get("codec_type") != sb.get("codec_type") or sa.get("codec_name") != sb.get("codec_name"):
             fail("stream %d codec differs" % n)
         ha = packet_hashes(orig, sa["index"])
         hb = packet_hashes(out, sb["index"])
         if ha != hb:
-            fail("stream %d (%s) packets differ: %d vs %d" % (n, sa.get("codec_name"), len(ha), len(hb)))
+            # The cleaner replaces SEI units in place (same length, no picture data),
+            # so packets can differ while the decoded pictures do not. Then the decoded
+            # streams must be identical; otherwise the difference is a failure.
+            if decoded_md5(orig, sa) != decoded_md5(out, sb):
+                fail("stream %d (%s) packets differ and the decoded output differs: %d vs %d" % (
+                    n, sa.get("codec_name"), len(ha), len(hb)))
+            notes.append("stream %d: packets differ (SEI replaced), decoded output identical" % n)
+    if notes:
+        passed("%d audio/video stream(s) decode identically; %s" % (len(a), "; ".join(notes)))
     passed("%d audio/video stream(s) have identical packets" % len(a))
+
+
+def decoded_md5(path, stream):
+    """MD5 of one stream's decoded samples (raw pictures or 16-bit PCM)."""
+    codec = "rawvideo" if stream.get("codec_type") == "video" else "pcm_s16le"
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-map", "0:%s" % stream["index"],
+                        "-c", codec, "-f", "md5", "-"], stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, timeout=600)
+    if r.returncode != 0:
+        unable("decoding stream %s failed" % stream["index"])
+    return r.stdout.decode().strip()
 
 
 def same(orig, out, kind):
