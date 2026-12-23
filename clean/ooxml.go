@@ -570,7 +570,7 @@ func (p *ooxPlan) decide(src string, r ooxRel) (ooxDecision, error) {
 		"glossaryDocument", "image", "slide", "slideLayout", "slideMaster", "notesMaster",
 		"handoutMaster", "presProps", "viewProps", "tableStyles", "worksheet", "chartsheet",
 		"dialogsheet", "sharedStrings", "workbook", "drawing", "chart", "chartUserShapes",
-		"vmlDrawing", "legacyDrawing", "legacyDrawingHF", "table", "pivotTable",
+		"vmlDrawing", "legacyDrawing", "legacyDrawingHF", "table", "tableSingleCells", "pivotTable",
 		"pivotCacheDefinition", "pivotCacheRecords", "sheetMetadata", "metadata", "slicer",
 		"slicerCache", "timeline", "timelineCache", "xmlMaps", "diagramData", "diagramLayout",
 		"diagramQuickStyle", "diagramColors", "diagramDrawing", "font", "video", "audio", "media",
@@ -738,7 +738,8 @@ func (p *ooxPlan) partData(name string) ([]byte, error) {
 	}
 	ct := p.ctOf(name)
 	switch {
-	case strings.HasSuffix(ct, "+xml") || ct == ctXMLDefault || ct == "text/xml":
+	case strings.HasSuffix(ct, "+xml") || ct == ctXMLDefault || ct == "text/xml" || strings.HasSuffix(ct, ".vmlDrawing"):
+		// VML drawings (legacy comment and control shapes) are XML text.
 		return p.cleanXMLPart(name)
 	case ct == ctVBA:
 		return part.data, nil
@@ -846,15 +847,26 @@ func (p *ooxPlan) corePart(name string) ([]byte, error) {
 		`" xmlns:xsi="` + nsXSI + `"/>`), nil
 }
 
-// appPart writes minimal extended properties: application, company, template
-// and editing time are removed and reported.
+// appPart writes minimal extended properties. The company, manager, template and
+// editing time are removed and reported. The generator name and version are
+// kept, and listed: viewers such as LibreOffice decide from them whether to
+// recalculate formulas, so removing them changes what the file shows. They name
+// software, not a person.
 func (p *ooxPlan) appPart(name string) ([]byte, error) {
 	root, _, err := p.parsePart(name)
 	if err != nil {
 		return nil, err
 	}
+	var kept bytes.Buffer
 	for _, k := range root.kids {
 		if k.kind != xmlElem {
+			continue
+		}
+		if k.space == nsExtProps && (k.local == "Application" || k.local == "AppVersion") {
+			kept.WriteString("<" + k.local + ">")
+			_ = xml.EscapeText(&kept, []byte(k.textContent()))
+			kept.WriteString("</" + k.local + ">")
+			p.j.keep(KindSoftware, name+": "+k.local+" kept (the generator decides how formulas recalculate)", 1)
 			continue
 		}
 		kind := KindSoftware
@@ -871,5 +883,5 @@ func (p *ooxPlan) appPart(name string) ([]byte, error) {
 		p.j.remove(kind, name+": "+k.local, 1)
 	}
 	return []byte(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n" +
-		`<Properties xmlns="` + nsExtProps + `" xmlns:vt="` + nsVT + `"/>`), nil
+		`<Properties xmlns="` + nsExtProps + `" xmlns:vt="` + nsVT + `">` + kept.String() + `</Properties>`), nil
 }

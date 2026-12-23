@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"image/png"
 	"io"
 	"strings"
 	"testing"
@@ -28,6 +29,14 @@ const (
 	relBase     = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
 	pkgRelBase  = "http://schemas.openxmlformats.org/package/2006/relationships/"
 )
+
+// ooxPNG returns a small PNG with a tEXt chunk holding text. Fixtures use it
+// without a *testing.T, so fuzz seeds can be built too.
+func ooxPNG(text string) []byte {
+	var b bytes.Buffer
+	_ = png.Encode(&b, gradient(4, 4))
+	return insertBeforeIEND(b.Bytes(), pngChunk("tEXt", []byte("Comment\x00"+text)))
+}
 
 // ooxPkg collects the members of a fixture package in order.
 type ooxPkg struct {
@@ -83,7 +92,7 @@ func rels(entries ...[4]string) string {
 // the canary in them.
 func docPropsParts(p *ooxPkg, overrides map[string]string) {
 	p.put("docProps/core.xml", xmlDecl+`<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>Plan</dc:title><dc:creator>`+ooxCanary+`</dc:creator><cp:lastModifiedBy>`+ooxCanary+`</cp:lastModifiedBy><dcterms:created xsi:type="dcterms:W3CDTF">2024-01-01T00:00:00Z</dcterms:created><cp:revision>4</cp:revision></cp:coreProperties>`)
-	p.put("docProps/app.xml", xmlDecl+`<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Word</Application><Company>`+ooxCanary+`</Company><Template>C:\`+ooxCanary+`\t.dotx</Template></Properties>`)
+	p.put("docProps/app.xml", xmlDecl+`<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Word</Application><Pages>3</Pages><Company>`+ooxCanary+`</Company><Template>C:\`+ooxCanary+`\t.dotx</Template></Properties>`)
 	p.put("docProps/custom.xml", xmlDecl+`<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="Owner"><vt:lpwstr>`+ooxCanary+`</vt:lpwstr></property></Properties>`)
 	p.put("docProps/thumbnail.jpeg", "thumbnail "+ooxCanary)
 	overrides["docProps/core.xml"] = "application/vnd.openxmlformats-package.core-properties+xml"
@@ -128,8 +137,7 @@ func docxDocRels(extra ...[4]string) string {
 
 // docxParts builds a Word document that holds the canary in every place the
 // cleaner must handle. Extra parts or relationships can be added by the caller.
-func docxParts(t *testing.T) (*ooxPkg, map[string]string) {
-	t.Helper()
+func docxParts() (*ooxPkg, map[string]string) {
 	p := &ooxPkg{}
 	ov := map[string]string{
 		"word/document.xml":         ctXMLWord + "document.main+xml",
@@ -172,7 +180,7 @@ func docxParts(t *testing.T) (*ooxPkg, map[string]string) {
 		`<w:p><w:r><w:rPr><w:vanish/></w:rPr><w:t>HIDDEN7731 text</w:t></w:r></w:p>`+
 		`<w:p><w:r><w:drawing><wp:inline><wp:docPr id="1" name="Picture 1" descr="ALT7731 a chart"/><a:graphic><a:graphicData><a:blip r:embed="rId6"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`+
 		`<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>`)
-	p.putBytes("word/media/image1.png", tinyPNGWithText(t, ooxCanary))
+	p.putBytes("word/media/image1.png", ooxPNG(ooxCanary))
 	ov["word/media/image1.png"] = "image/png"
 	return p, ov
 }
@@ -211,8 +219,8 @@ func ooxZIP(data map[string][]byte, order []string) []byte {
 }
 
 // buildDOCX returns the fixture with its content types finished.
-func buildDOCX(t *testing.T) []byte {
-	p, ov := docxParts(t)
+func buildDOCX() []byte {
+	p, ov := docxParts()
 	return p.finish(ov)
 }
 
@@ -333,7 +341,7 @@ func cleanDOCX(t *testing.T, data []byte, opts Options) (Result, []byte) {
 // TestOOXMLDOCXRemovesEveryPlantedCanary runs the default options. Each planted
 // place is removed or anonymised, and the package stays consistent.
 func TestOOXMLDOCXRemovesEveryPlantedCanary(t *testing.T) {
-	res, out := cleanDOCX(t, buildDOCX(t), Options{})
+	res, out := cleanDOCX(t, buildDOCX(), Options{})
 	requireNoCanary(t, out, ooxCanary)
 	requirePackageConsistent(t, out)
 	if res.Format != FormatDOCX {
@@ -360,7 +368,7 @@ func TestOOXMLDOCXRemovesEveryPlantedCanary(t *testing.T) {
 // TestOOXMLDOCXHiddenContentKeptByDefault checks that tracked changes, comments
 // and hidden text stay, with the author and date anonymised.
 func TestOOXMLDOCXHiddenContentKeptByDefault(t *testing.T) {
-	_, out := cleanDOCX(t, buildDOCX(t), Options{})
+	_, out := cleanDOCX(t, buildDOCX(), Options{})
 	doc := readPkg(t, out)["word/document.xml"]
 	for _, want := range []string{"inserted text", "DEL7731 deleted", "HIDDEN7731 text", "commentReference"} {
 		if !bytes.Contains(doc, []byte(want)) {
@@ -378,7 +386,7 @@ func TestOOXMLDOCXHiddenContentKeptByDefault(t *testing.T) {
 // TestOOXMLDOCXRemoveHiddenContent accepts insertions, drops deletions, hidden
 // text, comments and their anchors, and the comment parts.
 func TestOOXMLDOCXRemoveHiddenContent(t *testing.T) {
-	res, out := cleanDOCX(t, buildDOCX(t), Options{RemoveHiddenContent: true})
+	res, out := cleanDOCX(t, buildDOCX(), Options{RemoveHiddenContent: true})
 	requireNoCanary(t, out, ooxCanary)
 	requirePackageConsistent(t, out)
 	m := readPkg(t, out)
@@ -405,7 +413,7 @@ func TestOOXMLDOCXRemoveHiddenContent(t *testing.T) {
 // TestOOXMLDOCXRewritesRelationshipsAndDropsLocalLinks: the local-file hyperlink
 // loses its target and its r:id, the web link stays, and the text stays.
 func TestOOXMLDOCXRewritesRelationshipsAndDropsLocalLinks(t *testing.T) {
-	_, out := cleanDOCX(t, buildDOCX(t), Options{})
+	_, out := cleanDOCX(t, buildDOCX(), Options{})
 	m := readPkg(t, out)
 	doc := string(m["word/document.xml"])
 	if !strings.Contains(doc, "local copy") {
@@ -422,7 +430,7 @@ func TestOOXMLDOCXRewritesRelationshipsAndDropsLocalLinks(t *testing.T) {
 // TestOOXMLDOCXBookmarksAndFieldsStayConsistent: the renamed bookmark and the
 // REF field that names it must still agree.
 func TestOOXMLDOCXBookmarksAndFieldsStayConsistent(t *testing.T) {
-	_, out := cleanDOCX(t, buildDOCX(t), Options{})
+	_, out := cleanDOCX(t, buildDOCX(), Options{})
 	doc := string(readPkg(t, out)["word/document.xml"])
 	start := strings.Index(doc, `w:bookmarkStart`)
 	if start < 0 {
@@ -453,7 +461,7 @@ func between(s, a, b string) string {
 // TestOOXMLTrailingBytesAndUnreferencedPartsAreDropped: bytes after the ZIP end
 // record and a part no relationship reaches must not carry the canary out.
 func TestOOXMLTrailingBytesAndUnreferencedPartsAreDropped(t *testing.T) {
-	data := append(buildDOCX(t), []byte("tail "+ooxCanary)...)
+	data := append(buildDOCX(), []byte("tail "+ooxCanary)...)
 	_, out := cleanDOCX(t, data, Options{})
 	requireNoCanary(t, out, ooxCanary)
 }
@@ -462,7 +470,7 @@ func TestOOXMLTrailingBytesAndUnreferencedPartsAreDropped(t *testing.T) {
 // second report removes nothing.
 func TestOOXMLCleaningTwiceChangesNothing(t *testing.T) {
 	for _, opts := range []Options{{}, {RemoveHiddenContent: true}} {
-		first := mustClean(t, buildDOCX(t), opts)
+		first := mustClean(t, buildDOCX(), opts)
 		second := mustClean(t, first.Data, opts)
 		if !bytes.Equal(first.Data, second.Data) {
 			t.Errorf("opts %+v: second clean changed the file", opts)
@@ -475,7 +483,7 @@ func TestOOXMLCleaningTwiceChangesNothing(t *testing.T) {
 
 // TestOOXMLReportListsEveryRemoval: the report names the removed kinds.
 func TestOOXMLReportListsEveryRemoval(t *testing.T) {
-	res := mustClean(t, buildDOCX(t), Options{})
+	res := mustClean(t, buildDOCX(), Options{})
 	for _, k := range []Kind{KindAuthor, KindDates, KindHistory, KindUserData, KindThumbnail,
 		KindDevice, KindAttachment, KindSignature, KindSoftware} {
 		if !hasKind(res.Report.Removed, k) {
@@ -490,7 +498,7 @@ func TestOOXMLReportListsEveryRemoval(t *testing.T) {
 // TestOOXMLUnknownRelationshipRefusesFile: a relationship the cleaner does not
 // know is refused, never kept silently.
 func TestOOXMLUnknownRelationshipRefusesFile(t *testing.T) {
-	p, ov := docxParts(t)
+	p, ov := docxParts()
 	p.put("word/_rels/document.xml.rels", rels(
 		[4]string{"rId1", relBase + "styles", "styles.xml", ""},
 		[4]string{"rId2", "http://example.com/relationships/unknown", "unknown.bin", ""},
@@ -504,7 +512,7 @@ func TestOOXMLUnknownRelationshipRefusesFile(t *testing.T) {
 
 // TestOOXMLEmbeddedOLERefusesFile: an OLE object cannot be cleaned.
 func TestOOXMLEmbeddedOLERefusesFile(t *testing.T) {
-	p, ov := docxParts(t)
+	p, ov := docxParts()
 	p.put("word/_rels/document.xml.rels", rels(
 		[4]string{"rId1", relBase + "styles", "styles.xml", ""},
 		[4]string{"rId2", relBase + "oleObject", "embeddings/oleObject1.bin", ""},
@@ -519,7 +527,7 @@ func TestOOXMLEmbeddedOLERefusesFile(t *testing.T) {
 
 // TestOOXMLUnsupportedImageRefusesFile: an EMF picture has no cleaner here.
 func TestOOXMLUnsupportedImageRefusesFile(t *testing.T) {
-	p, ov := docxParts(t)
+	p, ov := docxParts()
 	p.put("word/media/image1.png", "\x01\x00\x00\x00 EMF")
 	ov["word/media/image1.png"] = "image/x-emf"
 	_, err := Clean(context.Background(), p.finish(ov), Options{})
@@ -620,8 +628,7 @@ func TestXMLFilterKeepsPrefixesAndDeclarations(t *testing.T) {
 
 // xlsxParts builds a workbook with a hidden sheet, legacy and threaded comments,
 // persons, a connection, a calcChain, a revision log and an external link.
-func xlsxParts(t *testing.T) (*ooxPkg, map[string]string) {
-	t.Helper()
+func xlsxParts() (*ooxPkg, map[string]string) {
 	p := &ooxPkg{}
 	ov := map[string]string{
 		"xl/workbook.xml":                          ctXMLSheetP + "sheet.main+xml",
@@ -687,7 +694,7 @@ func xlsxParts(t *testing.T) (*ooxPkg, map[string]string) {
 // TestOOXMLXLSXRemovesCanaries: workbook history, sharing, external links, data
 // connections, revision logs, persons and printer settings are removed.
 func TestOOXMLXLSXRemovesCanaries(t *testing.T) {
-	p, ov := xlsxParts(t)
+	p, ov := xlsxParts()
 	res := mustClean(t, p.finish(ov), Options{})
 	out := res.Data
 	requireNoCanary(t, out, ooxCanary)
@@ -715,7 +722,7 @@ func TestOOXMLXLSXRemovesCanaries(t *testing.T) {
 // TestOOXMLXLSXHiddenSheetRemoved: with RemoveHiddenContent the hidden sheet is
 // removed, its defined name follows it, and the remaining sheet index is kept.
 func TestOOXMLXLSXHiddenSheetRemoved(t *testing.T) {
-	p, ov := xlsxParts(t)
+	p, ov := xlsxParts()
 	res := mustClean(t, p.finish(ov), Options{RemoveHiddenContent: true})
 	requireNoCanary(t, res.Data, ooxCanary)
 	requirePackageConsistent(t, res.Data)
@@ -734,7 +741,7 @@ func TestOOXMLXLSXHiddenSheetRemoved(t *testing.T) {
 // TestOOXMLXLSXExternalFormulaRefused: a formula that reads another workbook
 // cannot be cleaned without changing its value, so the file is refused.
 func TestOOXMLXLSXExternalFormulaRefused(t *testing.T) {
-	p, ov := xlsxParts(t)
+	p, ov := xlsxParts()
 	p.put("xl/worksheets/sheet1.xml", xmlDecl+`<worksheet `+ooxSNS+`><sheetData><row r="1"><c r="B1"><f>[1]Sheet1!A1</f></c></row></sheetData></worksheet>`)
 	_, err := Clean(context.Background(), p.finish(ov), Options{})
 	if !errors.Is(err, ErrUnsupported) {
@@ -744,8 +751,7 @@ func TestOOXMLXLSXExternalFormulaRefused(t *testing.T) {
 
 // pptxParts builds a presentation with a visible and a hidden slide, notes,
 // tags, comment authors, presentation properties and a section list.
-func pptxParts(t *testing.T) (*ooxPkg, map[string]string) {
-	t.Helper()
+func pptxParts() (*ooxPkg, map[string]string) {
 	p := &ooxPkg{}
 	ov := map[string]string{
 		"ppt/presentation.xml":              ctXMLPresP + "presentation.main+xml",
@@ -790,7 +796,7 @@ func pptxParts(t *testing.T) (*ooxPkg, map[string]string) {
 // TestOOXMLPPTXDefaultKeepsNotesAndHiddenSlide: notes and hidden slides stay;
 // comment authors, tags and presentation extensions are cleaned.
 func TestOOXMLPPTXDefaultKeepsNotesAndHiddenSlide(t *testing.T) {
-	p, ov := pptxParts(t)
+	p, ov := pptxParts()
 	res := mustClean(t, p.finish(ov), Options{})
 	requireNoCanary(t, res.Data, ooxCanary)
 	requirePackageConsistent(t, res.Data)
@@ -817,7 +823,7 @@ func TestOOXMLPPTXDefaultKeepsNotesAndHiddenSlide(t *testing.T) {
 // TestOOXMLPPTXRemoveHiddenContentDropsSlidesAndNotes: the hidden slide, its
 // notes and its section entry go; the presentation stays consistent.
 func TestOOXMLPPTXRemoveHiddenContentDropsSlidesAndNotes(t *testing.T) {
-	p, ov := pptxParts(t)
+	p, ov := pptxParts()
 	res := mustClean(t, p.finish(ov), Options{RemoveHiddenContent: true})
 	requireNoCanary(t, res.Data, ooxCanary)
 	requirePackageConsistent(t, res.Data)
@@ -837,7 +843,7 @@ func TestOOXMLPPTXRemoveHiddenContentDropsSlidesAndNotes(t *testing.T) {
 // TestOOXMLMacroEnabledKeptThenRemoved: macros are kept and reported by default;
 // RemoveHiddenContent removes them and the main type becomes macro-free.
 func TestOOXMLMacroEnabledKeptThenRemoved(t *testing.T) {
-	p, ov := docxParts(t)
+	p, ov := docxParts()
 	ov["word/document.xml"] = ctWordDocM
 	p.put("word/vbaProject.bin", "vba macros")
 	ov["word/vbaProject.bin"] = ctVBA
@@ -869,9 +875,9 @@ func TestOOXMLMacroEnabledKeptThenRemoved(t *testing.T) {
 // TestOOXMLEmbeddedPackageIsCleanedRecursively: an embedded workbook inside a
 // document is cleaned with the same rules, and its canary is gone.
 func TestOOXMLEmbeddedPackageIsCleanedRecursively(t *testing.T) {
-	inner, innerOV := xlsxParts(t)
+	inner, innerOV := xlsxParts()
 	innerData := inner.finish(innerOV)
-	p, ov := docxParts(t)
+	p, ov := docxParts()
 	p.putBytes("word/embeddings/Microsoft_Excel_Worksheet.xlsx", innerData)
 	ov["word/embeddings/Microsoft_Excel_Worksheet.xlsx"] = ctXMLSheetP + "sheet"
 	p.put("word/_rels/document.xml.rels", docxDocRels(
@@ -886,7 +892,7 @@ func TestOOXMLEmbeddedPackageIsCleanedRecursively(t *testing.T) {
 
 // TestOOXMLSignatureRemoved: a digital signature is removed and reported.
 func TestOOXMLSignatureRemoved(t *testing.T) {
-	res := mustClean(t, buildDOCX(t), Options{})
+	res := mustClean(t, buildDOCX(), Options{})
 	if !hasKind(res.Report.Removed, KindSignature) {
 		t.Error("signature removal is not reported")
 	}
