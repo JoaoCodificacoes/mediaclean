@@ -150,8 +150,14 @@ func cleanASF(j *job, data []byte) ([]byte, error) {
 			j.remove(KindTags, "ASF content description (title, author, copyright, description, rating)", 1)
 			continue
 		case "extended content description":
-			j.remove(KindTags, "ASF extended content description (attributes)", 1)
-			continue
+			rec, err := asfKeepExtended(j, obj)
+			if err != nil {
+				return nil, err
+			}
+			if rec == nil {
+				continue
+			}
+			obj = rec
 		case "codec list":
 			j.remove(KindSoftware, "ASF codec list (codec names and descriptions)", 1)
 			continue
@@ -244,6 +250,32 @@ func asfHeaderExtension(j *job, obj []byte, streams map[int]asfStream) ([]byte, 
 	}
 	body := obj[46:]
 	var kept []byte
+	keepLang := false
+	// The language list comes first: extended stream properties refer to it by index.
+	for p := 0; p < len(body); {
+		if err := j.tick(); err != nil {
+			return nil, err
+		}
+		if p+24 > len(body) {
+			return nil, fmt.Errorf("%w: ASF header extension object runs past the extension", ErrMalformed)
+		}
+		size, _ := asfReadUint(body, p+16, 8)
+		if size < 24 || size > uint64(len(body)-p) {
+			return nil, fmt.Errorf("%w: ASF header extension object size", ErrMalformed)
+		}
+		child := body[p : p+int(size)]
+		if asfObjectName(child[:16]) == "language list" {
+			lang, err := asfKeepLanguages(j, child)
+			if err != nil {
+				return nil, err
+			}
+			if lang != nil {
+				kept = append(kept, lang...)
+				keepLang = true
+			}
+		}
+		p += int(size)
+	}
 	for p := 0; p < len(body); {
 		if err := j.tick(); err != nil {
 			return nil, err
@@ -260,20 +292,26 @@ func asfHeaderExtension(j *job, obj []byte, streams map[int]asfStream) ([]byte, 
 		switch name {
 		case "content encryption", "extended content encryption":
 			return nil, fmt.Errorf("%w: ASF %s object", ErrEncrypted, name)
+		case "language list":
+			// Handled in the first pass.
 		case "extended stream properties":
-			k, err := asfExtendedStream(j, child, streams)
+			k, err := asfExtendedStream(j, child, streams, keepLang)
 			if err != nil {
 				return nil, err
 			}
 			kept = append(kept, k...)
-		case "metadata", "metadata library", "extended content description":
-			j.remove(KindTags, "ASF header extension: "+name, 1)
+		case "metadata", "metadata library":
+			rec, err := asfKeepRecords(j, child, name == "metadata library")
+			if err != nil {
+				return nil, err
+			}
+			if rec != nil {
+				kept = append(kept, rec...)
+			}
 		case "script command", "marker":
 			j.remove(KindScript, "ASF header extension: "+name, 1)
 		case "padding":
 			j.remove(KindPadding, "ASF header extension: padding", 1)
-		case "language list":
-			j.remove(KindStructure, "ASF header extension: language list", 1)
 		default:
 			j.remove(KindUnknownBlock, "ASF header extension object "+asfNameOrGUID(name, child[:16]), 1)
 		}
@@ -290,7 +328,7 @@ func asfHeaderExtension(j *job, obj []byte, streams map[int]asfStream) ([]byte, 
 // stream properties object, which is rewritten like a top-level one. It returns
 // nothing when there is no embedded object, since the extended object alone
 // describes no codec.
-func asfExtendedStream(j *job, child []byte, streams map[int]asfStream) ([]byte, error) {
+func asfExtendedStream(j *job, child []byte, streams map[int]asfStream, keepLang bool) ([]byte, error) {
 	if len(child) < 88 {
 		return nil, fmt.Errorf("%w: ASF extended stream properties too short", ErrMalformed)
 	}
@@ -341,6 +379,10 @@ func asfExtendedStream(j *job, child []byte, streams map[int]asfStream) ([]byte,
 	}
 	streams[st.number] = st
 	out := append([]byte(nil), child[:88]...)
+	if !keepLang {
+		// The language list was dropped: the index it refers to is cleared.
+		binary.LittleEndian.PutUint16(out[74:76], 0)
+	}
 	binary.LittleEndian.PutUint16(out[84:86], 0)
 	binary.LittleEndian.PutUint16(out[86:88], 0)
 	binary.LittleEndian.PutUint64(out[16:24], uint64(88+len(emb)))

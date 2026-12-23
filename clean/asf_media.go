@@ -93,8 +93,10 @@ func asfVideoBitmap(j *job, tsd []byte) ([]byte, string, error) {
 	if len(tsd) < 40 {
 		return nil, "", fmt.Errorf("%w: ASF video format shorter than a BITMAPINFOHEADER", ErrMalformed)
 	}
+	// biSize counts the whole format: the 40-byte header, the palette, then any
+	// codec extra bytes. The format must end at biSize.
 	biSize, _ := asfReadUint(tsd, 0, 4)
-	if biSize < 40 || biSize > uint64(len(tsd)) {
+	if biSize < 40 || biSize != uint64(len(tsd)) {
 		return nil, "", fmt.Errorf("%w: ASF video format size", ErrMalformed)
 	}
 	bits, _ := asfReadUint(tsd, 14, 2)
@@ -106,10 +108,10 @@ func asfVideoBitmap(j *job, tsd []byte) ([]byte, string, error) {
 	case bits >= 1 && bits <= 8:
 		pal = (uint64(1) << bits) * 4
 	}
-	if biSize+pal > uint64(len(tsd)) {
+	if 40+pal > biSize {
 		return nil, "", fmt.Errorf("%w: ASF video palette runs past the format", ErrMalformed)
 	}
-	head := tsd[:biSize+pal]
+	head := tsd[:40+pal]
 	extra := append([]byte(nil), tsd[len(head):]...)
 	codec := upperASCII(string(tsd[16:20]))
 	out := append([]byte(nil), head...)
@@ -145,16 +147,32 @@ func asfVideoBitmap(j *job, tsd []byte) ([]byte, string, error) {
 		}
 		return append(out, extra...), kind, nil
 	case aviIsWindowsMedia(codec):
-		if len(extra) > 0 {
-			j.keep(KindStructure, "ASF Windows Media codec configuration kept, not inspected", 1)
-		}
+		j.keep(KindStructure, fmt.Sprintf("ASF Windows Media video %q copied, not inspected", codec), 1)
 		return append(out, extra...), "video", nil
+	case aviIsNoTextCodec(codec):
+		if len(extra) > 0 {
+			return nil, "", fmt.Errorf("%w: ASF video format extra bytes of codec %q are not handled", ErrUnsupported, codec)
+		}
+		j.keep(KindStructure, fmt.Sprintf("ASF video %q is uncompressed: no place for text, copied", codec), 1)
+		return out, "video", nil
 	}
+	// No cleaner for this codec. Without extra bytes it is copied and listed as
+	// not inspected; extra bytes are not known to be safe, so the file is refused.
 	if len(extra) > 0 {
-		return nil, "", fmt.Errorf("%w: ASF video format extra bytes of codec %q are not handled", ErrUnsupported, codec)
+		return nil, "", fmt.Errorf("%w: ASF video codec %q has no cleaner and extra bytes", ErrUnsupported, codec)
 	}
-	j.keep(KindStructure, fmt.Sprintf("ASF video frames of codec %q copied without inspection", codec), 1)
+	j.keep(KindStructure, fmt.Sprintf("ASF video codec %q copied, NOT INSPECTED (no cleaner)", codec), 1)
 	return out, "video", nil
+}
+
+// aviIsNoTextCodec lists uncompressed video formats: their frames are pixel
+// values with no place for text. Compression zero (BI_RGB) is the empty code.
+func aviIsNoTextCodec(c string) bool {
+	switch c {
+	case "\x00\x00\x00\x00", "DIB ", "RAW ", "RGBA", "BGRA", "YUY2", "UYVY", "YVYU", "I420", "IYUV", "YV12", "NV12", "Y800":
+		return true
+	}
+	return false
 }
 
 // aviIsWindowsMedia reports whether a fourcc names a Windows Media video codec.

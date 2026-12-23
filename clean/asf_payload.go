@@ -130,9 +130,14 @@ func asfPayloads(pkt []byte, h asfPktHeader) ([]asfPayload, error) {
 			return p, off, fmt.Errorf("%w: ASF payload header runs past the packet", ErrMalformed)
 		}
 		off += ft
+		// A zero-width replicated length is legal: the payload has no size and
+		// is refused later only if its stream must be rewritten.
 		rl, ok := asfReadUint(pkt, off, rt)
-		if !ok || rt == 0 {
-			return p, off, fmt.Errorf("%w: ASF payload without replicated data length", ErrUnsupported)
+		if rt == 0 {
+			rl, ok = 0, true
+		}
+		if !ok {
+			return p, off, fmt.Errorf("%w: ASF payload header runs past the packet", ErrMalformed)
 		}
 		off += rt
 		p.repl = int(rl)
@@ -276,20 +281,16 @@ func asfRewriteMedia(j *job, data []byte, frags []asfFragment, streams map[int]a
 		fs := groups[k]
 		kind := streams[k.stream].kind
 		// A compressed payload (replicated data length 1) has no size of its own;
-		// it belongs to the object its generation started, whose size the other
-		// payloads give. The coverage check below confirms the fit.
+		// the object's size comes from its sized payloads, which must exist.
 		size, have := uint64(0), false
 		for _, f := range fs {
-			switch {
-			case f.repl >= 8:
-				if have && f.size != size {
-					return fmt.Errorf("%w: ASF media object size differs between its payloads", ErrMalformed)
-				}
-				size, have = f.size, true
-			case f.repl == 1:
-			default:
-				return fmt.Errorf("%w: ASF %s payload without replicated data", ErrUnsupported, kind)
+			if f.repl < 8 {
+				continue
 			}
+			if have && f.size != size {
+				return fmt.Errorf("%w: ASF media object size differs between its payloads", ErrMalformed)
+			}
+			size, have = f.size, true
 		}
 		if !have {
 			return fmt.Errorf("%w: ASF %s media object without its size", ErrUnsupported, kind)

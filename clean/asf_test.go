@@ -109,7 +109,7 @@ func asfTestFile() ([]byte, []byte) {
 	esBody = append(esBody, name...)
 	esBody = append(esBody, stream...)
 	ext = append(ext, asfObject("extended stream properties", esBody)...)
-	ext = append(ext, asfObject("metadata", []byte("title="+canary))...)
+	ext = append(ext, asfObject("metadata", asfMetaBody(asfMetaRec(0, "title", 0, []byte(canary))))...)
 	ext = append(ext, asfObject("marker", []byte(canary))...)
 	ext = append(ext, asfObject("script command", []byte(canary))...)
 	ext = append(ext, asfObject("padding", bytes.Repeat([]byte(canary), 4))...)
@@ -119,7 +119,7 @@ func asfTestFile() ([]byte, []byte) {
 	children := [][]byte{
 		asfFileProps(maxPkt, 2, 0),
 		asfObject("content description", []byte("author="+canary)),
-		asfObject("extended content description", []byte("comment="+canary)),
+		asfObject("extended content description", asfExtBody(asfExtRec("comment", canary))),
 		asfObject("codec list", []byte("Windows Media "+canary)),
 		asfObject("content branding", []byte(canary)),
 		asfObject("padding", []byte(canary)),
@@ -352,6 +352,8 @@ func TestASFRewritesProcessedFramesInPlace(t *testing.T) {
 	}{
 		{"motion jpeg", "MJPG", jpeg},
 		{"mpeg-4", "MP4V", mpeg},
+		{"mpeg-4 M4S2", "M4S2", mpeg},
+		{"mpeg-4 MP4S", "MP4S", mpeg},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -388,5 +390,132 @@ func TestASFStreamReservedZeroed(t *testing.T) {
 	}
 	if bytes.Contains(res.Data, []byte("CANA")) {
 		t.Fatal("stream reserved bytes survived")
+	}
+}
+
+// asfUTF16Value encodes s as a NUL-terminated UTF-16LE value.
+func asfUTF16Value(s string) []byte {
+	var b []byte
+	for i := 0; i < len(s); i++ {
+		b = append(b, s[i], 0)
+	}
+	return append(b, 0, 0)
+}
+
+// asfExtRec is one extended content description record holding a text value.
+func asfExtRec(name, value string) []byte {
+	n := asfUTF16Value(name)
+	v := asfUTF16Value(value)
+	rec := binary.LittleEndian.AppendUint16(nil, uint16(len(n)))
+	rec = append(rec, n...)
+	rec = binary.LittleEndian.AppendUint16(rec, 0)
+	rec = binary.LittleEndian.AppendUint16(rec, uint16(len(v)))
+	return append(rec, v...)
+}
+
+// asfExtBody is the body of an extended content description with the records.
+func asfExtBody(recs ...[]byte) []byte {
+	body := binary.LittleEndian.AppendUint16(nil, uint16(len(recs)))
+	for _, r := range recs {
+		body = append(body, r...)
+	}
+	return body
+}
+
+// asfMetaRec is one metadata object record: stream number, value type and name,
+// and the value bytes as they are.
+func asfMetaRec(stream uint16, name string, typ uint16, value []byte) []byte {
+	n := asfUTF16Value(name)
+	rec := binary.LittleEndian.AppendUint16(nil, 0)
+	rec = binary.LittleEndian.AppendUint16(rec, stream)
+	rec = binary.LittleEndian.AppendUint16(rec, uint16(len(n)))
+	rec = binary.LittleEndian.AppendUint16(rec, typ)
+	rec = binary.LittleEndian.AppendUint32(rec, uint32(len(value)))
+	rec = append(rec, n...)
+	return append(rec, value...)
+}
+
+// asfMetaBody is the body of a metadata object with the records.
+func asfMetaBody(recs ...[]byte) []byte {
+	body := binary.LittleEndian.AppendUint16(nil, uint16(len(recs)))
+	for _, r := range recs {
+		body = append(body, r...)
+	}
+	return body
+}
+
+// TestASFKeepsPlaybackValues checks that the pixel aspect ratio and the other
+// playback values survive, and that a text record and the encoder name do not.
+func TestASFKeepsPlaybackValues(t *testing.T) {
+	const maxPkt = 200
+	x := binary.LittleEndian.AppendUint32(nil, 64)
+	y := binary.LittleEndian.AppendUint32(nil, 45)
+	meta := asfMetaBody(
+		asfMetaRec(1, "AspectRatioX", 3, x),
+		asfMetaRec(1, "AspectRatioY", 3, y),
+		asfMetaRec(1, "title", 0, asfUTF16Value(canary)),
+	)
+	ext := make([]byte, 46)
+	copy(ext[0:16], asfObjectGUID("header extension"))
+	binary.LittleEndian.PutUint16(ext[40:42], 6)
+	ext = append(ext, asfObject("metadata", meta)...)
+	binary.LittleEndian.PutUint32(ext[42:46], uint32(len(ext)-46))
+	binary.LittleEndian.PutUint64(ext[16:24], uint64(len(ext)))
+	children := [][]byte{
+		asfFileProps(maxPkt, 1, 0),
+		asfStreamProps("S"),
+		ext,
+		asfObject("extended content description", asfExtBody(asfExtRec("WM/EncodingSettings", "Lavf"), asfExtRec("IsVBR", "x"))),
+	}
+	in := asfFile(children, maxPkt, [][]byte{asfPacket(maxPkt, []byte("ONE"), []byte{0})}, nil)
+	res, err := Clean(context.Background(), in, Options{})
+	if err != nil {
+		t.Fatalf("Clean: %v", err)
+	}
+	for _, want := range [][]byte{asfUTF16Value("AspectRatioX"), asfUTF16Value("AspectRatioY")} {
+		if !bytes.Contains(res.Data, want) {
+			t.Fatalf("playback record %q was dropped", want)
+		}
+	}
+	if !bytes.Contains(res.Data, x) || !bytes.Contains(res.Data, y) {
+		t.Fatal("aspect ratio values were dropped")
+	}
+	for _, gone := range [][]byte{[]byte(canary), asfUTF16Value("Lavf"), asfUTF16Value("WM/EncodingSettings")} {
+		if bytes.Contains(res.Data, gone) {
+			t.Fatalf("%q survived", gone)
+		}
+	}
+}
+
+// TestASFVideoExtraDataRewritten checks that codec extra bytes after the
+// BITMAPINFOHEADER are rewritten like the frames (the MPEG-4 user data in them is
+// zeroed) and that the format keeps its declared length.
+func TestASFVideoExtraDataRewritten(t *testing.T) {
+	const maxPkt = 256
+	extra := []byte{0, 0, 1, 0xB0, 1, 0, 0, 1, 0xB2, 'C', 'A', 'N', 'A', 'R', 'Y', '7', '7', '3', '1', 0, 0, 1, 0xB6}
+	tsd := make([]byte, 11+40+len(extra))
+	binary.LittleEndian.PutUint16(tsd[9:11], uint16(40+len(extra)))
+	bih := tsd[11:]
+	binary.LittleEndian.PutUint32(bih[0:4], uint32(40+len(extra)))
+	binary.LittleEndian.PutUint16(bih[14:16], 24)
+	copy(bih[16:20], "MP4S")
+	copy(bih[40:], extra)
+	body := make([]byte, 54)
+	copy(body[0:16], asfVideoType)
+	body[48] = 1
+	binary.LittleEndian.PutUint32(body[40:44], uint32(len(tsd)))
+	stream := asfObject("stream properties", append(body, tsd...))
+	pkt := asfSinglePacket(maxPkt, 1, 0, 0, []byte{0, 0, 1, 0xB6, 0})
+	in := asfFile([][]byte{asfFileProps(maxPkt, 1, 0), stream}, maxPkt, [][]byte{pkt}, nil)
+	res, err := Clean(context.Background(), in, Options{})
+	if err != nil {
+		t.Fatalf("Clean: %v", err)
+	}
+	if bytes.Contains(res.Data, []byte("CANARY7731")) {
+		t.Fatal("canary in codec extra bytes survived")
+	}
+	// The extra bytes before the user data must survive (they are not dropped).
+	if !bytes.Contains(res.Data, extra[:8]) {
+		t.Fatal("codec extra bytes were dropped")
 	}
 }
