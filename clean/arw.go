@@ -16,8 +16,15 @@ import (
 // Only the bodies in arwBodies are cleaned. Any other body is refused by name:
 // the bisection was run on those bodies only.
 
+// arwBodies are the camera models the LibRaw gate passed on. Refused for now, with
+// the failing facts: ILCE-1, ILCE-6700, ILCE-7M4, ILCE-7RM5 (raw_visible and
+// rendered differ; not bisected yet).
 // arwBodies are the camera models the bisection was run on.
-var arwBodies = keySet([]string{"DSC-HX95", "DSC-RX100M7", "DSLR-A700", "DSLR-A900"})
+var arwBodies = keySet([]string{
+	"DSC-HX95", "DSC-RX100M7", "DSLR-A700", "DSLR-A900",
+	"ILCE-6000", "ILCE-6300", "ILCE-6400", "ILCE-6600", "ILCE-7C", "ILCE-7M2",
+	"ILCE-7M3", "ILCE-7RM2", "ILCE-7RM3", "ILCE-7RM4", "ILCE-7SM3", "ILCE-9",
+})
 
 // arwIFD0Keep are the IFD0 tags kept: the make and model, orientation, the image
 // structure, the raw IFD pointer and the SR2Private pointer.
@@ -38,6 +45,7 @@ var arwExifKeep = keySet([]uint16{0x927c})
 var arwSubKeep = keySet([]uint16{
 	0x0100, 0x0101, 0x0102, 0x0103, 0x0106, 0x0111, 0x0115, 0x0116, 0x0117,
 	0x011a, 0x011b, 0x011c, 0x0128, 0x7010, 0x7310, 0x7313, 0xc61d,
+	0x0142, 0x0143, 0x0144, 0x0145,
 })
 
 // arwPrivKeep are the SR2Private entries kept: the sub-IFD offset and length and
@@ -83,7 +91,7 @@ func cleanARW(j *job, data []byte) ([]byte, error) {
 		model = model[:len(model)-1]
 	}
 	if !arwBodies[model] {
-		return nil, fmt.Errorf("%w: Sony body %q is not covered by the tests (tested: DSC-HX95, DSC-RX100M7, DSLR-A700, DSLR-A900); DSLR-A100 files have no sub-IFD at the raw pointer, so their layout is not known", ErrUnsupported, model)
+		return nil, fmt.Errorf("%w: Sony body %q is not in the list of bodies the LibRaw gate passed; the layout of an untested body is not known", ErrUnsupported, model)
 	}
 	j.keep(KindDevice, "IFD0 camera make and model, kept", 1)
 
@@ -207,11 +215,17 @@ func (c *cr2Cleaner) arwRaw(keep0 []cr2Entry) error {
 	}
 	strip, ok := c.findTag(keep, 0x0111)
 	count, okc := c.findTag(keep, 0x0117)
-	if !ok || !okc {
-		return fmt.Errorf("%w: Sony raw IFD has no strip offset or byte count", ErrMalformed)
-	}
-	if err := c.claim(cr2Span{from: int(strip), to: int(uint64(strip) + uint64(count))}, "raw strip"); err != nil {
-		return err
+	switch {
+	case ok && okc:
+		if err := c.claim(cr2Span{from: int(strip), to: int(uint64(strip) + uint64(count))}, "raw strip"); err != nil {
+			return err
+		}
+	case arwHasTiles(keep):
+		if err := c.arwTiles(keep); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("%w: Sony raw IFD has no strips or tiles", ErrMalformed)
 	}
 	if n := len(ents) - len(keep); n > 0 {
 		c.j.remove(KindUserData, fmt.Sprintf("Sony raw IFD: %d tags zeroed", n), n)
@@ -247,4 +261,51 @@ func (c *cr2Cleaner) arwExif(keep0 []cr2Entry) error {
 		c.j.remove(KindDates, fmt.Sprintf("Exif IFD: %d tags zeroed (dates, lens, serial and camera settings)", n), n)
 	}
 	return c.writeTable(off, nextPos, keep, 0)
+}
+
+// arwHasTiles reports whether the raw IFD has tile offsets and counts.
+func arwHasTiles(keep []cr2Entry) bool {
+	var offs, counts bool
+	for _, e := range keep {
+		offs = offs || e.tag == 0x0144
+		counts = counts || e.tag == 0x0145
+	}
+	return offs && counts
+}
+
+// arwTiles claims the tile offset and byte-count arrays and every tile they name.
+// The arrays must be LONG arrays of the same length.
+func (c *cr2Cleaner) arwTiles(keep []cr2Entry) error {
+	var offE, cntE cr2Entry
+	for _, e := range keep {
+		switch e.tag {
+		case 0x0144:
+			offE = e
+		case 0x0145:
+			cntE = e
+		}
+	}
+	if offE.typ != 4 || cntE.typ != 4 || offE.cnt != cntE.cnt || offE.cnt == 0 || offE.cnt > 1<<20 {
+		return fmt.Errorf("%w: Sony tile arrays are not matching LONG arrays", ErrMalformed)
+	}
+	if err := c.claimEntry(offE, "raw tile offsets"); err != nil {
+		return err
+	}
+	if err := c.claimEntry(cntE, "raw tile counts"); err != nil {
+		return err
+	}
+	for i := uint32(0); i < offE.cnt; i++ {
+		o, err := c.u32(int(offE.val) + int(4*i))
+		if err != nil {
+			return err
+		}
+		n, err := c.u32(int(cntE.val) + int(4*i))
+		if err != nil {
+			return err
+		}
+		if err := c.claim(cr2Span{from: int(o), to: int(uint64(o) + uint64(n))}, "raw tile"); err != nil {
+			return err
+		}
+	}
+	return nil
 }

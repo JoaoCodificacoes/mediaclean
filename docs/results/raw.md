@@ -121,13 +121,21 @@ data). The cause was not traced; compressed NEFs may read their curve from the m
 Encrypted maker notes: the older bodies are not encrypted here. The newer High Efficiency
 files are not decodable by this LibRaw, so their encryption could not be checked.
 
-## Sony ARW (cleaned for four bodies)
+## Sony ARW (cleaned for sixteen bodies)
 
-Cleaned in place (`clean/arw.go`, `clean/arw_sr2.go`). Bodies tested with the LibRaw gate
-(all nine facts the same on each, fresh output): DSC-HX95 (DSC00018.ARW, bdb84386), DSC-RX100M7
-(DSC00601.ARW), DSLR-A700 (DSC07249.ARW), DSLR-A900 (_DSC7969.ARW, 37.9 MB). DSLR-A100 is refused
-by name: its raw pointer (0x14a) does not lead to a sub-IFD, so its layout is not known.
-Any other Sony body is refused.
+Cleaned in place (`clean/arw.go`, `clean/arw_sr2.go`). A body is accepted only when the LibRaw gate
+(nine facts) passes on its cleaned output (fresh output, each run). Passing bodies (samples from
+raw.pixls.us, CC0): DSC-HX95, DSC-RX100M7, DSLR-A700, DSLR-A900; ILCE-6000, ILCE-6300, ILCE-6400,
+ILCE-6600, ILCE-7C, ILCE-7M2, ILCE-7M3, ILCE-7RM2, ILCE-7RM3, ILCE-7RM4, ILCE-7SM3, ILCE-9.
+Compression covered: Sony packed (32767, most bodies), uncompressed (1: ILCE-7SM3, ILCE-7M2,
+ILCE-7RM3, ILCE-7RM4, A900).
+
+Refused by name, with the reason:
+- DSLR-A100: the raw pointer (0x14a) does not lead to a sub-IFD, so the layout is not known.
+- ILCE-1, ILCE-6700, ILCE-7M4, ILCE-7RM5: compression 7 with tiles (ILCE-6700, 7M4, 7RM5) or
+  packed (ILCE-1). The cleaner keeps tiles, but the LibRaw gate fails on raw_visible and rendered
+  (the visible area or crop). Not bisected yet.
+- Any other Sony body is refused until its layout is tested.
 
 Bisection (`ddmin` over the non-structural tags of the raw IFD, IFD0 and Exif of the four
 bodies): the decoder needs IFD0 tag 0xc634 (the SR2Private table), raw-IFD tags 0x7010 and
@@ -173,7 +181,7 @@ cleaner refuses each one, and the reason is the one shown.
 Reasons in one line each: Nikon NEF is refused because its serial number and shutter count
 decode the white balance; NRW is refused on that assumption. Canon CR3 is refused because removing its Canon metadata box
 changes the decoded image. The others are refused because they have not been analysed,
-so no safe set of kept fields is known. Sony ARW is cleaned for the four bodies above. No other raw maker has been cleaned except DNG and CR2.
+so no safe set of kept fields is known. Sony ARW is cleaned for the sixteen bodies above. No other raw maker has been cleaned except DNG and CR2.
 
 ## Limits
 
