@@ -51,3 +51,6 @@ S	evenHeader
 S	evenFooter
 S	firstHeader
 S	firstFooter
+W	alias	val
+W	formsDesign	val
+W	noColumnBalance	val

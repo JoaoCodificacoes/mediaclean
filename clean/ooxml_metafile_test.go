@@ -68,7 +68,9 @@ func wmfFixture(escape, text string) []byte {
 		copy(r[6:], params)
 		out = append(out, r...)
 	}
-	word(wmfEscape, []byte(escape))
+	if escape != "" {
+		word(wmfEscape, []byte(escape))
+	}
 	word(0x0521, []byte(text))
 	word(0, nil)
 	return out
@@ -101,13 +103,18 @@ func TestMetafileEMFDescriptionAndCommentRemoved(t *testing.T) {
 	}
 }
 
-func TestMetafileWMFEscapeRemoved(t *testing.T) {
+func TestMetafileWMFEscapeRefused(t *testing.T) {
 	pic := wmfFixture("CANARYWMFESC7731", "VISIBLEWMF7731")
+	_, err := Clean(context.Background(), mustDocx(t, pic, "image2.wmf", "image/x-wmf"), Options{})
+	if !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("err = %v, want ErrUnsupported", err)
+	}
+}
+
+func TestMetafileWMFWithoutEscapeCleans(t *testing.T) {
+	pic := wmfFixture("", "VISIBLEWMF7731")
 	res := mustClean(t, mustDocx(t, pic, "image2.wmf", "image/x-wmf"), Options{})
 	media := readPkg(t, res.Data)["word/media/image2.wmf"]
-	if bytes.Contains(media, []byte("CANARYWMFESC")) {
-		t.Error("WMF escape record survived")
-	}
 	if !bytes.Contains(media, []byte("VISIBLEWMF7731")) {
 		t.Error("WMF visible text was dropped")
 	}

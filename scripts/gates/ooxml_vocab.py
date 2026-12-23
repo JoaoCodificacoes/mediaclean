@@ -116,7 +116,7 @@ def table(elems, attrs, values, hand):
     observed = {(r[1], r[2]) for r in rows}
     for key in sorted(hand):
         if key not in observed:
-            rows.append(("by hand", key[0], key[1], []))
+            rows.append(("by hand", key[0], key[1], sorted(hand[key])))
     texts = []
     for (k, local, a), vals in values.items():
         if len(vals) >= TEXT_VALUES and (k, local) in {(r[1], r[2]) for r in rows}:
@@ -147,13 +147,17 @@ def write_go(path, rows, texts):
 
 
 def read_hand(path):
-    hand = set()
+    """Returns {(namespace letter, element): [attribute names]} from the hand
+    file: one line per element, namespace, element and optional comma-separated
+    attributes, tab-separated."""
+    hand = {}
     if path and os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             for l in f:
                 parts = l.rstrip("\n").split("\t")
-                if len(parts) == 2:
-                    hand.add((parts[0], parts[1]))
+                if len(parts) >= 2:
+                    attrs = parts[2].split(",") if len(parts) > 2 and parts[2] else []
+                    hand[(parts[0], parts[1])] = attrs
     return hand
 
 
@@ -164,7 +168,7 @@ def cv(paths, hand_path=None):
     for i, test in enumerate(folds):
         train = [p for j, f in enumerate(folds) if j != i for p in f]
         elems, attrs, _ = learn(train)
-        known_e = {(k, l) for (k, l), c in elems.items() if c >= MIN_FILES} | hand
+        known_e = {(k, l) for (k, l), c in elems.items() if c >= MIN_FILES} | set(hand)
         known_a = collections.defaultdict(set)
         for (k, l, a), c in attrs.items():
             if c >= MIN_FILES:

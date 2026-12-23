@@ -117,8 +117,8 @@ func containsUint32(list []uint32, v uint32) bool {
 }
 
 // cleanWMF returns the WMF without its escape records and with a valid
-// placeable checksum. Escape records carry program-specific data, so they are
-// dropped and reported.
+// placeable checksum. An escape record is refused: dropping one changed the
+// rendered text.
 func cleanWMF(data []byte, t *ooxTally) ([]byte, error) {
 	base := 0
 	var out bytes.Buffer
@@ -150,7 +150,9 @@ func cleanWMF(data []byte, t *ooxTally) ([]byte, error) {
 			out.Write(rec)
 			return finishWMF(out.Bytes(), base, t)
 		case fn == wmfEscape:
-			t.add(true, KindUnknownBlock, "WMF escape record removed", 1)
+			// An escape carries device-specific drawing data. Dropping one changed
+			// the rendered text in the content gate, so the file is refused.
+			return nil, fmt.Errorf("%w: WMF escape record", ErrUnsupported)
 		case containsUint16(wmfImageRecords, fn) && hasEmbeddedJPEGOrPNG(rec):
 			return nil, fmt.Errorf("%w: WMF bitmap record holds a JPEG or PNG stream", ErrUnsupported)
 		default:
