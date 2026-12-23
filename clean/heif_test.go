@@ -703,3 +703,27 @@ func checkHostile(t *testing.T, data []byte, flipped bool) {
 		}
 	}
 }
+
+// TestHEIFEntryLimitCoversExtents checks that a file with many extents in one
+// iloc entry hits the entry limit, instead of building a huge list.
+func TestHEIFEntryLimitCoversExtents(t *testing.T) {
+	const extents = 50
+	b := []byte{0x44, 0x00}
+	b = append(b, be16b(1)...)
+	b = append(b, be16b(1)...)
+	b = append(b, 0, 0)
+	b = append(b, be16b(extents)...)
+	for i := 0; i < extents; i++ {
+		b = append(b, be32b(0)...)
+		b = append(b, be32b(0)...)
+	}
+	f := tFile{
+		items: []tItem{{id: 1, typ: "hvc1", data: lenPrefixed(nal(19, []byte("S"))), props: []tAssoc{{prop: 1, essential: true}}}},
+		props: [][]byte{tHvcC(hvcArray(32, nal(32, []byte("VPS"))))},
+		iloc:  tFull("iloc", 0, 0, b),
+	}
+	_, err := Clean(context.Background(), f.bytes(), Options{MaxEntries: 10})
+	if !errors.Is(err, ErrLimit) {
+		t.Fatalf("err = %v, want ErrLimit", err)
+	}
+}

@@ -97,6 +97,7 @@ func filterHEVCSEI(j *job, nal []byte) ([]byte, error) {
 			dropped++
 		default:
 			kept = append(kept, body[start:end]...)
+			j.keep(KindStructure, "HEVC SEI message kept (decoder or display data)", 1)
 		}
 		p = end
 	}

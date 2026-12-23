@@ -404,6 +404,7 @@ func filterHEIFProp(j *job, p heifProp) ([]byte, bool, error) {
 		if err != nil {
 			return nil, false, err
 		}
+		j.keep(KindStructure, "HEVC configuration and parameter sets (hvcC)", 1)
 		return boxBytes("hvcC", nb), true, nil
 	case "av1C":
 		if len(body) < 4 {
@@ -413,6 +414,7 @@ func filterHEIFProp(j *job, p heifProp) ([]byte, bool, error) {
 		if err != nil {
 			return nil, false, err
 		}
+		j.keep(KindStructure, "AV1 configuration (av1C)", 1)
 		return boxBytes("av1C", append(append([]byte{}, body[:4]...), obus...)), true, nil
 	case "colr":
 		if len(body) < 4 {

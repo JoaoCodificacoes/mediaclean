@@ -233,7 +233,7 @@ func parseHEIFMeta(j *job, data []byte, meta isoBox) (*heifMeta, error) {
 		}
 	}
 	if iloc != nil {
-		if err := parseHEIFIloc(m, data, *iloc); err != nil {
+		if err := parseHEIFIloc(j, m, data, *iloc); err != nil {
 			return nil, err
 		}
 	}
@@ -381,7 +381,7 @@ func parseHEIFInfe(data []byte, b isoBox) (*heifItem, error) {
 // parseHEIFIloc reads where each item's bytes are. Construction methods 0
 // (file) and 1 (idat) are read; method 2 (another item) is read too, so a kept
 // item that uses it can be refused with a reason.
-func parseHEIFIloc(m *heifMeta, data []byte, b isoBox) error {
+func parseHEIFIloc(j *job, m *heifMeta, data []byte, b isoBox) error {
 	r := newHReader(data, b.start+b.hdr, b.end)
 	ver, _, err := r.fullBox()
 	if err != nil {
@@ -415,6 +415,9 @@ func parseHEIFIloc(m *heifMeta, data []byte, b isoBox) error {
 		return err
 	}
 	for i := uint32(0); i < count; i++ {
+		if err := j.tick(); err != nil {
+			return err
+		}
 		var id uint32
 		if ver < 2 {
 			v, err := r.u16()
@@ -456,6 +459,9 @@ func parseHEIFIloc(m *heifMeta, data []byte, b isoBox) error {
 		it.method = method
 		it.dataRef = dataRef
 		for k := 0; k < int(n); k++ {
+			if err := j.tick(); err != nil {
+				return err
+			}
 			if ver >= 1 && idxSize > 0 {
 				if _, err := r.uN(idxSize); err != nil {
 					return err
@@ -506,12 +512,12 @@ func parseHEIFIprp(j *job, m *heifMeta, data []byte, b isoBox) error {
 	if ipma == nil {
 		return nil
 	}
-	return parseHEIFIpma(m, data, *ipma)
+	return parseHEIFIpma(j, m, data, *ipma)
 }
 
 // parseHEIFIpma reads the item-to-property table. A property index of 0 means
 // "no property" and is not an error; an index past the container is.
-func parseHEIFIpma(m *heifMeta, data []byte, b isoBox) error {
+func parseHEIFIpma(j *job, m *heifMeta, data []byte, b isoBox) error {
 	r := newHReader(data, b.start+b.hdr, b.end)
 	ver, flags, err := r.fullBox()
 	if err != nil {
@@ -522,6 +528,9 @@ func parseHEIFIpma(m *heifMeta, data []byte, b isoBox) error {
 		return err
 	}
 	for i := uint32(0); i < n; i++ {
+		if err := j.tick(); err != nil {
+			return err
+		}
 		var id uint32
 		if ver < 1 {
 			v, err := r.u16()
@@ -544,6 +553,9 @@ func parseHEIFIpma(m *heifMeta, data []byte, b isoBox) error {
 			return fmt.Errorf("%w: item %d has two ipma entries", ErrMalformed, id)
 		}
 		for k := 0; k < int(cnt); k++ {
+			if err := j.tick(); err != nil {
+				return err
+			}
 			var a heifAssoc
 			if flags&1 != 0 {
 				v, err := r.u16()
