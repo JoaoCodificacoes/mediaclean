@@ -80,7 +80,7 @@ TIFF:
 - A single zero byte after an odd-length value or strip is treated as structure, not as removed data.
 
 PSD and PSB:
-- Smart objects and placed layers (PlLd, SoLd, SoLE, CgEd) are kept when every top-level descriptor key is on an allow-list (psd_smart.go). An unknown key refuses the file; nested values are copied unchanged. The 23 corpus files pass the picture gate (identical). Unique IDs (Idnt, placed) are kept because they match the linked file; the linked file itself is cleaned.
+- Smart objects and placed layers (PlLd, SoLd, SoLE, CgEd) are kept only when the whole structure is checked (psd_smart.go): every descriptor key, nested or not, is on the allow-list of its parent; value types outside the list (reference, alias, path, raw data, class) refuse the file; every text value is a GUID; every float is finite; the placed-layer Pascal ID is a 36-character GUID and its header is validated. Refusals name the key or type. The IDs kept (placed-object IDs) are named in the report, because they match the embedded file. The linked file itself is cleaned. The 23 corpus files pass the picture gate (identical).
 - Layer modify dates inside the 16-bit layer data (`Lr16` and `Lr32` payloads) are kept, because that payload is the picture data. exiftool reports them in 32 of 652 files.
 - Layer names and text are kept, as the allow-list requires; the names are listed in the report, and their values only with IncludeValues.
 - The composite reference is psd-tools. If psd-tools renders a file wrongly, the gate cannot tell.
@@ -89,7 +89,7 @@ PSD and PSB:
 
 ## Not done
 
-- Smart-object and placed-layer descriptors: only top-level keys are checked. A descriptor with a new key is refused, not kept, so a new Photoshop version needs its key added to the allow-list after review.
+- Smart-object and placed-layer descriptors: a new key, value type or non-GUID text is refused, not kept, so a new Photoshop version needs its key added to the allow-list after review.
 - Compressed TIFF strip and tile slack (LZW, Deflate, PackBits end detection with byte-count rewrite). Not started; the limit above stands.
 - DNG and the other RAW formats (CR2, NEF, ARW, RW2, ORF, PEF, RAF, CR3). Not started. The structural check refuses DNG, CR2, NEF and RW2 as RAW; no RAW file has been cleaned, and no LibRaw proof has been done.
 - Wiring psd_layers.py and tiff_pixels.py into the corpus runner; both run standalone.
