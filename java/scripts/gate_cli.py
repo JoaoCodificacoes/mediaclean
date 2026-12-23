@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Compares the Java package with the native mediaclean command.
 
-For each file: the CLI cleans a copy (--json); CliGate (the Java client, talking
-to mediaclean-serve) cleans the same bytes. The gate passes when the cleaned bytes
+For each file: the CLI cleans a copy (--json); CliGate (the in-process Java cleaner)
+cleans the same bytes. The gate passes when the cleaned bytes
 are identical, the reports are equal (values are off, as in the CLI default), and
 a refusal maps to the same exception class as the CLI's error text.
 
 Usage:
-  gate_cli.py --cli BIN --service URL --test-classes DIR --classes DIR --work DIR FILE...
+  gate_cli.py --cli BIN --test-classes DIR --classes DIR --deps FILE --work DIR FILE...
 
 --test-classes is target/test-classes (CliGate) and --classes is target/classes.
 Needs java on PATH.
@@ -47,19 +47,20 @@ def norm_report(rep):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cli", required=True)
-    ap.add_argument("--service", required=True)
     ap.add_argument("--test-classes", required=True)
     ap.add_argument("--classes", required=True)
     ap.add_argument("--work", required=True)
+    ap.add_argument("--deps", required=True, help="file with the Maven runtime class path (dependency:build-classpath)")
     ap.add_argument("files", nargs="+")
     a = ap.parse_args()
 
     os.makedirs(a.work, exist_ok=True)
     java_out = os.path.join(a.work, "java")
     shutil.rmtree(java_out, ignore_errors=True)
-    cp = os.pathsep.join([a.test_classes, a.classes])
+    with open(a.deps) as f:
+        cp = os.pathsep.join([a.test_classes, a.classes, f.read().strip()])
     run = subprocess.run(
-        ["java", "-cp", cp, "io.github.joaocodificacoes.mediaclean.CliGate", a.service, java_out, *a.files],
+        ["java", "-cp", cp, "io.github.joaocodificacoes.mediaclean.CliGate", java_out, *a.files],
         capture_output=True, text=True)
     if run.returncode != 0:
         print("CliGate failed:", run.stderr[-2000:])

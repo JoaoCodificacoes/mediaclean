@@ -10,6 +10,7 @@ import com.dylibso.chicory.wasm.types.ValType;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.zip.CRC32;
 
 /**
  * The part of WASI that the Go runtime calls, and nothing more. The module gets:
@@ -23,6 +24,9 @@ import java.util.concurrent.atomic.AtomicLong;
  *   <li>zero bytes for random numbers, so the output never depends on chance;</li>
  *   <li>no output: writes to stdout and stderr are discarded.</li>
  * </ul>
+ *
+ * <p>One host function outside WASI is provided: {@code mediaclean.crc32}, the CRC-32
+ * of a byte range, computed by {@link CRC32}. It reads only the module's own memory.
  *
  * <p>A call that is not in this list traps at link time, so the module cannot use
  * a capability that was not granted here.
@@ -60,6 +64,11 @@ final class Wasi {
             throw new IllegalStateException("the cleaner called exit with status " + a[0]);
         }));
         fs.add(fn("sched_yield", List.of(), List.of(I32), (i, a) -> ok()));
+        fs.add(new HostFunction("mediaclean", "crc32", FunctionType.of(List.of(I32, I32), List.of(I32)), (i, a) -> {
+            CRC32 crc = new CRC32();
+            crc.update(i.memory().readBytes((int) a[0], (int) a[1]));
+            return new long[] {crc.getValue()};
+        }));
         fs.add(fn("poll_oneoff", List.of(I32, I32, I32, I32), List.of(I32), (i, a) -> {
             i.memory().writeI32((int) a[3], 0);
             return ok();

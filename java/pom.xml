@@ -68,7 +68,6 @@
                 <argument>build</argument>
                 <argument>-trimpath</argument>
                 <argument>-buildmode=c-shared</argument>
-                <argument>-ldflags=-s -w</argument>
                 <argument>-o</argument>
                 <argument>${wasm.file}</argument>
                 <argument>./cmd/mediaclean-wasm</argument>
@@ -109,6 +108,11 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <version>3.5.2</version>
+        <configuration>
+          <systemPropertyVariables>
+            <mediaclean.wasm>${wasm.file}</mediaclean.wasm>
+          </systemPropertyVariables>
+        </configuration>
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
