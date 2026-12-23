@@ -54,8 +54,9 @@ MUTATIONS = [
      '\t\tw.j.remove(KindUnknownBlock, "SVG style element is malformed CSS (dropped)", 1)\n\t\treturn',
      '\t\tw.j.remove(KindUnknownBlock, "SVG style element is malformed CSS (dropped)", 1)\n\t\txml.EscapeText(&w.out, css)\n\t\treturn'),
     ("SVG CSS property with external url kept", "clean/svg_css.go",
-     '\tif !cssValueLocal(value) {\n\t\treturn "", &cssDrop{KindProvenance, "CSS property "',
-     '\tif false && !cssValueLocal(value) {\n\t\treturn "", &cssDrop{KindProvenance, "CSS property "'),
+     'if !env.valueOK(value) {\n\t\treturn "", &cssDrop{KindProvenance, "CSS property "', 'if false && !env.valueOK(value) {\n\t\treturn "", &cssDrop{KindProvenance, "CSS property "'),
+    ("CSS trimmed with Go white space", "clean/svg_css.go",
+     'return strings.Trim(s, " \\t\\n\\r\\f")', 'return strings.TrimSpace(s)'),
     ("SVG embedded PNG not cleaned", "clean/svg.go",
      'res, err := Clean(w.j.ctx, raw, w.j.opts)', 'res, err := Result{Data: raw, Format: svgRasterMIME[mime]}, error(nil)'),
     ("SVG uncleanable embedded image kept", "clean/svg.go",
@@ -130,8 +131,8 @@ MUTATIONS = [
      'if next >= 0 {', 'if false && next >= 0 {'),
     ("FLAC 32-bit sample size code refused", "clean/flac_frame.go",
      '\t\tbps = 32 // libFLAC', '\t\treturn 0, 0, false // libFLAC'),
-    ("SVG unread custom property kept", "clean/svg_css.go",
-     'if !env.varKept(strings.TrimSpace(cssDecode(name))) {', 'if false && !env.varKept(strings.TrimSpace(cssDecode(name))) {'),
+    ('SVG unread custom property kept', 'clean/svg_css.go',
+     'if !env.varKept(cssTrim(cssDecode(name))) {', 'if false && !env.varKept(cssTrim(cssDecode(name))) {'),
     ("SVG custom property chain not settled", "clean/svg.go",
      'if !allVars && sameNames(next, names) {', 'if !allVars {'),
     ("SVG selector on a removed attribute kept", "clean/svg_css_env.go",
@@ -144,9 +145,8 @@ MUTATIONS = [
      'out, sub, err := cleanEmbedded(j, plain)', 'out, sub, err := plain, j, error(nil)'),
     ("ZIP archive comment not reported", "clean/zip.go",
      'if len(arc.comment) > 0 {', 'if false && len(arc.comment) > 0 {'),
-    ("ZIP stored member CRC not checked", "clean/zip.go",
-     'if uint32(len(m.data)) != m.usize || crc32.ChecksumIEEE(m.data) != m.crc {',
-     'if false && uint32(len(m.data)) != m.usize {'),
+    ('ZIP stored member CRC not checked', 'clean/zip.go',
+     'if uint32(len(m.data)) != m.usize || checksumIEEE(m.data) != m.crc {', 'if uint32(len(m.data)) != m.usize {'),
     ("ZIP duplicate member names allowed", "clean/zip.go",
      'if seen[m.name] {', 'if false && seen[m.name] {'),
     ("ZIP path traversal name allowed", "clean/zip.go",
@@ -163,7 +163,7 @@ MUTATIONS = [
      '\t\tw.j.keep(KindStructure, "class attribute (names are kept as written, not renamed, see Known limits)", 1)',
      '\t\t_ = 0'),
     ("CSS value ending in an escape not dropped", "clean/svg_css.go",
-     '\tif oddTrailingBackslash(value) {', '\tif false && oddTrailingBackslash(value) {'),
+     'if oddTrailingBackslash(name) || oddTrailingBackslash(value) {', 'if false && (oddTrailingBackslash(name) || oddTrailingBackslash(value)) {'),
     ("JPEG ICC profile dropped silently", "clean/jpeg.go",
      'j.keep(KindColorProfile, "APP2 ICC profile (identifying fields scrubbed)", 1)',
      'j.keep(KindColorProfile, "APP2 ICC profile (identifying fields scrubbed)", 1)\n\t\tif len(body) > 0 {\n\t\t\treturn out\n\t\t}'),
@@ -189,15 +189,16 @@ MUTATIONS = [
      'w.j.remove(KindComment, "XML comment", 1)', 'w.j.remove(KindComment, "XML comment", 1)\n\t\t\tw.out.WriteString("<!--" + string(t) + "-->")'),
     ("XML external stylesheet kept", "clean/xml.go",
      'if relativeTarget(href) {', 'if relativeTarget(href) || len(href) >= 0 {'),
-    ("XML entity DTD accepted", "clean/xml.go",
-     'if strings.Contains(upper, "ENTITY") || strings.Contains(upper, "ATTLIST") || strings.Contains(s, "[") {',
-     'if false && (strings.Contains(upper, "ENTITY") || strings.Contains(upper, "ATTLIST") || strings.Contains(s, "[")) {'),
+    ('XML entity DTD accepted', 'clean/xml.go',
+     'func checkDirective(s string) error {\n\tif strings.Contains(s, "[") {', 'func checkDirective(s string) error {\n\tif false && strings.Contains(s, "[") {'),
     ("XML metadata-only root not refused", "clean/xml.go",
      'if w.rootGone {', 'if false && w.rootGone {'),
     ("CSS external declaration kept", "clean/svg_css.go",
-     'if !cssValueLocal(value) {\n\t\treturn "", &cssDrop{KindProvenance, "CSS property "', 'if false && !cssValueLocal(value) {\n\t\treturn "", &cssDrop{KindProvenance, "CSS property "'),
+     'func cssValueLocal(v string) bool {', 'func cssValueLocal(v string) bool {\n\tif len(v) >= 0 {\n\t\treturn true\n\t}'),
+    ("CSS property name not checked", "clean/svg_css.go",
+     'if !cssIdent(name) || !cssValueLocal(name) {', 'if false && (!cssIdent(name) || !cssValueLocal(name)) {'),
     ("CSS empty output not refused", "clean/css.go",
-     'if !strings.Contains(out, "{") {', 'if false && !strings.Contains(out, "{") {'),
+     'if !detectCSS([]byte(out)) {', 'if false && !detectCSS([]byte(out)) {'),
     ("XPS part names not refused", "clean/zip.go",
      'if strings.HasSuffix(name, ".fdseq") || strings.HasSuffix(name, ".fdoc") || strings.HasSuffix(name, ".fpage") {',
      'if false && (strings.HasSuffix(name, ".fdseq") || strings.HasSuffix(name, ".fdoc") || strings.HasSuffix(name, ".fpage")) {'),
@@ -322,8 +323,8 @@ MUTATIONS = [
     ("Ogg page checksum not recomputed", "clean/ogg.go",
      'binary.LittleEndian.PutUint32(out[start+22:], oggCRC(out[start:]))',
      'binary.LittleEndian.PutUint32(out[start+22:], 0)'),
-    ("TIFF Software tag kept", "clean/tiff.go",
-     "296: true, 297: true,", "296: true, 297: true, 305: true,"),
+    ('TIFF Software tag kept', 'clean/tiff.go',
+     '292, 293, 296, 297, 301,', '292, 293, 296, 297, 301, 305,'),
     ("TIFF reduced-resolution page kept", "clean/tiff.go",
      "if primary && r.reduced(n) {", "if false && primary && r.reduced(n) {"),
     ("TIFF slack after strip rows kept", "clean/tiff.go",
@@ -348,20 +349,19 @@ MUTATIONS = [
     ("PSD unknown resource kept", "clean/psd.go",
      '\tj.remove(KindUnknownBlock, where+" (not on the allow-list)", 1)\n\treturn nil, nil',
      "\treturn data, nil"),
-    ("PSD smart object not refused", "clean/psd.go",
-     "if psdRefusedKeys[key] {", "if false && psdRefusedKeys[key] {"),
-    ("PSD trailing after merged image not reported", "clean/psd.go",
-     "if trailing := len(data) - size; trailing > 0 {",
-     "if trailing := len(data) - size; trailing > 0 && false {"),
+    ("PSD smart object check ignored", "clean/psd.go",
+     'if err := psdCheckSmart(j, key, blk, fmt.Sprintf("layer %d", layer)); err != nil {',
+     'if err := psdCheckSmart(j, key, blk, fmt.Sprintf("layer %d", layer)); false && err != nil {'),
+    ('PSD trailing after merged image not reported', 'clean/psd.go',
+     'j.remove(KindTrailing, "bytes after the merged image", trailing)', '_ = trailing'),
     ("PSB 8-byte block length read as 4", "clean/psd.go",
      "if h.big && psdBigKeys[key] {\n\t\tlenSize = 8",
      "if false && h.big && psdBigKeys[key] {\n\t\tlenSize = 8"),
     ("PSD zero padding not reported", "clean/psd.go",
      'j.remove(KindTrailing, "zero padding after the layer and mask information", len(body)-pos)',
      "_ = len(body) - pos"),
-    ("standalone CSS drops relative url()", "clean/css_refs.go",
-     '\tt = strings.TrimSpace(t)\n\tlower := asciiLower(t)\n\tswitch {',
-     '\tt = strings.TrimSpace(t)\n\tlower := asciiLower(t)\n\tif t != "" && t[0] != \'#\' && t[0] != \'/\' && !strings.Contains(lower, "://") && !hasURLScheme(lower) && !strings.HasPrefix(lower, "data:") {\n\t\treturn false\n\t}\n\tswitch {'),
+    ('standalone CSS drops relative url()', 'clean/css_refs.go',
+     '\tt = cssTrim(t)\n\tlower := asciiLower(t)\n\tswitch {', '\tt = cssTrim(t)\n\tlower := asciiLower(t)\n\tif t != "" && t[0] != \'#\' && t[0] != \'/\' && !strings.Contains(lower, "://") && !hasURLScheme(lower) && !strings.HasPrefix(lower, "data:") {\n\t\treturn false\n\t}\n\tswitch {'),
     ("standalone CSS data URI written back uncleaned", "clean/css_refs.go",
      '\t\tmergeMemberReport(j, "CSS data URI ("+mime+")", sub.report())\n\t\treturn "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(cleaned), nil',
      '\t\t_, _ = cleaned, sub\n\t\treturn "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(raw), nil'),
@@ -443,7 +443,22 @@ def go_test(dst):
     build_err = "[build failed]" in out or re.search(r"^# ", out, re.M) and r.returncode != 0 and not failed
     return r.returncode, failed, out
 
+def check():
+    """Quick check: every mutation must still match its source exactly once."""
+    stale = []
+    for name, rel, old, _ in MUTATIONS:
+        with open(os.path.join(SRC, rel)) as f:
+            n = f.read().count(old)
+        if n != 1:
+            stale.append("%s (%d matches in %s)" % (name, n, rel))
+    for line in stale:
+        print("STALE", line)
+    print("%d mutations, %d stale" % (len(MUTATIONS), len(stale)))
+    return 1 if stale else 0
+
 def main():
+    if sys.argv[1:] == ["--check"]:
+        return check()
     base = tempfile.mkdtemp(prefix="mut-")
     results = []
     try:
