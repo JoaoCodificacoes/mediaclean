@@ -65,7 +65,25 @@ def exif_orientation(path):
 
 
 def has_transforms(path):
-    """True when the file has irot or imir, which the decoder applies itself."""
+    """True when the file has irot or imir, which the decoder applies itself.
+
+    heif-info lists the transformations of the primary picture. If it cannot
+    say, the box names are searched instead: that can only report a transform
+    that is not there, which makes the gate fail, never pass.
+    """
+    try:
+        r = subprocess.run(["heif-info", path], capture_output=True, text=True, timeout=60)
+        lines = r.stdout.splitlines()
+        if r.returncode == 0 and "transformations:" in lines:
+            block = lines[lines.index("transformations:") + 1:]
+            kinds = []
+            for line in block:
+                if not line.startswith("  "):
+                    break
+                kinds.append(line.strip())
+            return any(k.startswith("angle") or k.startswith("mirror") for k in kinds)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
     with open(path, "rb") as f:
         data = f.read()
     return b"irot" in data or b"imir" in data
