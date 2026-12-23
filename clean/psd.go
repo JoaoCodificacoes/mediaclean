@@ -40,6 +40,7 @@ var psdKeepLayerKeys = map[string]bool{
 	"hue ": true, "hue2": true, "mixr": true, "nvrt": true, "selc": true,
 	"phfl": true, "thrs": true, "grdm": true, "blwh": true, "expA": true,
 	"Patt": true, "Pat2": true, "Pat3": true, "lmgm": true, "ffxi": true,
+	"clrL": true, "vibA": true,
 }
 
 // psdKeepGlobalKeys are the document-level tagged blocks kept. Layer-level keys

@@ -258,3 +258,43 @@ func TestPSDZeroPaddingReported(t *testing.T) {
 		t.Fatalf("zero padding reported as %d, want exactly 2: %+v", n, res.Report.Removed)
 	}
 }
+
+// psdLayerInfo builds a layer info body with one layer whose extra data is extra.
+// The layer has one channel of one byte.
+func psdLayerInfo(extra []byte) []byte {
+	var b []byte
+	b = binary.BigEndian.AppendUint16(b, 1) // layer count
+	b = binary.BigEndian.AppendUint32(b, 0) // top
+	b = binary.BigEndian.AppendUint32(b, 0) // left
+	b = binary.BigEndian.AppendUint32(b, 1) // bottom
+	b = binary.BigEndian.AppendUint32(b, 1) // right
+	b = binary.BigEndian.AppendUint16(b, 1) // channel count
+	b = binary.BigEndian.AppendUint16(b, 0) // channel id
+	b = binary.BigEndian.AppendUint32(b, 3) // channel length: compression and one byte
+	b = append(b, "8BIM"...)
+	b = append(b, "norm"...)
+	b = append(b, 255, 0, 0, 0) // opacity, clipping, flags, filler
+	b = binary.BigEndian.AppendUint32(b, uint32(len(extra)))
+	b = append(b, extra...)
+	b = append(b, 0, 0, 0x7f) // channel data: compression 0 and one pixel byte
+	return b
+}
+
+// TestPSDAdjustmentParametersKept checks that the colour lookup block, which
+// holds the parameters of an adjustment layer, is kept with its data.
+func TestPSDAdjustmentParametersKept(t *testing.T) {
+	extra := []byte{0, 0, 0, 0, 0, 0, 0, 0} // empty mask and blending data
+	extra = append(extra, 1, 'a', 0, 0)     // name "a", padded to four bytes
+	extra = append(extra, "8BIM"...)
+	extra = append(extra, "clrL"...)
+	extra = binary.BigEndian.AppendUint32(extra, 4)
+	extra = append(extra, "LUT!"...)
+	data := buildPSD(psdSpec{layerInfo: psdLayerInfo(extra), merged: rawMerged()})
+	res := mustClean(t, data, Options{})
+	if !bytes.Contains(res.Data, []byte("clrL\x00\x00\x00\x04LUT!")) {
+		t.Fatal("colour lookup block is not kept with its data")
+	}
+	if countKind(res.Report.Removed, KindUnknownBlock) != 0 {
+		t.Fatalf("adjustment block reported as unknown: %+v", res.Report.Removed)
+	}
+}
