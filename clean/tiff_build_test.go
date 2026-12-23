@@ -12,10 +12,6 @@ import (
 // a TIFF can hold it. The tests check the cleaner's output against that
 // description and against an independent decoder (golang.org/x/image/tiff).
 
-// canary is the marker planted in every place hidden data can live. It must
-// appear nowhere in the cleaned output.
-const canary = "CANARY7731"
-
 // Entry kinds. tifRaw writes raw bytes. tifBlobOff and tifBlobLen write the
 // strip or tile offsets and byte counts of a page; tifChild writes pointers to
 // other IFDs (SubIFDs, Exif, GPS).
