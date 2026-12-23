@@ -299,7 +299,6 @@ var genericDrop = map[pdfName]struct {
 	"SpiderInfo":     {KindHistory, "web capture spider information"},
 	"WebCaptureInfo": {KindHistory, "web capture information"},
 	"Collection":     {KindAttachment, "portfolio collection (Collection)"},
-	"Requirements":   {KindStructure, "requirements"},
 }
 
 // annotSubtypes are the annotation subtypes this cleaner knows.

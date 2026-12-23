@@ -500,8 +500,7 @@ func pdfObjStmFile(t testing.TB) []byte {
 func TestPDFHybridFile(t *testing.T) {
 	src := pdfHybridFile(t)
 	res := mustClean(t, src, Options{})
-	if pdfHasCanary(res.Data) && !strings.Contains(string(res.Data), "/Subtype /Link") {
-		// The page's PieceInfo holds the canary; it must be gone.
+	if pdfHasCanary(res.Data) {
 		t.Fatal("canary in a PieceInfo of an object-stream member survived")
 	}
 	if _, err := openPDF(newJob(context.Background(), Options{}.withDefaults(), FormatPDF), res.Data); err != nil {
