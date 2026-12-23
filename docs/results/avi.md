@@ -111,9 +111,12 @@ those frames were copied with only a finding. H.264 and H.265 in Matroska were a
 ## Fuzz (coverage-guided, fresh cache, three runs of 60 s per target)
 
 Built with `go test -c -fuzz=Fuzz`, so the coverage guidance is on. Each run used a new, empty fuzz
-cache and a copy of the package. FuzzAVI: 334,461, 312,409 and 314,148 executions. No failures, no
-regression seeds needed. The earlier FuzzAVI counts (2.2 to 2.7 million) were built without coverage
-guidance and are not reported.
+cache and a copy of the package, with `-test.fuzzminimizetime 0`. FuzzAVI (after the MPEG-4 list gained
+M4S2 and MP4S): 475,542, 382,702 and 462,470 executions, 247 to 553 new coverage inputs. No failures, no
+regression seeds needed. Earlier counts (with the minimiser on, and before this change) are not reported.
+
+MPEG-4 Part 2 FourCCs handled by the user-data rule: XVID, DIVX, DX50, MP4V, FMP4, 3IVX, 3IV2, MP42,
+M4S2 and MP4S. The change is in `aviIsMPEG4`; it applies to the AVI and ASF cleaners alike.
 
 ## Mutations
 

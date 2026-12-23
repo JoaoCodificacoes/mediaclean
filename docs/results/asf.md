@@ -115,15 +115,10 @@ Refused (7), each with its reason:
   zeroed, frame length unchanged).
 - Stream reserved bytes: `TestASFStreamReservedZeroed`.
 - Refusals: `TestASFRefusesEncryptedContent`, `TestASFRefusesTruncatedData`, `TestASFPacketPadding`.
-- Fuzz (`FuzzASF`, coverage-guided, built with `-fuzz=Fuzz`, fresh cache per run, 60 s, GOMAXPROCS=2):
-  - Run 1: 364,572 executions. Run 2: 818,688. Run 3: 3 executions (see below). No failures.
-  - Repeats with a fresh cache: 368,656 and 4 executions; no failures.
-  - One repeat with `-test.fuzzminimizetime 0`: 247,850 executions, 441 new coverage inputs, no failures.
-  - The short runs are the fuzzer's minimisation (default up to 60 s per new input), during which the
-    execution counter does not move. The stalled input replays in 0.00 s through the test harness, so the
-    cleaner is not slow on it. This is the fuzzer's behaviour, not a hang in the cleaner, but the
-    explanation is inferred from these runs.
-  - No failing input was written.
+- Fuzz (`FuzzASF`, coverage-guided: built with `-fuzz=Fuzz`; fresh cache per run; 60 s; GOMAXPROCS=2;
+  `-test.fuzzminimizetime 0`): 290,214, 361,431 and 475,847 executions, 528 to 875 new coverage inputs,
+  no failures, no failing input written. Earlier runs with the minimiser on stalled for up to 60 s per new
+  input and are not reported as the result.
 - Mutations: `scripts/gates/mutate.py` with `MUTATE_ONLY=ASF`: 18 of 18 CAUGHT (the 15 below, plus
   the playback record, the M4S2 list and the BITMAPINFOHEADER extra bytes); earlier: 15 of 15 CAUGHT (packet padding not
   zeroed; padding length ignored; packet length ignored; file ID kept in file properties; creation date
