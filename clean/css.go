@@ -17,6 +17,10 @@ func cleanCSS(j *job, data []byte) ([]byte, error) {
 		return nil, fmt.Errorf("%w: CSS is not UTF-8", ErrUnsupported)
 	}
 	text := string(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}))
+	text, err := cssDataURIs(j, text)
+	if err != nil {
+		return nil, err
+	}
 	env := &cssEnv{allVars: true, standalone: true}
 	out, err := cssSheet(text, env)
 	if err != nil {

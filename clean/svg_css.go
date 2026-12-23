@@ -312,7 +312,7 @@ func cssOneDeclaration(piece string, env *cssEnv) (string, *cssDrop) {
 		return "", &cssDrop{KindUnknownBlock, "malformed declaration (value ends in an escape)"}
 	}
 	if strings.HasPrefix(dn, "--") {
-		if !cssValueLocal(value) {
+		if !env.valueOK(value) {
 			return "", &cssDrop{KindProvenance, "CSS custom property with an external reference"}
 		}
 		if !env.varKept(strings.TrimSpace(cssDecode(name))) {
@@ -328,7 +328,7 @@ func cssOneDeclaration(piece string, env *cssEnv) (string, *cssDrop) {
 	if !env.standalone && !svgCSSProperty[dn] {
 		return "", &cssDrop{KindUnknownBlock, "CSS property " + dn + " is not in the allow-list"}
 	}
-	if !cssValueLocal(value) {
+	if !env.valueOK(value) {
 		return "", &cssDrop{KindProvenance, "CSS property " + dn + " with an external reference"}
 	}
 	if dn == "font-family" || dn == "font" {
@@ -409,9 +409,12 @@ func cssAtRule(s string, i int, b *strings.Builder, env *cssEnv) (int, error) {
 		name = name[:k]
 	}
 	if s[stop] == ';' {
-		if name == "import" {
+		if name == "import" && env.standalone && env.importOK(s[i:stop]) {
+			// A standalone sheet keeps an import of a relative or web file as written.
+			b.WriteString(strings.TrimSpace(s[i:stop]) + ";")
+		} else if name == "import" {
 			env.add(cssDrop{KindProvenance, "CSS @import (an external file)"})
-		} else if env.standalone && name != "" && cssValueLocal(strings.TrimSpace(s[i:stop])) {
+		} else if env.standalone && name != "" && env.valueOK(strings.TrimSpace(s[i:stop])) {
 			// A standalone sheet keeps an at-rule it does not know (@charset,
 			// @namespace, a build directive such as @tailwind) as written.
 			b.WriteString(strings.TrimSpace(s[i:stop]) + ";")
@@ -429,7 +432,7 @@ func cssAtRule(s string, i int, b *strings.Builder, env *cssEnv) (int, error) {
 	body := s[stop+1 : end]
 	switch name {
 	case "media", "supports", "document", "-moz-document", "keyframes", "-webkit-keyframes", "-moz-keyframes", "-o-keyframes":
-		if !cssValueLocal(prelude) {
+		if !env.valueOK(prelude) {
 			env.add(cssDrop{KindProvenance, "CSS @" + name + " with an external reference"})
 			return end + 1, nil
 		}
@@ -455,7 +458,7 @@ func cssAtRule(s string, i int, b *strings.Builder, env *cssEnv) (int, error) {
 		}
 		// A standalone sheet keeps a block at-rule it does not know (@layer,
 		// @container, a build directive), with the rules in it filtered the same way.
-		if !cssValueLocal(prelude) {
+		if !env.valueOK(prelude) {
 			env.add(cssDrop{KindProvenance, "CSS @" + name + " with an external reference"})
 			return end + 1, nil
 		}

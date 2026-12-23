@@ -356,6 +356,12 @@ MUTATIONS = [
     ("PSD zero padding not reported", "clean/psd.go",
      'j.remove(KindTrailing, "zero padding after the layer and mask information", len(body)-pos)',
      "_ = len(body) - pos"),
+    ("standalone CSS drops relative url()", "clean/css_refs.go",
+     '\tt = strings.TrimSpace(t)\n\tlower := asciiLower(t)\n\tswitch {',
+     '\tt = strings.TrimSpace(t)\n\tlower := asciiLower(t)\n\tif t != "" && t[0] != \'#\' && t[0] != \'/\' && !strings.Contains(lower, "://") && !hasURLScheme(lower) && !strings.HasPrefix(lower, "data:") {\n\t\treturn false\n\t}\n\tswitch {'),
+    ("standalone CSS data URI written back uncleaned", "clean/css_refs.go",
+     '\t\tmergeMemberReport(j, "CSS data URI ("+mime+")", sub.report())\n\t\treturn "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(cleaned), nil',
+     '\t\t_, _ = cleaned, sub\n\t\treturn "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(raw), nil'),
 ]
 
 def go_test(dst):

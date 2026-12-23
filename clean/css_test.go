@@ -36,37 +36,129 @@ func TestCSSCommentsAndSourceMapRemoved(t *testing.T) {
 	}
 }
 
-// TestCSSLocalURLsRemoved checks url() and @import targets that name a local
-// file are removed and reported. A fragment (#id) inside the document is kept.
-func TestCSSLocalURLsRemoved(t *testing.T) {
+// TestCSSRelativeURLsKept checks that a standalone sheet keeps url() and @import
+// targets that are relative paths (the image sits beside the sheet) and fragments
+// inside the document. Each relative path is a reference the page needs.
+func TestCSSRelativeURLsKept(t *testing.T) {
 	res := mustCSS(t, `@import "CANARY7731.css";
 .a { background: url(CANARY7731.png); }
-.b { background: url("CANARY7731 local.png"); }
+.b { background: url("../img/CANARY7731 local.png"); }
 .c { fill: url(#grad); color: blue; }
 `)
-	if bytes.Contains(res.Data, []byte("CANARY7731")) {
-		t.Fatalf("a local target survived:\n%s", res.Data)
-	}
-	if !bytes.Contains(res.Data, []byte("url(#grad)")) {
-		t.Fatalf("in-document fragment url dropped:\n%s", res.Data)
-	}
-	if !bytes.Contains(res.Data, []byte("blue")) {
-		t.Fatal("a plain declaration beside a dropped url was lost")
+	for _, want := range []string{`@import "CANARY7731.css"`, "url(CANARY7731.png)", `url("../img/CANARY7731 local.png")`, "url(#grad)", "blue"} {
+		if !bytes.Contains(res.Data, []byte(want)) {
+			t.Fatalf("%q dropped:\n%s", want, res.Data)
+		}
 	}
 }
 
-// TestCSSExternalURLsRemoved checks network and data targets are dropped.
-func TestCSSExternalURLsRemoved(t *testing.T) {
+// TestCSSHTTPURLsKeptAndListed checks http and https targets are kept, and the
+// report lists them as kept, because the cleaner does not fetch them.
+func TestCSSHTTPURLsKeptAndListed(t *testing.T) {
 	res := mustCSS(t, `@import url(https://example.com/CANARY7731.css);
 .a { background: url(https://example.com/CANARY7731.png); }
-.b { background-image: url(file:///home/CANARY7731.png); }
+.b { background: url(http://example.com/CANARY7731.png); }
 .c { color: green; }
 `)
+	if !bytes.Contains(res.Data, []byte("url(https://example.com/CANARY7731.png)")) || !bytes.Contains(res.Data, []byte("url(http://example.com/CANARY7731.png)")) {
+		t.Fatalf("an http or https target was dropped:\n%s", res.Data)
+	}
+	if !bytes.Contains(res.Data, []byte("@import url(https://example.com/CANARY7731.css)")) {
+		t.Fatalf("an https @import was dropped:\n%s", res.Data)
+	}
+	kept := 0
+	for _, k := range res.Report.Kept {
+		if bytes.Contains([]byte(k.Location), []byte("http")) {
+			kept += k.Count
+		}
+	}
+	if kept != 3 {
+		t.Fatalf("kept http references listed %d times, want 3: %+v", kept, res.Report.Kept)
+	}
+}
+
+// TestCSSLocalPathsRemoved checks the references that leave the sheet's place are
+// removed: file:, Windows drive, UNC, protocol-relative, home-directory and other
+// URL schemes. The rules around them stay.
+func TestCSSLocalPathsRemoved(t *testing.T) {
+	res := mustCSS(t, `.a { background: url(file:///home/CANARY7731.png); }
+.b { background: url(C:/Users/CANARY7731.png); }
+.c { background: url(\\\\server\\CANARY7731.png); }
+.d { background: url(//example.com/CANARY7731.png); }
+.e { background: url(~/CANARY7731.png); }
+.f { background: url(/home/user/CANARY7731.png); }
+.g { background: url(ftp://example.com/CANARY7731.png); }
+.h { color: green; }
+`)
 	if bytes.Contains(res.Data, []byte("CANARY7731")) {
-		t.Fatalf("an external target survived:\n%s", res.Data)
+		t.Fatalf("a local path survived:\n%s", res.Data)
 	}
 	if !bytes.Contains(res.Data, []byte("green")) {
 		t.Fatal("the rule without a reference was dropped")
+	}
+}
+
+// TestCSSImageSetReferences checks image-set() bare strings follow the same rule
+// as url(): a relative string is kept, a local path string is removed.
+func TestCSSImageSetReferences(t *testing.T) {
+	res := mustCSS(t, `.a { background-image: image-set("CANARY7731.png" 1x, "file:///home/CANARY7731-2x.png" 2x); }
+.b { background-image: image-set(url("CANARY7731-keep.png") 1x, "CANARY7731-plain.png" 2x); }
+`)
+	// A declaration with one removed option is removed whole: image-set cannot
+	// drop one of its options and keep the rest.
+	if bytes.Contains(res.Data, []byte("CANARY7731-2x")) || bytes.Contains(res.Data, []byte("CANARY7731.png")) {
+		t.Fatalf("a declaration with a local path survived:\n%s", res.Data)
+	}
+	if !bytes.Contains(res.Data, []byte(`image-set(url("CANARY7731-keep.png") 1x, "CANARY7731-plain.png" 2x)`)) {
+		t.Fatalf("relative image-set declaration dropped:\n%s", res.Data)
+	}
+}
+
+// TestCSSDataURISVGCleaned checks an SVG data: URI is cleaned by the SVG cleaner:
+// the comment inside it is removed and the URI is written back as base64.
+func TestCSSDataURISVGCleaned(t *testing.T) {
+	res := mustCSS(t, `s { background: url(data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%3E%3C!--CANARY7731--%3E%3C/svg%3E); }
+`)
+	if bytes.Contains(res.Data, []byte("CANARY7731")) {
+		t.Fatalf("a comment inside the data URI survived:\n%s", res.Data)
+	}
+	if !bytes.Contains(res.Data, []byte("data:image/svg+xml;base64,")) {
+		t.Fatalf("the data URI was not written back:\n%s", res.Data)
+	}
+	if _, ok := findKind(res.Report.Removed, KindComment); !ok {
+		t.Fatal("the removed comment in the data URI is not reported")
+	}
+}
+
+// TestCSSDataURIFontKept checks a data: URI of a type the cleaner does not read (a
+// font) is kept as written and listed, not silently dropped.
+func TestCSSDataURIFontKept(t *testing.T) {
+	res := mustCSS(t, "@font-face { font-family: X; src: url(data:font/woff2;base64,d09GMgABAAAAAA==) format(\"woff2\"); }\n")
+	if !bytes.Contains(res.Data, []byte("data:font/woff2;base64,d09GMgABAAAAAA==")) {
+		t.Fatalf("the font data URI was not kept:\n%s", res.Data)
+	}
+	found := false
+	for _, k := range res.Report.Kept {
+		if bytes.Contains([]byte(k.Location), []byte("font/woff2")) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the kept font is not listed: %+v", res.Report.Kept)
+	}
+}
+
+// TestCSSDataURIMalformedRemoved checks a data: URI that cannot be decoded is
+// removed with the declaration that holds it, and the rest of the sheet stays.
+func TestCSSDataURIMalformedRemoved(t *testing.T) {
+	res := mustCSS(t, `a { background: url(data:image/png;base64,!!!!); }
+b { color: green; }
+`)
+	if bytes.Contains(res.Data, []byte("data:image/png")) || bytes.Contains(res.Data, []byte("!!!!")) {
+		t.Fatalf("the malformed data URI survived:\n%s", res.Data)
+	}
+	if !bytes.Contains(res.Data, []byte("green")) {
+		t.Fatal("the rule beside it was lost")
 	}
 }
 
@@ -109,9 +201,24 @@ func TestCSSOrdinaryRulesKept(t *testing.T) {
 // TestCSSEmptyResultRefused checks a sheet with no rules left is refused rather
 // than written as an empty file, which could not be read back as CSS.
 func TestCSSEmptyResultRefused(t *testing.T) {
-	for _, in := range []string{"{}", "p { background: url(CANARY7731.png) }", "@charset \"x\";"} {
+	for _, in := range []string{"{}", "p { background: url(file:///home/CANARY7731.png) }", "@charset \"x\";"} {
 		if _, err := Clean(context.Background(), []byte(in), Options{}); !errors.Is(err, ErrUnsupported) {
 			t.Fatalf("%q: err = %v, want ErrUnsupported", in, err)
 		}
+	}
+}
+
+// TestCSSDataURIQuotedParenCleaned checks a quoted SVG data: URI that holds a ')'
+// inside its quotes (rgba(...)) is read to its closing quote, so the declaration
+// is kept and its comment is removed.
+func TestCSSDataURIQuotedParenCleaned(t *testing.T) {
+	res := mustCSS(t, `a { background: url("data:image/svg+xml;charset=UTF-8,<svg xmlns='http://www.w3.org/2000/svg'><!--CANARY7731--><rect style='fill:rgba(0, 54, 255, 0.13);'/></svg>"); }
+b { color: green; }
+`)
+	if bytes.Contains(res.Data, []byte("CANARY7731")) {
+		t.Fatalf("a comment inside the quoted data URI survived:\n%s", res.Data)
+	}
+	if !bytes.Contains(res.Data, []byte("green")) {
+		t.Fatalf("the rule after it was lost:\n%s", res.Data)
 	}
 }

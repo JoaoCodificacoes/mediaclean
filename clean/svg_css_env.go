@@ -67,7 +67,7 @@ var svgElementNames = map[string]bool{
 // href) would keep that text for nothing, and an element name that is not kept
 // is the same.
 func (e *cssEnv) selectorDrop(sel string) *cssDrop {
-	if !cssValueLocal(sel) {
+	if !e.valueOK(sel) {
 		return &cssDrop{KindProvenance, "CSS rule with an external reference"}
 	}
 	if e.standalone {
