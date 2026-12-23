@@ -54,3 +54,8 @@ S	firstFooter
 W	alias	val
 W	formsDesign	val
 W	noColumnBalance	val
+S	oleSize	row,col
+A	pattFill	prst
+A	videoFile
+P	handoutMasterIdLst
+P	custShowLst
