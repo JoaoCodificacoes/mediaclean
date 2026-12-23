@@ -8,6 +8,12 @@ import os, re, shutil, subprocess, sys, tempfile
 
 SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 MUTATIONS = [
+    ("GIF bytes after the picture kept", "clean/gif.go",
+     '\tif used == len(payload) {', '\tif true {'),
+    ("GIF data past the last pixel kept", "clean/gif.go",
+     '\t\t\treturn before, true', '\t\t\treturn max(before, len(b)), true'),
+    ("GIF code width grows late", "clean/gif.go",
+     'if next == 1<<width && width < 12 {', 'if next > 1<<width && width < 12 {'),
     ("MP3 frame that reads as a tag kept", "clean/mp3.go",
      '\tif endsWithTag(out) {', '\tif false {'),
     ("MP3 tag after a cut frame kept", "clean/mp3.go",
