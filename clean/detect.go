@@ -2,6 +2,7 @@ package clean
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 )
 
@@ -24,16 +25,28 @@ func detect(data []byte, o Options) (Format, error) {
 		return FormatAIFF, nil
 	case bytes.HasPrefix(data, []byte("fLaC")):
 		return FormatFLAC, nil
+	case bytes.HasPrefix(data, []byte("OggS")):
+		return detectOgg(newJob(context.Background(), o, FormatOGG), data)
+	case bytes.HasPrefix(data, []byte{0x1A, 0x45, 0xDF, 0xA3}):
+		return detectMatroska(data, o)
+	case isTIFF(data):
+		return FormatTIFF, nil
+	case bytes.HasPrefix(data, []byte("8BPS\x00\x01")), bytes.HasPrefix(data, []byte("8BPS\x00\x02")):
+		return FormatPSD, nil
 	case isBMP(data):
 		return FormatBMP, nil
 	case isPNM(data):
 		return FormatPNM, nil
 	case len(data) >= 2 && data[0] == 0x1F && data[1] == 0x8B:
 		return detectGzip(data, o)
+	case isHEIFBrand(data):
+		return detectHEIF(data), nil
 	case isISOBMFF(data):
 		return detectISOBMFF(data), nil
 	case bytes.HasPrefix(data, []byte("PK\x03\x04")), bytes.HasPrefix(data, []byte("PK\x05\x06")):
 		return FormatZIP, nil
+	case bytes.HasPrefix(data, []byte("%PDF-")):
+		return FormatPDF, nil
 	case bytes.HasPrefix(data, []byte("ID3")):
 		return detectAfterID3(data)
 	case isSVGText(data):
@@ -52,10 +65,71 @@ func detect(data []byte, o Options) (Format, error) {
 	if f, ok := detectAudioFrame(data); ok {
 		return f, nil
 	}
+	// A PDF may have bytes before its header; the header must be near the start.
+	if i := bytes.Index(data[:min(len(data), 1024)], []byte("%PDF-")); i > 0 {
+		return FormatPDF, nil
+	}
 	if detectCSS(data) {
 		return FormatCSS, nil
 	}
 	return "", fmt.Errorf("%w: no known signature", ErrUnsupported)
+}
+
+// detectMatroska names a Matroska or WebM file from its EBML document type. A
+// Matroska file with no video track is labelled MKA.
+func detectMatroska(data []byte, o Options) (Format, error) {
+	j := newJob(context.Background(), o, FormatMKV)
+	doc, err := mkvParse(j, data)
+	if err != nil {
+		return "", err
+	}
+	docType := ""
+	kids, err := mkvChildren(j, doc.header.body, 0)
+	if err != nil {
+		return "", err
+	}
+	for _, k := range kids {
+		if k.id == 0x4282 {
+			docType = string(k.body)
+		}
+	}
+	switch docType {
+	case "webm":
+		return FormatWebM, nil
+	case "matroska":
+	default:
+		return "", fmt.Errorf("%w: EBML document type %q", ErrUnsupported, docType)
+	}
+	st := newMKVState(j, doc)
+	if err := st.scanTracks(doc); err != nil {
+		return "", err
+	}
+	for _, t := range st.tracks {
+		if t.typ == 1 {
+			return FormatMKV, nil
+		}
+	}
+	return FormatMKA, nil
+}
+
+// isTIFF checks the byte-order mark and the version: 42 for classic TIFF, 43
+// for BigTIFF. The camera raw formats that use other magic numbers (CR2, RW2,
+// ORF) are recognised by cleanTIFF, which refuses them.
+func isTIFF(data []byte) bool {
+	if len(data) < 8 {
+		return false
+	}
+	switch string(data[0:4]) {
+	case "IIRO", "IIRS", "IIU\x00": // camera raw magic numbers, refused by cleanTIFF
+		return true
+	}
+	switch string(data[0:2]) {
+	case "II":
+		return data[2] == 42 && data[3] == 0 || data[2] == 43 && data[3] == 0
+	case "MM":
+		return data[2] == 0 && data[3] == 42 || data[2] == 0 && data[3] == 43
+	}
+	return false
 }
 
 // isBMP checks the BITMAPFILEHEADER and the size of the DIB header that follows
@@ -96,6 +170,48 @@ func isISOBMFF(data []byte) bool {
 		return true
 	}
 	return false
+}
+
+// isHEIFBrand reports whether an ftyp box names a HEIF or AVIF brand, as the
+// major brand or in the compatible list.
+func isHEIFBrand(data []byte) bool {
+	if len(data) < 12 || string(data[4:8]) != "ftyp" {
+		return false
+	}
+	size := int(be32(data, 0))
+	if size < 16 || size > len(data) {
+		size = len(data)
+	}
+	return detectHEIF(data[:size]) != "" || string(data[8:12]) == "mif1" || string(data[8:12]) == "msf1"
+}
+
+// detectHEIF names the HEIF family of a file: AVIF when the brands say so, HEIC
+// for the other HEIF brands. It returns "" when no HEIF brand is present.
+func detectHEIF(data []byte) Format {
+	if len(data) < 16 || string(data[4:8]) != "ftyp" {
+		return ""
+	}
+	brands := []string{string(data[8:12])}
+	size := int(be32(data, 0))
+	if size > len(data) {
+		size = len(data)
+	}
+	for p := 16; p+4 <= size; p += 4 {
+		brands = append(brands, string(data[p:p+4]))
+	}
+	heif := false
+	for _, b := range brands {
+		switch b {
+		case "avif", "avis":
+			return FormatAVIF
+		case "heic", "heix", "hevc", "heim", "heis", "hevm", "hevs", "mif1", "mif2", "mif3", "msf1":
+			heif = true
+		}
+	}
+	if heif {
+		return FormatHEIC
+	}
+	return ""
 }
 
 // detectISOBMFF picks the format name from the major brand. The choice only

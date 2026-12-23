@@ -25,6 +25,9 @@ type job struct {
 	// shared is the state every job of one Clean call uses: the decompressed
 	// bytes so far, which MaxDecompressedBytes limits for the whole call.
 	shared *jobShared
+	// pdfImage is set for a JPEG embedded in a PDF. Viewers ignore its EXIF
+	// orientation, so the orientation is removed rather than rebuilt.
+	pdfImage bool
 }
 
 // jobShared is the state shared by a top-level job and the jobs it starts for
@@ -59,17 +62,12 @@ func (j *job) addDecompressed(n int64) error {
 	return nil
 }
 
-// tickBudgetPerEntry is how many ticks one entry may cost. An entry takes a few
-// steps (its directory record, its local header, its own cleaning), so the budget
-// is per entry rather than per tick; the total work stays bounded by it.
-const tickBudgetPerEntry = 8
-
 // tick is called once per box, chunk, segment or entry. It stops the work when
 // the caller's context is done, and every few thousand steps it also checks the
 // entry limit, so a file with millions of tiny entries cannot run unbounded.
 func (j *job) tick() error {
 	j.ticks++
-	if j.ticks > j.opts.MaxEntries*tickBudgetPerEntry {
+	if j.ticks > j.opts.MaxEntries {
 		return fmt.Errorf("%w: more than %d entries", ErrLimit, j.opts.MaxEntries)
 	}
 	if j.ticks&1023 == 0 {

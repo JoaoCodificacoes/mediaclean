@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"compress/flate"
 	"encoding/binary"
+	"errors"
 	"fmt"
-	"hash/crc32"
 	"io"
 	"math"
 	"sort"
@@ -86,9 +86,6 @@ func cleanZIP(j *job, data []byte) ([]byte, error) {
 	}
 	out := make([]zipOut, 0, len(arc.members))
 	for _, m := range arc.members {
-		if err := j.tick(); err != nil {
-			return nil, err
-		}
 		reportZIPMetadata(j, m)
 		o, err := cleanZIPMember(j, m)
 		if err != nil {
@@ -141,26 +138,33 @@ type zipOut struct {
 // cleaned, is kept byte for byte and listed under Kept with its name. Only a
 // resource limit, a cancelled context or a CRC failure refuses the archive.
 func cleanZIPMember(j *job, m zipMember) (zipOut, error) {
+	keep := func(reason string) zipOut {
+		j.keep(KindUnknownBlock, "ZIP member kept without cleaning ("+reason+"): "+m.name, 1)
+		return zipOut{m: m, data: m.data, crc: m.crc, csize: m.csize, usize: m.usize}
+	}
 	plain, err := zipInflate(j, m)
 	if err != nil {
 		return zipOut{}, err
 	}
 	if plain == nil {
-		j.keep(KindUnknownBlock, "ZIP member kept without cleaning (compression method not supported): "+m.name, 1)
-		return zipOut{m: m, data: m.data, crc: m.crc, csize: m.csize, usize: m.usize}, nil
+		return keep("compression method not supported"), nil
 	}
-	cleaned, ok, err := cleanMember(j, "ZIP member", m.name, plain)
-	if err != nil {
+	cleaned, sub, err := cleanEmbedded(j, plain)
+	switch {
+	case err == nil:
+		mergeMemberReport(j, m.name, sub.report())
+		stored, err := zipDeflate(m.method, cleaned)
+		if err != nil {
+			return zipOut{}, err
+		}
+		return zipOut{m: m, data: stored, crc: checksumIEEE(cleaned), csize: uint32(len(stored)), usize: uint32(len(cleaned))}, nil
+	case errors.Is(err, ErrUnsupported):
+		return keep("type not supported"), nil
+	case errors.Is(err, ErrMalformed), errors.Is(err, ErrEncrypted):
+		return keep("could not be cleaned: " + err.Error()), nil
+	default:
 		return zipOut{}, err
 	}
-	if !ok {
-		return zipOut{m: m, data: m.data, crc: m.crc, csize: m.csize, usize: m.usize}, nil
-	}
-	stored, err := zipDeflate(m.method, cleaned)
-	if err != nil {
-		return zipOut{}, err
-	}
-	return zipOut{m: m, data: stored, crc: crc32.ChecksumIEEE(cleaned), csize: uint32(len(stored)), usize: uint32(len(cleaned))}, nil
 }
 
 // parseZIP reads the end record, the central directory and the local headers,
@@ -395,7 +399,7 @@ func zipInflate(j *job, m zipMember) ([]byte, error) {
 		if err := j.addDecompressed(int64(len(m.data))); err != nil {
 			return nil, err
 		}
-		if uint32(len(m.data)) != m.usize || crc32.ChecksumIEEE(m.data) != m.crc {
+		if uint32(len(m.data)) != m.usize || checksumIEEE(m.data) != m.crc {
 			return nil, fmt.Errorf("%w: stored member fails its CRC", ErrMalformed)
 		}
 		return m.data, nil
@@ -416,7 +420,7 @@ func zipInflate(j *job, m zipMember) ([]byte, error) {
 	if err := j.addDecompressed(int64(len(out))); err != nil {
 		return nil, err
 	}
-	if uint32(len(out)) != m.usize || crc32.ChecksumIEEE(out) != m.crc {
+	if uint32(len(out)) != m.usize || checksumIEEE(out) != m.crc {
 		return nil, fmt.Errorf("%w: member fails its CRC", ErrMalformed)
 	}
 	return out, nil
