@@ -3,6 +3,7 @@ package clean
 import (
 	"bytes"
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -58,5 +59,18 @@ func TestTIFFCFAWithoutDNGStillRefused(t *testing.T) {
 		extra: []tifEnt{tifBytes(33422, 1, []byte{0, 1, 1, 2})}}}})
 	if _, err := Clean(context.Background(), data, Options{}); err == nil {
 		t.Fatal("CFA file without a DNG version was cleaned")
+	}
+}
+
+// TestTIFFCFARefusedBeforeJPEGStrip checks that a CFA sensor file whose strip is
+// old-style JPEG (the shape of a Pentax PEF) is refused as a camera raw file, not
+// as a JPEG strip, so the reason names the raw file.
+func TestTIFFCFARefusedBeforeJPEGStrip(t *testing.T) {
+	data := tifFile(tifSpec{pages: []tifPage{{w: 8, h: 8, spp: 1, bps: 8, compression: 6,
+		blobs: tifStrips(tifPixels(8, 8, 1), 8, 8, 1, 8), rps: 8,
+		extra: []tifEnt{tifBytes(33422, 1, []byte{0, 1, 1, 2})}}}})
+	_, err := Clean(context.Background(), data, Options{})
+	if err == nil || !strings.Contains(err.Error(), "sensor (CFA)") {
+		t.Fatalf("CFA with JPEG strip: want the CFA refusal, got %v", err)
 	}
 }

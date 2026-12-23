@@ -382,10 +382,12 @@ func (p *tiffParser) parseChain(off int, where string, depth int) (*tiffIFD, err
 		if err := p.parseChildren(n, depth); err != nil {
 			return nil, err
 		}
-		if err := p.checkStrips(n); err != nil {
+		// The camera check comes first: a raw file names its sensor before any
+		// strip reason, so a CFA file with old-style JPEG strips is refused as raw.
+		if err := p.checkCamera(n, depth, idx); err != nil {
 			return nil, err
 		}
-		if err := p.checkCamera(n, depth, idx); err != nil {
+		if err := p.checkStrips(n); err != nil {
 			return nil, err
 		}
 		if head == nil {
