@@ -141,7 +141,11 @@ data only: no ASCII entries were found on any body. The cleaner keeps the block,
 sub-IFD tag except 0x7313 and re-encrypts it.
 
 Kept: make, model, orientation and the image structure; the raw strip; the raw-IFD tags above;
-the SR2 block with 0x7313. Zeroed: the software string, the Exif date and other Exif tags, the
+the SR2 block as structure: the three SR2Private entries that locate and decrypt the sub-IFD
+(0x7200, 0x7201, 0x7221) and a sub-IFD holding only white balance (0x7313). Dropped and zeroed
+from the SR2Private table: 0x7202, 0x7220, 0x7240, 0x7241, 0x7242, 0x7250 (on the A900 this is
+an MRW-style block with the firmware ID and camera settings) and 0x7251. The LibRaw gate passed
+with all of these zeroed, so none of them is needed. Zeroed: the software string, the Exif date and other Exif tags, the
 Sony maker note (the pointer stays, its bytes are zeroed), the GPS block, IFD1 and every
 unclaimed byte; the tail is cut. Dangling-looking pointers are intentional: the maker-note
 pointer keeps pointing at zeroed bytes.

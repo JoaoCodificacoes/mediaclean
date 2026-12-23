@@ -40,6 +40,11 @@ var arwSubKeep = keySet([]uint16{
 	0x011a, 0x011b, 0x011c, 0x0128, 0x7010, 0x7310, 0x7313, 0xc61d,
 })
 
+// arwPrivKeep are the SR2Private entries kept: the sub-IFD offset and length and
+// the key that decrypts the sub-IFD. Other entries are structure the gate did not
+// need, and are dropped.
+var arwPrivKeep = keySet([]uint16{arwSR2TagSubOff, arwSR2TagSubLen, arwSR2TagKey})
+
 // isSonyARW reports whether data is a Sony raw file this cleaner is for: a TIFF
 // whose IFD0 has make "SONY" and the SR2Private pointer.
 func isSonyARW(data []byte) bool {
@@ -128,7 +133,16 @@ func (c *cr2Cleaner) arwPrivate(tp int) error {
 	if err != nil {
 		return err
 	}
+	// Only the sub-IFD offset, its length and the key are kept. Every other entry
+	// (including the MRW-style block that 0x7250 points at, which carries the
+	// firmware string) is dropped and its value is not claimed, so it is zeroed.
+	var keep []cr2Entry
 	for _, e := range ents {
+		if arwPrivKeep[e.tag] {
+			keep = append(keep, e)
+		}
+	}
+	for _, e := range keep {
 		if err := c.claimEntry(e, "SR2Private"); err != nil {
 			return err
 		}
@@ -137,7 +151,7 @@ func (c *cr2Cleaner) arwPrivate(tp int) error {
 	if err != nil {
 		return err
 	}
-	if err := c.writeTable(tp, nextPos, ents, next); err != nil {
+	if err := c.writeTable(tp, nextPos, keep, next); err != nil {
 		return err
 	}
 	dropped, err := c.arwSR2(tp)
@@ -150,7 +164,7 @@ func (c *cr2Cleaner) arwPrivate(tp int) error {
 		return err
 	}
 	c.j.remove(KindUserData, fmt.Sprintf("Sony SR2 sub-IFD: %d tags zeroed; only white balance (0x7313) is kept", dropped), dropped)
-	c.j.keep(KindUserData, "Sony SR2 private block kept: encrypted with a key that is the same constant in every tested body; its one kept tag is white balance", 1)
+	c.j.keep(KindStructure, "Sony SR2 block kept as structure: the sub-IFD offset, its length, its key (tag 0x7221) and a sub-IFD holding only white balance (0x7313)", 1)
 	return nil
 }
 
