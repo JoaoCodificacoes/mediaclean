@@ -258,3 +258,17 @@ func TestCR3RefusesFifthTrack(t *testing.T) {
 		t.Fatalf("fifth track: want ErrUnsupported naming four tracks, got %v", err)
 	}
 }
+
+// TestCR3RefusesTableOverTIFFHeader checks that an IFD whose entries hold another
+// TIFF header is refused: clearing the old entry slots would destroy that block.
+func TestCR3RefusesTableOverTIFFHeader(t *testing.T) {
+	block := cr3TIFF([]cr3Field{
+		{0x0001, 3, 1, []byte{1, 0}},
+		{0x0002, 3, 1, []byte{2, 0}},
+	})
+	copy(block[8+2+12:], "II*\x00") // the second entry's bytes now read as a TIFF header
+	_, err := cr3TIFFState(t, block, map[uint16]cr3Allow{0x0001: {3, 1}})
+	if !errors.Is(err, ErrMalformed) || !strings.Contains(err.Error(), "TIFF header") {
+		t.Fatalf("table over header: want ErrMalformed naming the header, got %v", err)
+	}
+}

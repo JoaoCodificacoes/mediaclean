@@ -677,6 +677,13 @@ func (s *cr3State) tiff(b cr3Box, allow map[uint16]cr3Allow, kind Kind, what str
 		return err
 	}
 	ifdAt := from + table.from
+	// A table whose entries hold another TIFF header overlaps that block. Clearing
+	// the old entry slots would destroy it, so the block is refused.
+	for q := ifdAt; q+4 <= from+table.to; q++ {
+		if string(s.data[q:q+4]) == "II*\x00" {
+			return fmt.Errorf("%w: %s IFD entries overlap another TIFF header; refused", ErrMalformed, what)
+		}
+	}
 	var keep []cr3Ent
 	removed := 0
 	var spans []cr3Span
