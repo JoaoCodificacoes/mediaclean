@@ -155,6 +155,7 @@ func (p *ooxPlan) cleanXMLPart(name string) ([]byte, error) {
 	t.add(true, KindComment, "XML comments", st.comments)
 	t.add(true, KindUnknownBlock, "processing instructions", st.procs)
 	steps := []func(*xmlNode, *ooxTally) error{
+		p.leakRules,
 		p.commonRules,
 		p.wordRules,
 		p.sheetRules,
