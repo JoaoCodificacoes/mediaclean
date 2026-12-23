@@ -34,6 +34,9 @@ jobs:
   codeql:
     # scripts/dependabot-merge.sh requires these names.
     name: codeql (${{ matrix.language }})
+    env:
+      # On a pull request CodeQL reports only the changed lines unless told not to.
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -65,7 +68,6 @@ jobs:
         with:
           output: ${{ runner.temp }}/sarif
       - name: List every finding and fail on high severity
-        # GitHub's own CodeQL check looks only at the lines a pull request changes.
         run: |
           jq -r '.runs[] | ([.tool.driver, .tool.extensions[]?] | map(.rules[]?) | map({(.id): (.properties["security-severity"] // "0")}) | add) as $sev
             | .results[] | "\($sev[.ruleId] // "0")\t\(.ruleId)\t\(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine)\t\(.message.text | split("\n")[0])"' "$RUNNER_TEMP"/sarif/*.sarif | sort -rn | tee "$RUNNER_TEMP/findings"
