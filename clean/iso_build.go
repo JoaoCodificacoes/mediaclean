@@ -1,6 +1,7 @@
 package clean
 
 import (
+	"encoding/binary"
 	"fmt"
 )
 
@@ -117,7 +118,7 @@ func buildMdia(j *job, data []byte, mdia isoBox, offs []uint64) ([]byte, error) 
 		case "elng":
 			payload = append(payload, data[k.start:k.end]...)
 		case "minf":
-			mb, err := buildMinf(j, data, k, offs)
+			mb, err := buildMinf(j, data, k, offs, handlerOf(data, kids))
 			if err != nil {
 				return nil, err
 			}
@@ -131,7 +132,7 @@ func buildMdia(j *job, data []byte, mdia isoBox, offs []uint64) ([]byte, error) 
 
 // buildMinf writes the media information box. Header boxes and data references
 // are kept; the sample table is rebuilt.
-func buildMinf(j *job, data []byte, minf isoBox, offs []uint64) ([]byte, error) {
+func buildMinf(j *job, data []byte, minf isoBox, offs []uint64, handler string) ([]byte, error) {
 	kids, err := parseBoxes(j, data, minf.start+minf.hdr, minf.end, 4)
 	if err != nil {
 		return nil, err
@@ -143,7 +144,7 @@ func buildMinf(j *job, data []byte, minf isoBox, offs []uint64) ([]byte, error) 
 		}
 		switch k.typ {
 		case "stbl":
-			sb, err := buildStbl(j, data, k, offs)
+			sb, err := buildStbl(j, data, k, offs, handler)
 			if err != nil {
 				return nil, err
 			}
@@ -171,7 +172,7 @@ var stblKeep = map[string]bool{
 
 // buildStbl writes the sample table. The chunk offset table (stco or co64) is
 // replaced with the new offsets, keeping its box type and entry width.
-func buildStbl(j *job, data []byte, stbl isoBox, offs []uint64) ([]byte, error) {
+func buildStbl(j *job, data []byte, stbl isoBox, offs []uint64, handler string) ([]byte, error) {
 	kids, err := parseBoxes(j, data, stbl.start+stbl.hdr, stbl.end, 5)
 	if err != nil {
 		return nil, err
@@ -193,7 +194,11 @@ func buildStbl(j *job, data []byte, stbl isoBox, offs []uint64) ([]byte, error) 
 			}
 			payload = appendBox(payload, k.typ, table)
 		case k.typ == "stsd":
-			payload = append(payload, sampleDescriptionBox(j, data, k)...)
+			sd, err := sampleDescriptionBox(j, data, k, handler)
+			if err != nil {
+				return nil, err
+			}
+			payload = append(payload, sd...)
 		case stblKeep[k.typ]:
 			payload = append(payload, data[k.start:k.end]...)
 		default:
@@ -260,27 +265,59 @@ func handlerBox(j *job, data []byte, k isoBox) []byte {
 //   - in an AMR decoder-configuration box (damr) inside an entry, the vendor code
 //     and the decoder version.
 //
-// Entry lengths do not change, so the offset layout does not move.
-func sampleDescriptionBox(j *job, data []byte, k isoBox) []byte {
-	out := append([]byte(nil), data[k.start:k.end]...)
-	count := int(be32(out, k.hdr+4))
-	pos := k.hdr + 8
+// A sound description is rebuilt, because its wave box is parsed by allow-list
+// (see rebuildSoundEntry). Other entries keep their lengths.
+func sampleDescriptionBox(j *job, data []byte, k isoBox, handler string) ([]byte, error) {
+	if k.hdr != 8 {
+		return nil, fmt.Errorf("%w: sample description with a 64-bit size", ErrUnsupported)
+	}
+	if k.end-k.start < 16 {
+		return nil, fmt.Errorf("%w: short stsd", ErrMalformed)
+	}
+	out := append([]byte(nil), data[k.start:k.start+16]...)
+	count := int(be32(data, k.start+12))
+	pos := k.start + 16
 	for n := 0; n < count; n++ {
-		if pos+8 > len(out) {
-			break
+		if err := j.tick(); err != nil {
+			return nil, err
 		}
-		size := int(be32(out, pos))
-		if size < 8 || size > len(out)-pos {
-			break
+		if pos+8 > k.end {
+			return nil, fmt.Errorf("%w: stsd entry runs past the box", ErrMalformed)
 		}
-		entry := out[pos : pos+size]
+		size := int(be32(data, pos))
+		if size < 8 || size > k.end-pos {
+			return nil, fmt.Errorf("%w: stsd entry size is wrong", ErrMalformed)
+		}
+		entry := append([]byte(nil), data[pos:pos+size]...)
 		if len(entry) >= 8+16 {
 			clearVendor(j, entry[8+12:8+16], "sample entry vendor code")
 		}
 		clearAMRVendor(j, entry)
+		if handler == "soun" {
+			rebuilt, err := rebuildSoundEntry(j, entry)
+			if err != nil {
+				return nil, err
+			}
+			entry = rebuilt
+		}
+		out = append(out, entry...)
 		pos += size
 	}
-	return out
+	binary.BigEndian.PutUint32(out[0:4], uint32(len(out)))
+	return out, nil
+}
+
+// handlerOf returns the handler type of a media box's hdlr child, or "".
+func handlerOf(data []byte, mdiaKids []isoBox) string {
+	hdlr, ok := findBox(mdiaKids, "hdlr")
+	if !ok {
+		return ""
+	}
+	hp := hdlr.payload(data)
+	if len(hp) < 12 {
+		return ""
+	}
+	return string(hp[8:12])
 }
 
 // clearVendor zeroes a four-byte vendor field and reports it when it held a value.

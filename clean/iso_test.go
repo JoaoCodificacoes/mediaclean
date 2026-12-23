@@ -178,19 +178,6 @@ func TestMP4LargeUndescribedMediaIsRefused(t *testing.T) {
 	}
 }
 
-func TestMP4QuickTimeVersionOneSoundIsRefused(t *testing.T) {
-	// Sound entry: reserved (6) and data reference index (2) come first, which
-	// fixture adds; the QuickTime sound version follows at entry offset 8. Version
-	// 1 changes sample sizes, so the track is refused.
-	payload := make([]byte, 28)
-	payload[1] = 1 // big-endian uint16 version 1
-	fx := buildMP4("soun", "mp4a", payload, nil, nil)
-	_, err := Clean(context.Background(), fx.file, Options{})
-	if !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("err = %v, want ErrUnsupported", err)
-	}
-}
-
 func TestMP4TruncatedSampleTableIsRefused(t *testing.T) {
 	fx := buildMP4("vide", "avc1", mp4AVCEntry(), nil, nil)
 	cut := fx.file[:len(fx.file)-10]

@@ -35,10 +35,10 @@ MUTATIONS = [
     ("AMR vendor not cleared", "clean/iso_build.go",
      'clearAMRVendor(j, entry)', '_ = entry'),
     ("SVG white space written outside root", "clean/svg.go",
-     '\t\t\treturn nil\n\t\t}\n\t\tif w.skip == 0 {\n\t\t\txml.EscapeText(&w.out, t)',
-     '\t\t}\n\t\tif w.skip == 0 {\n\t\t\txml.EscapeText(&w.out, t)'),
+     '\t\t\treturn nil\n\t\t}\n\t\tif w.skip == 0 {\n\t\t\tw.noteStyleText(t)\n\t\t\txml.EscapeText(&w.out, t)',
+     '\t\t}\n\t\tif w.skip == 0 {\n\t\t\tw.noteStyleText(t)\n\t\t\txml.EscapeText(&w.out, t)'),
     ("SVG title and description kept", "clean/svg.go",
-     'case (t.Name.Local == "title" || t.Name.Local == "desc")', 'case false && (t.Name.Local == "title" || t.Name.Local == "desc")'),
+     'case isSVGName(t.Name, "title") || isSVGName(t.Name, "desc"):', 'case false:'),
     ("chapter reference to picture or sound track not refused", "clean/iso.go",
      'if chapters[t.id] && (t.handler == "vide"', 'if false && chapters[t.id] && (t.handler == "vide"'),
     ("MP4 subtitle track dropped", "clean/iso_track.go",
@@ -57,6 +57,12 @@ MUTATIONS = [
     ("SVG uncleanable embedded image kept", "clean/svg.go",
      'return "", fmt.Errorf("%w: embedded image cannot be cleaned: %v", ErrUnsupported, err)',
      'return v, nil; _ = err'),
+    ("QuickTime v1/v2 compressed audio refused", "clean/iso_track.go",
+     '(v == 1 || v == 2) && pcmSampleEntries[typ]', '(v == 1 || v == 2)'),
+    ("QuickTime v1 PCM not refused", "clean/iso_track.go",
+     '(v == 1 || v == 2) && pcmSampleEntries[typ]', '(v == 1 || v == 2) && false'),
+    ("QuickTime wave children not filtered", "clean/iso_sound.go",
+     'if soundWaveKeep[k.typ] {', 'if true || soundWaveKeep[k.typ] {'),
     ("JPEG ICC profile dropped silently", "clean/jpeg.go",
      'j.keep(KindColorProfile, "APP2 ICC profile (identifying fields scrubbed)", 1)',
      'j.keep(KindColorProfile, "APP2 ICC profile (identifying fields scrubbed)", 1)\n\t\tif len(body) > 0 {\n\t\t\treturn out\n\t\t}'),
@@ -99,7 +105,8 @@ def main():
         shutil.rmtree(base, ignore_errors=True)
     for name, verdict, failed in results:
         print("%-12s %-46s %s" % (verdict, name, ", ".join(failed)))
-    return 0
+    # Only CAUGHT is a pass: a survivor, a stale pattern or a broken build fails the run.
+    return 0 if all(v == "CAUGHT" for _, v, _ in results) else 1
 
 if __name__ == "__main__":
     sys.exit(main())

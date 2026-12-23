@@ -193,8 +193,8 @@ func (t *isoTrack) readSampleEntry(j *job, data []byte, tbl []isoBox) error {
 			// sizes. Such a track is refused rather than guessed at: a wrong size
 			// would drop audio from the output.
 			if t.handler == "soun" && size >= 18 {
-				if v := be16mustOK(sp, pos+16); v == 1 || v == 2 {
-					return fmt.Errorf("%w: QuickTime sound description version %d", ErrUnsupported, v)
+				if v := be16mustOK(sp, pos+16); (v == 1 || v == 2) && pcmSampleEntries[typ] {
+					return fmt.Errorf("%w: QuickTime version %d PCM sound description (sample sizes depend on its fields)", ErrUnsupported, v)
 				}
 			}
 		}
