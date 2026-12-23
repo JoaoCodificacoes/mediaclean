@@ -111,8 +111,12 @@ func (st *jpegState) handleSegment(j *job, out []byte, marker byte, body []byte)
 			return nil, fmt.Errorf("%w: JPEG has more than %d pixels", ErrLimit, j.opts.MaxPixels)
 		}
 		st.sawFrame = true
+		j.keep(KindStructure, "JPEG frame header (needed to decode)", 1)
 		return appendSegment(out, marker, body), nil
 	case marker == 0xC4, marker == 0xDB, marker == 0xDD, marker == 0xDC, marker == 0xC8, marker == 0xCC:
+		// Huffman, quantisation, restart and arithmetic tables are decoder input.
+		// They are kept as they are and listed, so the report matches the output.
+		j.keep(KindStructure, fmt.Sprintf("JPEG decoding table or parameter segment 0x%02X (needed to decode)", marker), 1)
 		return appendSegment(out, marker, body), nil
 	case marker == 0xE0 && st.aviFrame && bytes.HasPrefix(body, []byte("AVI1")):
 		return appendSegment(out, marker, body), nil
@@ -139,8 +143,11 @@ func (st *jpegState) handleSegment(j *job, out []byte, marker byte, body []byte)
 		j.remove(KindUnknownBlock, fmt.Sprintf("APP%d", marker-0xE0), 1)
 		return out, nil
 	}
-	// Any other marker (DNL, restart markers are handled by the scan) is kept.
-	return appendSegment(out, marker, body), nil
+	// Any other marker is not one the decoder needs (the ones it needs are
+	// matched above), so its segment is dropped and listed. Keeping it would copy
+	// bytes the walk never identified, which can carry text.
+	j.remove(KindUnknownBlock, fmt.Sprintf("JPEG segment 0x%02X", marker), 1)
+	return out, nil
 }
 
 // appSegmentJFIF keeps the JFIF header and drops the JFIF extension, which can

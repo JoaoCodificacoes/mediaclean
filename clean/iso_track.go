@@ -173,6 +173,9 @@ func (t *isoTrack) readSampleEntry(j *job, data []byte, tbl []isoBox) error {
 		return fmt.Errorf("%w: short stsd", ErrMalformed)
 	}
 	n := be32(sp, 4)
+	if n == 0 {
+		return fmt.Errorf("%w: track has no sample entry", ErrMalformed)
+	}
 	pos := 8
 	for i := uint32(0); i < n; i++ {
 		if err := j.tick(); err != nil {
