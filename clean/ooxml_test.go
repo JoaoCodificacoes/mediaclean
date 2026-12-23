@@ -976,3 +976,14 @@ func TestOOXMLSplitFieldFragmentIsLeftAlone(t *testing.T) {
 		t.Error("field result was lost")
 	}
 }
+
+// TestOOXMLDefinedNameFreeTextIsRemoved: the comment, description, help, status
+// bar and custom menu of a defined name are free text typed by a person.
+func TestOOXMLDefinedNameFreeTextIsRemoved(t *testing.T) {
+	p, ov := xlsxParts()
+	p.put("xl/workbook.xml", xmlDecl+`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="Pick" comment="FREETEXT7731" description="FREETEXT7731d" help="FREETEXT7731h" statusBar="FREETEXT7731s" customMenu="FREETEXT7731m">Sheet1!$A$1</definedName></definedNames></workbook>`)
+	res := mustClean(t, p.finish(ov), Options{})
+	if bytes.Contains(readPkg(t, res.Data)["xl/workbook.xml"], []byte("FREETEXT7731")) {
+		t.Error("defined name free text survived")
+	}
+}

@@ -61,8 +61,14 @@ func (p *ooxPlan) leakRules(root *xmlNode, t *ooxTally) error {
 				t.add(true, KindHistory, "revision fingerprints (paraId, textId, durableId) removed", 1)
 			}
 		}
-		if e.is(nsS, "definedName") && e.delAttr("", "comment") > 0 {
-			t.add(true, KindUserData, "defined name comments removed", 1)
+		if e.is(nsS, "definedName") {
+			// Free text the author typed for a name: its comment, description,
+			// help text, status bar text and custom menu.
+			for _, a := range []string{"comment", "description", "help", "statusBar", "customMenu"} {
+				if e.delAttr("", a) > 0 {
+					t.add(true, KindUserData, "defined name free text removed ("+a+")", 1)
+				}
+			}
 		}
 		if e.is(nsS, "definedName") {
 			if v, ok := e.attr("", "hidden"); ok && (v == "1" || v == "true") {
