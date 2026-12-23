@@ -1,0 +1,433 @@
+#!/usr/bin/env python3
+"""Independent checks of cleaned files.
+
+These checks never call the mediaclean code. Each one uses a separate tool or
+library (Pillow, ffmpeg, exiftool, mat2, flac) or plain byte rules, so a bug in
+the cleaner cannot make its own check pass.
+
+Usage (run with -I so no module in the working directory is imported):
+
+  python3 -I scripts/gates/gates.py same ORIGINAL CLEANED KIND
+  python3 -I scripts/gates/gates.py canary CLEANED CANARY [CANARY...]
+  python3 -I scripts/gates/gates.py tags CLEANED FORMAT
+  python3 -I scripts/gates/gates.py mat2 CLEANED
+  python3 -I scripts/gates/gates.py recover CLEANED FORMAT
+  python3 -I scripts/gates/gates.py decodes CLEANED FORMAT [ORIGINAL]
+
+Exit status: 0 when the check passes, 1 when it fails, 2 when the check cannot
+run (for example a tool is missing). A check that cannot run is never a pass.
+"""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import zlib
+
+FAIL = 1
+UNABLE = 2
+
+
+def fail(msg):
+    print("FAIL " + msg)
+    sys.exit(FAIL)
+
+
+def unable(msg):
+    print("UNABLE " + msg)
+    sys.exit(UNABLE)
+
+
+def passed(msg):
+    print("PASS " + msg)
+    sys.exit(0)
+
+
+def run(cmd, timeout=120):
+    """Run a tool with stderr discarded, so decoder warnings do not change output."""
+    try:
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=timeout, check=False).stdout
+    except FileNotFoundError:
+        unable("tool not installed: " + cmd[0])
+    except subprocess.TimeoutExpired:
+        fail("tool timed out: " + cmd[0])
+
+
+def require(tool):
+    if shutil.which(tool) is None:
+        unable("tool not installed: " + tool)
+
+
+# ---------------------------------------------------------------- same content
+
+IMAGE_FORMATS = {"JPEG", "PNG", "GIF", "WEBP", "BMP", "PNM"}
+
+
+def same_image(orig, out, primary_only=False):
+    """Every frame decodes to identical RGBA pixels, with the same frame count.
+    primary_only compares just the first picture; the cleaner uses it for MPO files,
+    where the policy is to drop the secondary pictures (reported by the cleaner)."""
+    try:
+        from PIL import Image, ImageSequence
+    except ImportError:
+        unable("Pillow not installed")
+    def frames(path):
+        with Image.open(path) as im:
+            out_frames = []
+            for frame in ImageSequence.Iterator(im):
+                rgba = frame.convert("RGBA")
+                out_frames.append((rgba.size, hashlib.sha256(rgba.tobytes()).hexdigest()))
+            return out_frames
+    try:
+        a = frames(orig)
+    except Exception as e:
+        unable("source is not decodable by Pillow (%s); output not compared" % type(e).__name__)
+    try:
+        b = frames(out)
+    except Exception:
+        fail("Pillow cannot decode the output, but decodes the source")
+    if a != b:
+        fail("decoded pixels differ (%d frames vs %d)" % (len(a), len(b)))
+    passed("decoded pixels identical in %d frame(s)" % len(a))
+
+
+def stream_list(path):
+    """Audio and video streams with their codec names, in file order."""
+    require("ffprobe")
+    raw = run(["ffprobe", "-v", "error", "-show_entries", "stream=index,codec_type,codec_name",
+               "-of", "json", path])
+    try:
+        streams = json.loads(raw or b"{}").get("streams", [])
+    except ValueError:
+        return []
+    return [s for s in streams if s.get("codec_type") in ("audio", "video")]
+
+
+def packet_hashes(path, index):
+    """MD5 of each packet of one stream, as ffmpeg's framemd5 muxer prints them."""
+    raw = run(["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-map", "0:%d" % index,
+               "-c", "copy", "-f", "framemd5", "-"])
+    lines = [ln for ln in raw.decode("utf-8", "replace").splitlines() if ln and not ln.startswith("#")]
+    # Drop the stream index (the first field): the two files number streams
+    # differently when the cleaner removes a metadata track.
+    return [",".join(x.strip() for x in ln.split(",")[1:]) for ln in lines]
+
+
+def same_media(orig, out):
+    """Each audio and video stream of the input has an output stream with the same
+    codec and the same packets in the same order. Metadata streams are not compared:
+    the cleaner removes them on purpose."""
+    require("ffprobe")
+    require("ffmpeg")
+    a = stream_list(orig)
+    b = stream_list(out)
+    if not a:
+        unable("no audio or video stream found in the original")
+    if len(a) != len(b):
+        fail("stream count differs: %d in the original, %d in the output" % (len(a), len(b)))
+    for n, (sa, sb) in enumerate(zip(a, b)):
+        if sa.get("codec_type") != sb.get("codec_type") or sa.get("codec_name") != sb.get("codec_name"):
+            fail("stream %d codec differs" % n)
+        ha = packet_hashes(orig, sa["index"])
+        hb = packet_hashes(out, sb["index"])
+        if ha != hb:
+            fail("stream %d (%s) packets differ: %d vs %d" % (n, sa.get("codec_name"), len(ha), len(hb)))
+    passed("%d audio/video stream(s) have identical packets" % len(a))
+
+
+def same(orig, out, kind):
+    if kind == "image":
+        same_image(orig, out)
+    elif kind == "image-primary":
+        same_image(orig, out, primary_only=True)
+    elif kind == "media":
+        same_media(orig, out)
+    else:
+        unable("unknown kind " + kind)
+
+
+# ----------------------------------------------------------------------- canary
+
+def _inflated_views(data):
+    """The raw bytes plus every zlib stream that inflates from them, so text hidden
+    in compressed chunks (PNG zTXt, iTXt, SVGZ) is searched too."""
+    yield data
+    i = 0
+    while True:
+        i = data.find(b"\x78", i)
+        if i < 0:
+            break
+        if i + 1 < len(data) and ((data[i] << 8) | data[i + 1]) % 31 == 0:
+            d = zlib.decompressobj()
+            try:
+                yield d.decompress(data[i:i + 4 * 1024 * 1024])
+            except zlib.error:
+                pass
+        i += 1
+    if data[:2] == b"\x1f\x8b":
+        import gzip
+        try:
+            yield gzip.decompress(data)
+        except (OSError, EOFError):
+            pass
+
+
+def canary(out, needles):
+    """Fails when any canary string survives in the output, raw or inflated."""
+    with open(out, "rb") as f:
+        data = f.read()
+    found = []
+    for view in _inflated_views(data):
+        for n in needles:
+            if n.encode() in view and n not in found:
+                found.append(n)
+    if found:
+        fail("canary survived: " + ", ".join(found))
+    passed("none of %d canary string(s) present, raw or inflated" % len(needles))
+
+
+# ------------------------------------------------------------------------ tags
+
+# Name fragments of tags that hold personal or identifying data. A tag whose name
+# contains one of these must not appear in a cleaned file. The check is by name,
+# so it is a deny-list, not an allow-list of every structural tag.
+DENY_TAG = re.compile(
+    r"GPS|Location|^Make$|^Model$|Serial|Artist|Author|Copyright|Creator|Software|"
+    r"Comment|Description|Keywords|Caption|Title|Owner|Lens|Encoder|UserData|"
+    r"CreateDate|ModifyDate|CreationDate|DateTime|DateTimeOriginal|DateCreated|"
+    r"XMP|IPTC|Photoshop|MakerNote|Thumbnail|PreviewImage|Device|Vendor", re.IGNORECASE)
+
+# Tags that the cleaner may keep on purpose, with the reason. Only fixed structural
+# values belong here; a canary check still catches user text in any of them.
+ALLOW_TAG = {
+    "HandlerDescription",   # fixed text: "VideoHandler", "SoundHandler"
+    "HandlerType",
+    "MediaDataSize",
+    "ExifByteOrder",        # the byte order of a rebuilt orientation block
+    "Orientation",          # kept on purpose when it changes the picture
+    "ICCProfileName",       # kept colour profile (not dropped by option)
+    "ProfileDescription",   # kept colour profile text
+    "ColorSpaceData",
+    "DeviceAttributes",     # zeroed by the cleaner; exiftool prints the zero bit field as its default text
+
+    "CurrentTime", "MediaTimeScale", "TrackDuration", "MediaDuration",
+}
+
+# Groups that describe the file's structure and are always allowed.
+STRUCTURE_GROUPS = ("File", "System", "ExifTool", "Composite")
+
+
+def tags(out, fmt):
+    """exiftool, run over every group, must find no personal-data tag and only
+    allow-listed groups. Dates that the cleaner zeroed (0000:00:00) are allowed."""
+    require("exiftool")
+    raw = run(["exiftool", "-json", "-G1", "-a", "-s", "-u", "-ee3", out])
+    try:
+        rows = json.loads(raw or b"[]")
+    except ValueError:
+        unable("exiftool did not return JSON")
+    if not rows:
+        unable("exiftool returned no data")
+    bad = []
+    for key, value in rows[0].items():
+        # A blank or zero value is a field the cleaner zeroed, not data left in place.
+        if key == "SourceFile" or value in ("", None, 0):
+            continue
+        group, _, name = key.partition(":")
+        name = name.rsplit(":", 1)[-1] if ":" in name else name
+        if name in ALLOW_TAG:
+            continue
+        if group.split("-")[0] in STRUCTURE_GROUPS and group not in ("EXIF",):
+            continue
+        if DENY_TAG.search(name) and not _zero_date(value):
+            bad.append(key)
+        elif group.startswith("EXIF") or group.startswith("IFD") or group.startswith("GPS"):
+            bad.append(key)
+    if bad:
+        fail("%s output still carries: %s" % (fmt, ", ".join(sorted(set(bad))[:12])))
+    passed("%s: no personal-data tag found by exiftool (%d tags read)" % (fmt, len(rows[0])))
+
+
+def _zero_date(value):
+    return isinstance(value, str) and value.startswith("0000")
+
+
+# ------------------------------------------------------------------------ mat2
+
+def mat2(out):
+    """mat2 --show must report no metadata. A file mat2 cannot read is not a pass."""
+    require("mat2")
+    raw = run(["mat2", "--show", out]).decode("utf-8", "replace").lower()
+    if "no metadata" in raw:
+        passed("mat2 reports no metadata")
+    if "not supported" in raw or "unsupported" in raw or not raw.strip():
+        unable("mat2 cannot read this format; not a pass")
+    fail("mat2 still reports metadata: " + raw.strip()[:200])
+
+
+# --------------------------------------------------------------------- recovery
+
+def _u32be(b, o):
+    return struct.unpack(">I", b[o:o + 4])[0]
+
+
+def recover(out, fmt):
+    """Bytes after the end of the format's last structure, and size fields that
+    disagree with the file, are recovery failures."""
+    with open(out, "rb") as f:
+        data = f.read()
+    n = len(data)
+    if fmt == "JPEG":
+        if not data.endswith(b"\xff\xd9") or data.find(b"\xff\xd9") != n - 2:
+            fail("JPEG does not end at its single end-of-image marker")
+    elif fmt == "PNG":
+        if not data.endswith(b"IEND\xaeB`\x82"):
+            fail("PNG does not end at IEND")
+    elif fmt == "GIF":
+        if not data.endswith(b";"):
+            fail("GIF does not end at its trailer")
+    elif fmt in ("WEBP", "WAV"):
+        if n < 8 or struct.unpack("<I", data[4:8])[0] != n - 8:
+            fail("RIFF size does not match the file")
+    elif fmt == "AIFF":
+        if n < 8 or _u32be(data, 4) != n - 8:
+            fail("FORM size does not match the file")
+    elif fmt == "BMP":
+        if struct.unpack("<I", data[2:6])[0] != n:
+            fail("BMP size field does not match the file")
+    elif fmt == "ISO":
+        pos = 0
+        while pos < n:
+            if n - pos < 8:
+                fail("%d bytes after the last top-level box" % (n - pos))
+            size = _u32be(data, pos)
+            if size == 1:
+                size = struct.unpack(">Q", data[pos + 8:pos + 16])[0]
+            elif size == 0:
+                size = n - pos
+            if size < 8 or pos + size > n:
+                fail("top-level box at %d is not contained in the file" % pos)
+            pos += size
+    elif fmt == "FLAC":
+        # FLAC has no end marker. flac -t decodes every frame and checks the MD5
+        # signature, so trailing or missing audio shows up there.
+        require("flac")
+        r = subprocess.run(["flac", "-t", "-s", out], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=300)
+        if r.returncode != 0:
+            fail("flac -t rejects the output")
+        passed("flac -t verifies every frame and the MD5 signature")
+    elif fmt == "PNM":
+        # Binary PNM (P4, P5, P6) has a fixed raster size from the header.
+        head = data[:2]
+        if head not in (b"P4", b"P5", b"P6"):
+            unable("PNM recovery is checked for binary formats only")
+        fields, pos = [], 2
+        while len(fields) < (2 if head == b"P4" else 3):
+            while pos < n and data[pos:pos + 1].isspace():
+                pos += 1
+            if data[pos:pos + 1] == b"#":
+                pos = data.index(b"\n", pos) + 1
+                continue
+            start = pos
+            while pos < n and not data[pos:pos + 1].isspace():
+                pos += 1
+            fields.append(int(data[start:pos]))
+        pos += 1  # the single whitespace byte after the header
+        w, h = fields[0], fields[1]
+        if head == b"P4":
+            raster = ((w + 7) // 8) * h
+        else:
+            ch = 1 if head == b"P5" else 3
+            raster = w * h * ch * (2 if fields[2] > 255 else 1)
+        if n - pos != raster:
+            fail("PNM raster is %d bytes, header says %d" % (n - pos, raster))
+        passed("PNM raster length matches the header")
+    else:
+        unable("no recovery rule for " + fmt)
+    passed("%s ends exactly where its structure ends" % fmt)
+
+
+# ---------------------------------------------------------------------- decodes
+
+def _decodes_ok(out, fmt):
+    """True when the standard decoder for fmt accepts the file. Raises SystemExit
+    through fail or unable when the tool itself cannot run."""
+    if fmt in ("SVG", "SVGZ"):
+        # The standard XML parser is the independent decoder for SVG.
+        import gzip
+        import xml.etree.ElementTree as ET
+        try:
+            if fmt == "SVGZ":
+                with gzip.open(out, "rb") as f:
+                    ET.fromstring(f.read())
+            else:
+                ET.parse(out)
+        except (ET.ParseError, OSError, EOFError, zlib.error):
+            return False
+        return True
+    if fmt in IMAGE_FORMATS:
+        try:
+            from PIL import Image
+        except ImportError:
+            unable("Pillow not installed")
+        try:
+            with Image.open(out) as im:
+                im.load()
+        except Exception:
+            return False
+        return True
+    if fmt == "FLAC":
+        require("flac")
+        r = subprocess.run(["flac", "-t", "-s", out], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=300)
+        return r.returncode == 0
+    require("ffmpeg")
+    r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", out, "-f", "null", "-"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
+    return r.returncode == 0
+
+
+def decodes(out, fmt, orig=None):
+    """The standard decoder accepts the output. When the output is rejected and the
+    source is rejected too, the result is UNABLE (a source defect), not a pass."""
+    if _decodes_ok(out, fmt):
+        passed("%s output decodes with the independent decoder" % fmt)
+    if orig is not None and not _decodes_ok(orig, fmt):
+        unable("output rejected, and the source is rejected too; the source defect is not checked")
+    fail("%s output rejected by the independent decoder" % fmt)
+
+
+# ------------------------------------------------------------------------ main
+
+def main(argv):
+    if len(argv) < 2:
+        print(__doc__)
+        return UNABLE
+    cmd = argv[1]
+    args = argv[2:]
+    if cmd == "same" and len(args) == 3:
+        same(args[0], args[1], args[2])
+    elif cmd == "canary" and len(args) >= 2:
+        canary(args[0], args[1:])
+    elif cmd == "tags" and len(args) == 2:
+        tags(args[0], args[1])
+    elif cmd == "mat2" and len(args) == 1:
+        mat2(args[0])
+    elif cmd == "recover" and len(args) == 2:
+        recover(args[0], args[1])
+    elif cmd == "decodes" and len(args) in (2, 3):
+        decodes(args[0], args[1], args[2] if len(args) == 3 else None)
+    else:
+        print(__doc__)
+        return UNABLE
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

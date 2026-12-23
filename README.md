@@ -124,3 +124,28 @@ from real devices is not committed.
 ## Licence
 
 MIT. See `LICENSE`.
+
+## Clean package (v0.2.0)
+
+`clean` removes metadata from everyday files and keeps the picture and sound bytes
+unchanged. It uses only the standard library.
+
+```go
+res, err := clean.Clean(ctx, data, clean.Options{})
+// res.Data is the cleaned file; res.Report lists what was removed and kept.
+var refused error // errors.Is(err, clean.ErrUnsupported | ErrMalformed | ErrEncrypted | ErrLimit)
+```
+
+Command line: `mediaclean [--inspect] [--hidden] [--json] [--include-values] [--drop-color-profile] FILE...`
+writes `NAME.cleaned.EXT` next to each input and never overwrites. Exit status: 0 cleaned,
+1 usage or file error, 2 refused.
+
+Supported in v0.2.0: JPEG (including MPO, first picture only), PNG, GIF, WebP, BMP, PNM
+(P2 to P7), SVG and SVGZ, MP4, MOV, M4A, M4V, M4B, 3GP, 3G2, F4V, WAV, AIFF and AIFC
+(listed compression types), FLAC, MP3.
+
+Not supported in v0.2.0: raw ADTS AAC, RAR, Office, PDF, HEIF, AVIF, Matroska, camera
+RAW. Each refusal returns a typed error; nothing is passed through unchecked.
+
+What was tested, what was refused and the known limits: `docs/results/v0.2.0.md`.
+Proof procedure: `.claude/skills/verify-mediaclean/SKILL.md`.

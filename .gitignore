@@ -8,3 +8,6 @@ coverage.out
 
 # Local corpus cache (real files, never committed)
 .corpus/
+
+# Python bytecode
+__pycache__/

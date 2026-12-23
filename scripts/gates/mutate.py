@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Applies one mutation at a time to a scratch copy of the clean package and runs its tests.
+
+A mutation is CAUGHT when at least one test fails, SURVIVED when every test passes.
+Run from anywhere: python3 -I scripts/gates/mutate.py
+"""
+import os, re, shutil, subprocess, sys, tempfile
+
+SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+MUTATIONS = [
+    ("jpeg XMP removal reported but not done", "clean/jpeg.go",
+     'j.remove(KindXMP, "APP1 XMP packet", 1)', 'j.keep(KindXMP, "APP1 XMP packet", 1)'),
+    ("PNG text chunk kept", "clean/png.go",
+     '\t\t\tremovePNGText(j, typ, body)', '\t\t\tout = appendPNGChunk(out, typ, body)'),
+    ("ISO undescribed-media bound removed", "clean/iso.go",
+     'const maxMediaGap = 64', 'const maxMediaGap = 1 << 40'),
+    ("planPayload containment check removed", "clean/iso_layout.go",
+     'if !insideOne(mdats, c) {', 'if false && !insideOne(mdats, c) {'),
+    ("ICC device manufacturer tag kept", "clean/icc.go",
+     '"dmnd": "device manufacturer description",', ''),
+    ("AIFC compression not checked", "clean/aiff.go",
+     '!aifcKnownCompression[comp] {', 'false && !aifcKnownCompression[comp] {'),
+    ("sample entry vendor not cleared", "clean/iso_build.go",
+     'clearVendor(j, entry[8+12:8+16], "sample entry vendor code")', '_ = entry'),
+    ("WAV LIST INFO kept", "clean/wav.go",
+     '\t\t\twavList(j, c.body)', '\t\t\tbody = appendRIFFChunk(body, c.typ, c.body)'),
+    ("MP4 sample bytes altered", "clean/iso.go",
+     'out = append(out, src...)', 'out = append(out, src...)\n\t\t\tif len(out) > 0 {\n\t\t\t\tout[len(out)-1] ^= 1\n\t\t\t}'),
+    ("MP4 creation times not zeroed", "clean/iso_build.go",
+     '\t\tout[i] = 0\n', '\t\tout[i] = out[i]\n'),
+    ("planPayload offset off by one", "clean/iso_layout.go",
+     'rel[i][k] = total\n', 'rel[i][k] = total + 1\n'),
+    ("ICC header not scrubbed", "clean/icc.go",
+     '\tzeroHeader(j, out)\n', '\t_ = out\n'),
+    ("AMR vendor not cleared", "clean/iso_build.go",
+     'clearAMRVendor(j, entry)', '_ = entry'),
+    ("SVG white space written outside root", "clean/svg.go",
+     '\t\t\treturn nil\n\t\t}\n\t\tif w.skip == 0 {\n\t\t\txml.EscapeText(&w.out, t)',
+     '\t\t}\n\t\tif w.skip == 0 {\n\t\t\txml.EscapeText(&w.out, t)'),
+    ("SVG title and description kept", "clean/svg.go",
+     'case (t.Name.Local == "title" || t.Name.Local == "desc")', 'case false && (t.Name.Local == "title" || t.Name.Local == "desc")'),
+    ("JPEG ICC profile dropped silently", "clean/jpeg.go",
+     'j.keep(KindColorProfile, "APP2 ICC profile (identifying fields scrubbed)", 1)',
+     'j.keep(KindColorProfile, "APP2 ICC profile (identifying fields scrubbed)", 1)\n\t\tif len(body) > 0 {\n\t\t\treturn out\n\t\t}'),
+]
+
+def go_test(dst):
+    r = subprocess.run(["go", "test", "-count=1", "./clean"], cwd=dst,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
+    out = r.stdout.decode("utf-8", "replace")
+    failed = sorted(set(re.findall(r"--- FAIL: (\S+)", out)))
+    build_err = "[build failed]" in out or re.search(r"^# ", out, re.M) and r.returncode != 0 and not failed
+    return r.returncode, failed, out
+
+def main():
+    base = tempfile.mkdtemp(prefix="mut-")
+    results = []
+    try:
+        for name, rel, old, new in MUTATIONS:
+            dst = os.path.join(base, "repo")
+            if os.path.exists(dst):
+                shutil.rmtree(dst)
+            shutil.copytree(SRC, dst, ignore=shutil.ignore_patterns(".git", "*.tsv", "docs", "web", "scripts", "fixtures"))
+            path = os.path.join(dst, rel)
+            with open(path) as f:
+                src = f.read()
+            n = src.count(old)
+            if n != 1:
+                results.append((name, "NOT APPLIED (%d matches)" % n, []))
+                continue
+            with open(path, "w") as f:
+                f.write(src.replace(old, new))
+            code, failed, out = go_test(dst)
+            if code != 0 and not failed:
+                results.append((name, "BUILD BROKEN", []))
+            elif failed:
+                results.append((name, "CAUGHT", failed))
+            else:
+                results.append((name, "SURVIVED", []))
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+    for name, verdict, failed in results:
+        print("%-12s %-46s %s" % (verdict, name, ", ".join(failed)))
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -28,6 +28,12 @@ jobs:
           for target in FuzzPhoto FuzzGIF FuzzClip; do
             go test -run='^$' -fuzz="^${target}\$" -fuzztime=30s .
           done
+          go test -run='^$' -fuzz='^FuzzClean$' -fuzztime=30s ./clean
+      - name: gate self-test (bad outputs must fail)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/gates"
+          "$RUNNER_TEMP/gates/bin/pip" install pillow
+          "$RUNNER_TEMP/gates/bin/python" -I scripts/gates/selftest.py
 
   web:
     runs-on: ubuntu-latest

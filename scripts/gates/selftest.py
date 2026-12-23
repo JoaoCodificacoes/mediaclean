@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Feeds deliberately bad outputs to each gate. Every bad output must fail.
+
+Run with: python3 -I scripts/gates/selftest.py  (exit 0 only when every bad case fails
+and the good case passes). Each case is built from a generated file, never from a
+real corpus file, so the self-test runs offline.
+"""
+
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+GATES = os.path.join(HERE, "gates.py")
+sys.path.insert(0, HERE)
+
+
+def gate(*args):
+    r = subprocess.run([sys.executable, "-I", GATES, *args],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+    return r.returncode, r.stdout.decode("utf-8", "replace").strip()
+
+
+def make_png(path, color):
+    from PIL import Image
+    Image.new("RGB", (16, 16), color).save(path, "PNG")
+
+
+def make_jpeg_with_text(path, text):
+    from PIL import Image
+    img = Image.new("RGB", (16, 16), (10, 20, 30))
+    img.save(path, "JPEG", comment=text.encode())
+
+
+def expect(name, want, got):
+    code, out = got
+    ok = code == want
+    print(("ok   " if ok else "BAD  ") + name + ": exit %d (want %d) %s" % (code, want, out.splitlines()[-1] if out else ""))
+    return ok
+
+
+def main():
+    results = []
+    with tempfile.TemporaryDirectory(prefix="mc-selftest-") as d:
+        # Pixels: an identical copy passes; one changed pixel must fail.
+        orig = os.path.join(d, "orig.png")
+        same = os.path.join(d, "same.png")
+        bad = os.path.join(d, "one_pixel.png")
+        make_png(orig, (200, 100, 50))
+        make_png(same, (200, 100, 50))
+        from PIL import Image
+        im = Image.open(orig).convert("RGB")
+        im.putpixel((3, 4), (201, 100, 50))
+        im.save(bad, "PNG")
+        results.append(expect("same: identical PNG", 0, gate("same", orig, same, "image")))
+        results.append(expect("same: one changed pixel", 1, gate("same", orig, bad, "image")))
+
+        # Canary: text left in the output must fail; a clean output must pass.
+        left = os.path.join(d, "left.jpg")
+        clean = os.path.join(d, "clean.jpg")
+        make_jpeg_with_text(left, "CANARY-AUTHOR-7731")
+        make_jpeg_with_text(clean, "")
+        results.append(expect("canary: text left in JPEG comment", 1,
+                              gate("canary", left, "CANARY-AUTHOR-7731")))
+        results.append(expect("canary: text absent", 0,
+                              gate("canary", clean, "CANARY-AUTHOR-7731")))
+
+        # Recovery: bytes after the PNG IEND must fail; a clean PNG must pass.
+        tail = os.path.join(d, "tail.png")
+        with open(orig, "rb") as f, open(tail, "wb") as g:
+            g.write(f.read() + b"HIDDEN-TAIL")
+        results.append(expect("recover: bytes after IEND", 1, gate("recover", tail, "PNG")))
+        results.append(expect("recover: clean PNG", 0, gate("recover", orig, "PNG")))
+
+        # Decodes: a truncated PNG must fail the standard decoder check.
+        trunc = os.path.join(d, "trunc.png")
+        with open(orig, "rb") as f:
+            data = f.read()
+        with open(trunc, "wb") as g:
+            g.write(data[: len(data) // 2])
+        results.append(expect("decodes: truncated PNG", 1, gate("decodes", trunc, "PNG")))
+        results.append(expect("decodes: valid PNG", 0, gate("decodes", orig, "PNG")))
+
+    passed = sum(results)
+    print("selftest: %d of %d cases behaved as required" % (passed, len(results)))
+    return 0 if passed == len(results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

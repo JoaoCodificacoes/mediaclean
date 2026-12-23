@@ -104,7 +104,9 @@ func buildMdia(j *job, data []byte, mdia isoBox, offs []uint64) ([]byte, error) 
 		switch k.typ {
 		case "mdhd":
 			payload = appendBox(payload, "mdhd", zeroTimes(j, k.payload(data), "mdhd"))
-		case "hdlr", "elng":
+		case "hdlr":
+			payload = append(payload, handlerBox(j, data, k)...)
+		case "elng":
 			payload = append(payload, data[k.start:k.end]...)
 		case "minf":
 			mb, err := buildMinf(j, data, k, offs)
@@ -138,7 +140,9 @@ func buildMinf(j *job, data []byte, minf isoBox, offs []uint64) ([]byte, error) 
 				return nil, err
 			}
 			payload = appendBox(payload, "stbl", sb)
-		case "vmhd", "smhd", "hmhd", "nmhd", "gmhd", "dinf", "hdlr":
+		case "hdlr":
+			payload = append(payload, handlerBox(j, data, k)...)
+		case "vmhd", "smhd", "hmhd", "nmhd", "gmhd", "dinf":
 			payload = append(payload, data[k.start:k.end]...)
 		default:
 			j.remove(KindUnknownBlock, "media information child "+k.typ, 1)
@@ -180,6 +184,8 @@ func buildStbl(j *job, data []byte, stbl isoBox, offs []uint64) ([]byte, error) 
 				return nil, err
 			}
 			payload = appendBox(payload, k.typ, table)
+		case k.typ == "stsd":
+			payload = append(payload, sampleDescriptionBox(j, data, k)...)
 		case stblKeep[k.typ]:
 			payload = append(payload, data[k.start:k.end]...)
 		default:
@@ -223,6 +229,80 @@ func rebuildOffsetTable(j *job, k isoBox, data []byte, offs []uint64) ([]byte, e
 // zeroTimes clears the creation and modification times of an mvhd, tkhd or
 // mdhd payload. Version 0 stores them in 32 bits, version 1 in 64 bits. The
 // box keeps its size. It reports the change only when a time was set.
+// handlerBox copies an hdlr box and zeroes its component manufacturer field
+// (the four bytes after the handler type). That field names the muxer or
+// vendor that wrote the track, and no decoder reads it.
+func handlerBox(j *job, data []byte, k isoBox) []byte {
+	out := append([]byte(nil), data[k.start:k.end]...)
+	at := k.hdr + 12
+	if at+4 > len(out) {
+		return out
+	}
+	if out[at]|out[at+1]|out[at+2]|out[at+3] != 0 {
+		j.remove(KindProvenance, "hdlr component manufacturer field", 1)
+	}
+	out[at], out[at+1], out[at+2], out[at+3] = 0, 0, 0, 0
+	return out
+}
+
+// sampleDescriptionBox copies an stsd box and clears the fields that name the
+// encoder or the vendor, which no decoder needs:
+//   - bytes 12..16 of each sample entry's payload, the QuickTime vendor code
+//     (zero in plain ISO files, where those bytes are reserved);
+//   - in an AMR decoder-configuration box (damr) inside an entry, the vendor code
+//     and the decoder version.
+//
+// Entry lengths do not change, so the offset layout does not move.
+func sampleDescriptionBox(j *job, data []byte, k isoBox) []byte {
+	out := append([]byte(nil), data[k.start:k.end]...)
+	count := int(be32(out, k.hdr+4))
+	pos := k.hdr + 8
+	for n := 0; n < count; n++ {
+		if pos+8 > len(out) {
+			break
+		}
+		size := int(be32(out, pos))
+		if size < 8 || size > len(out)-pos {
+			break
+		}
+		entry := out[pos : pos+size]
+		if len(entry) >= 8+16 {
+			clearVendor(j, entry[8+12:8+16], "sample entry vendor code")
+		}
+		clearAMRVendor(j, entry)
+		pos += size
+	}
+	return out
+}
+
+// clearVendor zeroes a four-byte vendor field and reports it when it held a value.
+func clearVendor(j *job, field []byte, what string) {
+	if field[0]|field[1]|field[2]|field[3] != 0 {
+		j.remove(KindProvenance, what, 1)
+	}
+	field[0], field[1], field[2], field[3] = 0, 0, 0, 0
+}
+
+// clearAMRVendor zeroes the vendor code and decoder version of a damr box found
+// inside one sample entry.
+func clearAMRVendor(j *job, entry []byte) {
+	for i := 12; i+4 <= len(entry); i++ {
+		if string(entry[i:i+4]) != "damr" {
+			continue
+		}
+		size := int(be32(entry, i-4))
+		start := i + 4
+		if size < 8+5 || i-4+size > len(entry) {
+			continue
+		}
+		// Payload: vendor (4 bytes), decoder_version (1 byte), then mode fields.
+		if entry[start]|entry[start+1]|entry[start+2]|entry[start+3]|entry[start+4] != 0 {
+			j.remove(KindEncoder, "AMR decoder config encoder vendor code and version", 1)
+		}
+		entry[start], entry[start+1], entry[start+2], entry[start+3], entry[start+4] = 0, 0, 0, 0, 0
+	}
+}
+
 func zeroTimes(j *job, p []byte, name string) []byte {
 	out := append([]byte(nil), p...)
 	if len(out) < 4 {

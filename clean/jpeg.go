@@ -31,7 +31,14 @@ func cleanJPEG(j *job, data []byte) ([]byte, error) {
 		if marker == 0xD9 {
 			out = append(out, 0xFF, 0xD9)
 			if pos < len(data) {
-				j.remove(KindTrailing, "after the end of the JPEG image", len(data)-pos)
+				// An MPO file (multi-picture JPEG) holds a second picture after the
+				// first end-of-image. That picture is dropped and reported as its
+				// own item, so the report does not describe it as stray bytes.
+				if len(data)-pos >= 2 && data[pos] == 0xFF && data[pos+1] == 0xD8 {
+					j.remove(KindUnknownBlock, "second picture after the first JPEG image (MPO)", 1)
+				} else {
+					j.remove(KindTrailing, "after the end of the JPEG image", len(data)-pos)
+				}
 			}
 			break
 		}
@@ -177,8 +184,19 @@ func (st *jpegState) appSegmentICC(j *job, out []byte, marker byte, body []byte)
 			j.remove(KindColorProfile, "APP2 ICC profile (dropped by option)", 1)
 			return out
 		}
-		j.keep(KindColorProfile, "APP2 ICC profile", 1)
-		return appendSegment(out, marker, body)
+		// The header is "ICC_PROFILE\0", the segment number and the segment count.
+		// A profile split over segments is not scrubbed, so it is dropped.
+		if len(body) < 14 || body[12] != 1 || body[13] != 1 {
+			j.remove(KindColorProfile, "APP2 ICC profile split over several segments (dropped)", 1)
+			return out
+		}
+		scrubbed, ok := scrubICC(j, body[14:])
+		if !ok || len(scrubbed)+14+2 > 0xFFFF {
+			j.remove(KindColorProfile, "APP2 ICC profile could not be parsed (dropped)", 1)
+			return out
+		}
+		j.keep(KindColorProfile, "APP2 ICC profile (identifying fields scrubbed)", 1)
+		return appendSegment(out, marker, append(append([]byte(nil), body[:14]...), scrubbed...))
 	case bytes.HasPrefix(body, []byte("MPF\x00")):
 		j.remove(KindStructure, "APP2 MPF index (multi-picture)", 1)
 		return out

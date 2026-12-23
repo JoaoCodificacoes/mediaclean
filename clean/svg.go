@@ -139,6 +139,14 @@ func (w *svgWriter) token(tok xml.Token) error {
 	case xml.EndElement:
 		return w.end(t)
 	case xml.CharData:
+		if w.depth == 0 {
+			// Outside the root element only white space is allowed, and it is
+			// dropped: an escaped newline there would make the file malformed.
+			if len(bytes.TrimSpace(t)) != 0 {
+				return fmt.Errorf("%w: text outside the SVG root element", ErrMalformed)
+			}
+			return nil
+		}
 		if w.skip == 0 {
 			xml.EscapeText(&w.out, t)
 		}
@@ -217,6 +225,10 @@ func (w *svgWriter) removedElement(t xml.StartElement) bool {
 		return true
 	case t.Name.Local == "metadata" && (t.Name.Space == "" || t.Name.Space == svgNamespace):
 		w.j.remove(KindProvenance, "SVG metadata element", 1)
+		return true
+	case (t.Name.Local == "title" || t.Name.Local == "desc") && (t.Name.Space == "" || t.Name.Space == svgNamespace):
+		// Title and description text is not drawn, and can carry names or notes.
+		w.j.remove(KindComment, "SVG "+t.Name.Local+" element", 1)
 		return true
 	case w.editorURL(t.Name.Space):
 		w.j.remove(KindStructure, "SVG editor element "+t.Name.Local, 1)

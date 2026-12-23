@@ -242,3 +242,15 @@ func TestGIFCommentRemovedFramesKept(t *testing.T) {
 func palette4() color.Palette {
 	return color.Palette{color.Black, color.White, color.NRGBA{R: 200, A: 255}, color.NRGBA{B: 200, A: 255}}
 }
+
+func TestJPEGRemovesXMPPacket(t *testing.T) {
+	xmp := []byte("http://ns.adobe.com/xap/1.0/\x00<x:xmpmeta>JANE-XMP-PACKET</x:xmpmeta>")
+	in := insertAfterSOI(encodeJPEG(t), jpegSegment(0xE1, xmp))
+	res := mustClean(t, in, Options{})
+	if bytes.Contains(res.Data, []byte("JANE-XMP-PACKET")) {
+		t.Fatal("XMP packet survived")
+	}
+	if _, ok := findKind(res.Report.Removed, KindXMP); !ok {
+		t.Fatal("XMP packet not reported")
+	}
+}

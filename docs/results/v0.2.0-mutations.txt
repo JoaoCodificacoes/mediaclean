@@ -1,0 +1,19 @@
+Mutation checks for the clean package at the release-ready commit (scripts/gates/mutate.py).
+CAUGHT: at least one test failed. SURVIVED: every test passed (a missing test).
+
+CAUGHT       jpeg XMP removal reported but not done         TestJPEGRemovesXMPPacket
+CAUGHT       PNG text chunk kept                            TestPNGRemovesTextAndTimeKeepsPixels
+CAUGHT       ISO undescribed-media bound removed            TestMP4LargeUndescribedMediaIsRefused
+CAUGHT       planPayload containment check removed          TestPlanPayloadBoundedExhaustive
+CAUGHT       ICC device manufacturer tag kept               TestJPEGScrubsICCIdentityKeepsColourData, TestPNGScrubsICCInsideiCCP
+CAUGHT       AIFC compression not checked                   TestAIFCCompressionNotListedIsRefused
+CAUGHT       sample entry vendor not cleared                TestMP4ClearsSampleEntryVendorCode
+CAUGHT       WAV LIST INFO kept                             TestWAVRemovesInfoListKeepsSamples
+CAUGHT       MP4 sample bytes altered                       TestMP4KeepsSampleBytesAndDropsDates, TestMP4SmallGapInMediaDataIsDropped
+CAUGHT       MP4 creation times not zeroed                  TestMP4KeepsSampleBytesAndDropsDates
+CAUGHT       planPayload offset off by one                  TestPlanPayloadBoundedExhaustive
+CAUGHT       ICC header not scrubbed                        TestJPEGScrubsICCIdentityKeepsColourData
+CAUGHT       AMR vendor not cleared                         TestMP4ClearsAMREncoderVendorAndVersion
+CAUGHT       SVG white space written outside root           TestSVGOutputIsWellFormedWithWhitespaceOutsideRoot
+CAUGHT       SVG title and description kept                 TestSVGRemovesTitleAndDescription
+CAUGHT       JPEG ICC profile dropped silently TestJPEGScrubsICCIdentityKeepsColourData

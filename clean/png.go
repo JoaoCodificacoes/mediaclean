@@ -74,8 +74,13 @@ func cleanPNG(j *job, data []byte) ([]byte, error) {
 				j.remove(KindColorProfile, "iCCP colour profile (dropped by option)", 1)
 				continue
 			}
-			j.keep(KindColorProfile, "iCCP colour profile", 1)
-			out = appendPNGChunk(out, typ, body)
+			scrubbed, ok := scrubPNGProfile(j, body)
+			if !ok {
+				j.remove(KindColorProfile, "iCCP colour profile could not be parsed (dropped)", 1)
+				continue
+			}
+			j.keep(KindColorProfile, "iCCP colour profile (identifying fields scrubbed)", 1)
+			out = appendPNGChunk(out, typ, scrubbed)
 		case "tEXt", "zTXt", "iTXt":
 			removePNGText(j, typ, body)
 		case "tIME":

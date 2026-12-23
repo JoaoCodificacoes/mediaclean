@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# One entry point for the clean package's proof gates.
+#
+#   scripts/verify.sh quick             go vet, gofmt, race tests, gate self-test (no network)
+#   scripts/verify.sh gates             gate self-test only: bad outputs must fail
+#   scripts/verify.sh corpus [format]   clean every file in $MEDIACLEAN_CORPUS and run the gates
+#
+# MEDIACLEAN_CORPUS is a local directory of real files (never committed). Each
+# subdirectory is one format family: ffmpeg-samples/v02, exiftool-src/..., etc.
+# A file the cleaner refuses (exit 2) is listed as a refusal, not a pass.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root"
+cmd="${1:-quick}"
+
+run_quick() {
+  test -z "$(gofmt -l .)" || { gofmt -l .; echo "gofmt: files need formatting"; exit 1; }
+  go vet ./...
+  go test -race -count=1 ./...
+  run_gates
+}
+
+run_gates() {
+  python3 -I scripts/gates/selftest.py
+}
+
+run_corpus() {
+  local filter="${1:-}"
+  : "${MEDIACLEAN_CORPUS:?set MEDIACLEAN_CORPUS to a local corpus directory}"
+  TMP_BIN="$(mktemp -d)"
+  trap 'rm -rf "$TMP_BIN"' EXIT
+  go build -o "$TMP_BIN/mediaclean" ./cmd/mediaclean
+  python3 -I scripts/gates/corpus.py "$MEDIACLEAN_CORPUS" "$TMP_BIN/mediaclean" "$filter"
+}
+
+case "$cmd" in
+  quick) run_quick ;;
+  gates) run_gates ;;
+  corpus) run_corpus "${2:-}" ;;
+  *) echo "usage: scripts/verify.sh quick|gates|corpus [format]"; exit 1 ;;
+esac

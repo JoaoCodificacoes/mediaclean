@@ -53,7 +53,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	status := 0
 	for _, path := range fs.Args() {
-		if err := handleFile(path, opts, *inspect, *asJSON, stdout); err != nil {
+		if err := handleFile(path, opts, *inspect, *asJSON, stdout, stderr); err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n", filepath.Base(path), err)
 			if errors.Is(err, errFile) {
 				status = max(status, 1)
@@ -70,7 +70,7 @@ var errFile = errors.New("file error")
 
 // handleFile cleans one file and prints its report. A refused file returns the
 // clean package's error; the message never contains file contents.
-func handleFile(path string, opts clean.Options, inspect, asJSON bool, stdout io.Writer) error {
+func handleFile(path string, opts clean.Options, inspect, asJSON bool, stdout, stderr io.Writer) error {
 	data, err := readLimited(path)
 	if err != nil {
 		return fmt.Errorf("%w: %v", errFile, err)
@@ -92,7 +92,12 @@ func handleFile(path string, opts clean.Options, inspect, asJSON bool, stdout io
 		if werr != nil {
 			return fmt.Errorf("%w: %v", errFile, werr)
 		}
-		fmt.Fprintf(stdout, "%s -> %s\n", filepath.Base(path), filepath.Base(dst))
+		// With -json the status line goes to stderr so stdout is one JSON document.
+		status := stdout
+		if asJSON {
+			status = stderr
+		}
+		fmt.Fprintf(status, "%s -> %s\n", filepath.Base(path), filepath.Base(dst))
 	}
 	printReport(stdout, filepath.Base(path), rep, asJSON)
 	return nil

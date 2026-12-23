@@ -95,8 +95,13 @@ func cleanWebP(j *job, data []byte) ([]byte, error) {
 				j.remove(KindColorProfile, "ICCP colour profile (dropped by option)", 1)
 				continue
 			}
-			j.keep(KindColorProfile, "ICCP colour profile", 1)
-			body = appendRIFFChunk(body, "ICCP", c.body)
+			scrubbed, ok := scrubICC(j, c.body)
+			if !ok {
+				j.remove(KindColorProfile, "ICCP colour profile could not be parsed (dropped)", 1)
+				continue
+			}
+			j.keep(KindColorProfile, "ICCP colour profile (identifying fields scrubbed)", 1)
+			body = appendRIFFChunk(body, "ICCP", scrubbed)
 		case "EXIF":
 			orient, err := tallyExif(j, stripExifPrefix(c.body), "EXIF chunk")
 			if err != nil {
@@ -163,8 +168,13 @@ func cleanANMF(j *job, payload []byte) ([]byte, error) {
 				j.remove(KindColorProfile, "ANMF ICC profile (dropped by option)", 1)
 				continue
 			}
-			j.keep(KindColorProfile, "ANMF ICC profile", 1)
-			out = appendRIFFChunk(out, s.typ, s.body)
+			scrubbed, ok := scrubICC(j, s.body)
+			if !ok {
+				j.remove(KindColorProfile, "ANMF ICC profile could not be parsed (dropped)", 1)
+				continue
+			}
+			j.keep(KindColorProfile, "ANMF ICC profile (identifying fields scrubbed)", 1)
+			out = appendRIFFChunk(out, s.typ, scrubbed)
 		case "EXIF", "XMP ":
 			j.remove(KindXMP, "ANMF "+s.typ+" chunk", 1)
 		default:

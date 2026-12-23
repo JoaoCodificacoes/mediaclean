@@ -128,14 +128,3 @@ func gifComment(text string) []byte {
 	out = append(out, text...)
 	return append(out, 0)
 }
-
-// wavChunk builds a RIFF chunk with padding to an even length.
-func wavChunk(id string, body []byte) []byte {
-	out := append([]byte(id), 0, 0, 0, 0)
-	binary.LittleEndian.PutUint32(out[4:8], uint32(len(body)))
-	out = append(out, body...)
-	if len(body)%2 == 1 {
-		out = append(out, 0)
-	}
-	return out
-}

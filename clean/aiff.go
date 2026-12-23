@@ -49,6 +49,15 @@ func appendAIFFChunk(out []byte, id string, body []byte) []byte {
 // markers and instruments are copied unchanged. Names, authors, annotations,
 // comments with dates, ID3 tags and application chunks are dropped. Bytes after
 // the FORM are dropped.
+// aifcKnownCompression lists the AIFC compression types accepted in v0.2.0. A
+// type is listed only when a corpus file of that type decodes with ffmpeg and
+// its packets survive cleaning unchanged. Other types are refused.
+var aifcKnownCompression = map[string]bool{
+	"NONE": true, "twos": true, "sowt": true, "raw ": true,
+	"fl32": true, "FL32": true, "ulaw": true, "ULAW": true, "alaw": true, "ALAW": true,
+	"G726": true,
+}
+
 func cleanAIFF(j *job, data []byte) ([]byte, error) {
 	if len(data) < 12 || string(data[0:4]) != "FORM" {
 		return nil, fmt.Errorf("%w: missing FORM header", ErrMalformed)
@@ -71,6 +80,13 @@ func cleanAIFF(j *job, data []byte) ([]byte, error) {
 		switch c.id {
 		case "COMM":
 			sawCommon = true
+			// An AIFC sound in a compression type we do not list cannot be checked
+			// by decoding the output, so it is refused rather than passed through.
+			if form == "AIFC" && len(c.body) >= 22 {
+				if comp := string(c.body[18:22]); !aifcKnownCompression[comp] {
+					return nil, fmt.Errorf("%w: AIFC compression %q", ErrUnsupported, comp)
+				}
+			}
 			body = appendAIFFChunk(body, c.id, c.body)
 		case "SSND":
 			sawSound = true
