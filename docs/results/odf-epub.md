@@ -18,18 +18,17 @@ content is real and the container is generated.
 
 | Format | Inputs | Cleaned | Refused | Content gate |
 |---|---|---|---|---|
-| ODF (ODT, ODS, ODP, ODG, OTT, OTS, OTP, OTG) | 35 | 32 | 3 | 32 PASS, 0 FAIL, 0 NOT CHECKED |
-| EPUB 2 and 3 | 49 | 48 | 1 | 48 PASS, 0 FAIL, 0 NOT CHECKED (content gate); script gate: see "Content gates" |
+| ODF (ODT, ODS, ODP, ODG, OTT, OTS, OTP, OTG) | 35 | 33 | 2 | 33 PASS, 0 FAIL, 0 NOT CHECKED |
+| EPUB 2 and 3 | 49 | 48 | 1 | 48 PASS, 0 FAIL, 0 NOT CHECKED (content gate); 48 PASS (link gate, listed documents); script gate: see "Content gates" |
 
-The 35 ODF inputs come from three test-data packages (odfpy 1.4.1, ezodf 0.3.2, pyexcel-ods3 0.6.1),
-which contain 36 ODF/OT files in total. One input was not run in the gate; the difference is an
-open item below.
+The 35 ODF inputs come from three test-data packages (odfpy 1.4.1, ezodf 0.3.2, pyexcel-ods3 0.6.1).
+In the current run all 35 were run: 33 were cleaned and gated, and 2 were refused by rule (below).
+An earlier pass counted 36 files and ran 35; that count was not repeated in this pass.
 
 ## Refusals and why
 
 | File | Reason |
 |---|---|
-| ODF `api-for-odfpy.odt` | A header or footer field (`text:modification-date`) shows a metadata value that cleaning removes. Refused rather than changing what the page shows. |
 | ODF `emb_spreadsheet.odp` | An object picture in `ObjectReplacements/` is a format this package does not clean. A picture that cannot be cleaned refuses the document. |
 | ODF `nasty.odt` | Its DOCTYPE declares an entity that the content uses. Entities are never expanded, so the reference is malformed. |
 | EPUB `idpf-WCAG.epub` | Two package documents. This cleaner handles one. |
@@ -37,6 +36,10 @@ open item below.
 `idpf-cc-shared-culture.epub` was refused before the merge with main, because it holds a WebM video
 and the EPUB cleaner had no video cleaner for it. After the merge the Matroska and WebM cleaner from
 main cleans the video, and the book passes the content gate.
+
+ODF document-property fields (`text:modification-date` and similar) are no longer a reason to refuse.
+The field is kept with `text:fixed="true"`, so it shows the text it holds, and its stored date value is
+removed. `api-for-odfpy.odt` is cleaned on this basis and its rendering is identical (96 pages).
 
 Refused by rule, not by file: hidden sheets, rows, slides or text under RemoveHiddenContent (the
 corpus has none; speaker notes are kept and listed, as before), encrypted packages, DRM
@@ -125,12 +128,53 @@ corpus has none; speaker notes are kept and listed, as before), encrypted packag
   that keeps string, template and regular expression literals and tells a division from a regular
   expression by the previous token. The cleaned scripts are checked with `node --check` (see the
   script gate). WebVTT captions are kept byte for byte and listed as kept.
-- The OPF guide and the NCX page map take the link policy: a local target is removed and the element
-  kept. The page map itself is kept.
+- The OPF guide takes the link policy: a local target is removed and the element kept. The NCX
+  `pageMap` is not an EPUB 3 element; the vocabulary check (below) removes it as an unknown NCX element.
+- OPF metadata links (`<metadata><link>`, for example to a sidecar metadata file) and the links of an
+  OPF `<collection>` are removed on purpose, because they point at files that can hold the original
+  metadata or an index the publisher did not ask to keep. The package link gate counts them and does
+  not require them to survive.
 - Fonts: kept byte for byte (re-keyed when obfuscated) and listed; their name tables are not cleaned.
 - Refused: `rights.xml`, any encryption other than the IDPF font scheme, two or more package
   documents, a manifest item missing from the archive, a media type this cleaner does not handle, an
   obfuscated font whose key cannot be found.
+
+## Active content
+
+Rule: an element that loads a remote resource or runs a script when the document opens is removed
+and listed, or neutralised and listed. A hyperlink keeps its remote target, because the reader
+follows it. Scripts and macros are kept and listed by default; they are removed
+under RemoveHiddenContent. Every item is listed in the report as Removed or Kept.
+
+| Item | Default | With RemoveHiddenContent | Test |
+|---|---|---|---|
+| ODF Basic and script libraries (`Basic/`, `Scripts/`) | Kept, listed as KindScript ("macro kept") | Removed | `TestODFMacrosKeptAndListedByDefault` |
+| ODF `office:scripts` and `script:event-listener` pointing to a package macro | Kept, listed as KindScript | Removed | `TestODFMacrosKeptAndListedByDefault` |
+| ODF event listener pointing outside the package (for example `dom:load` to a missing macro) | Removed, listed (provenance) | Removed | `TestODFActiveContentRemoved` |
+| ODF DDE links and `office:dde-source` | Removed, listed | Removed | `TestODFActiveContentRemoved` |
+| ODF linked sections (`text:section-source`) and linked sheets (`table:table-source`) to a remote target | Removed, listed | Removed | `TestODFActiveContentRemoved` |
+| ODF OLE objects (`draw:object-ole`) and plugins (`draw:plugin`) to a remote target | Removed, listed | Removed | `TestODFActiveContentRemoved` |
+| ODF remote pictures (`draw:image` to http or https) | Removed, listed; the frame stays | Removed | `TestODFActiveContentRemoved` |
+| ODF form controls with a remote submit target (`form:form`, `form:button`) | Control kept, submit target removed, listed | Same | `TestODFActiveContentRemoved` |
+| ODF hyperlinks (`text:a`) to a remote target | Kept (followed on a click) | Kept | `TestODFActiveContentRemoved` |
+| EPUB inline event handlers (`onclick`, `onload`, ...) | Removed by the vocabulary check, listed | Removed | `TestEPUBActiveContentRemoved` |
+| EPUB remote images, video posters, stylesheets, scripts (`src`, `href`, `poster`) | Removed, listed | Removed | `TestEPUBActiveContentRemoved` |
+| EPUB iframes, objects, base elements | Removed (not in the vocabulary, or a remote target) | Removed | `TestEPUBActiveContentRemoved` |
+| EPUB forms (`action` to a remote target) | Submit target removed, control kept, listed | Same | `TestEPUBActiveContentRemoved` |
+| EPUB `meta http-equiv="refresh"` | Removed, listed (loads another page on open) | Removed | `TestEPUBActiveContentRemoved` |
+| EPUB inline `<script>` elements | Kept, listed as KindScript ("runs when the page opens") | Removed, listed | `TestEPUBActiveContentRemoved`, `TestEPUBInlineScriptRemovedWithRemoveHiddenContent` |
+| EPUB JavaScript members | Kept, listed as KindScript | Refused (removing a member would need every reference rewritten) | `TestEPUBActiveContentRemoved` (listing) |
+| SVG event attributes, `script`, `handler`, `iframe`, `embed`, `object` | Removed by the SVG cleaner, listed (archive family rules) | Same | existing SVG tests |
+
+Not done, and stated plainly: macros and inline scripts that are kept are not analysed. Code in them
+may still contact a server or run when the book or document opens. They are listed as kept so the
+reader sees them. The cleaner does not run or read them beyond the XML and comment rules.
+
+Gate: `scripts/gates/active_content.py ORIGINAL CLEANED` scans the cleaned output for every item
+above that must go (remote targets on non-anchors, form submit targets, meta refresh, inline `on...`
+attributes, DDE elements, listeners to non-package targets). It reports how many the original held.
+Result on this commit: the original EPUB books held remote targets in 26 of 48 books (for example
+16 in one book); the cleaned EPUB books hold none. The ODF corpus holds no such targets.
 
 ## Content gates
 
@@ -153,10 +197,49 @@ EPUB script gate: `scripts/gates/epub_scripts.py ORIGINAL CLEANED`. Each JavaScr
 each script element of an XHTML or SVG content document is checked with `node --check`. A script
 that parsed before and fails after is a FAIL. Exit 0 PASS, 1 FAIL, 3 NOT CHECKED (no node).
 
+EPUB package link gate: `scripts/gates/package_links.py ORIGINAL CLEANED`, for EPUB and ODF. It checks every
+document the package lists (EPUB manifest items and the OPF; the members in `META-INF/manifest.xml` for
+ODF). A reference (`href`, `src`, `data`, `poster`, `xlink:href`, NCX and guide `src`, CSS `url()` and
+`@import`) that resolves to a listed member must still be present, unchanged, in the cleaned document,
+and its target must still exist. The fragment and query are ignored when resolving. Documents the
+package does not list are removed on purpose and are counted, not checked. Exit 0 PASS, 1 FAIL.
+
+Vocabulary: XHTML, OPF and NCX elements and unqualified attributes are checked against allow-lists
+(`clean/epub_vocab.go`: HTML and ARIA names, the SVG names inside XHTML, OPF 3 and NCX from their
+specifications). An unknown unqualified attribute is removed and listed. An unknown XHTML or SVG element
+is unwrapped, so its text and children stay. An unknown OPF or NCX element is removed. Free-text
+attributes that stay (`title`, `alt`, `aria-label`, `placeholder`) are listed as kept. Namespaced
+attributes are not checked by this list; they are handled by the namespace policy.
+
 Known gate exclusion: SVG `title` and `desc` are removed and SVG `style` is minified by the existing
 SVG cleaner. The gate leaves those out of the text comparison, so SVG text is not fully checked.
 
-## Adversarial review (coordinator findings at dce4652)
+## Review of 29e89a3
+
+- Links: a reference was cut at a colon after a fragment or query (`p01.xhtml#xywh=percent:0,0,100,43`).
+  A scheme is now a letter-first run of letters, digits, `+ - .` before the first colon and before any
+  `/ ? #`. The same rule is used for ODF, page map, SMIL, NCX and OPF links (`urlScheme`). Before the
+  fix, `idpf-haruko-ahl.epub` lost 148 links and `idpf-horizontally-scrollable-emakimono.epub` lost 32.
+  Both now pass the package link gate. The old EPUB gate had the same bug in its port, which is why it
+  reported the 32 removals as expected; it is fixed too.
+- Link gate: `scripts/gates/package_links.py` (EPUB and ODF; see "Content gates"). Result on the
+  cleaned outputs: all 48 EPUB books PASS and all 33 cleaned ODF files PASS (including the
+  four template formats), each with a true exit code of 0.
+  SVG pictures inside an EPUB were cut out of the SVG pages (three books failed); the SVG cleaner now
+  keeps a reference to a picture the package holds.
+- Unknown attributes and elements: the vocabulary check (`clean/epub_vocab.go`) replaces the earlier
+  behaviour, which kept unknown unqualified attributes on every element. In the planted deep.epub test
+  file the survivors went from 571 to 0.
+- Sweep: the sweep test injects its markup into every element at every depth (ODF and EPUB), not only
+  the first elements.
+- ODF document-property fields: kept with `text:fixed="true"` instead of refusing the file. A field
+  that lacks the attribute gets it added (an earlier version wrote only to existing attributes and
+  rendered the date empty; the render gate caught it).
+- ODF schema table: the generator missed element names given through a choice, so 35 text-namespace
+  names were removed as undefined, including `text:bookmark-ref`. The generator reads them now.
+- Merge with main: zip64 argument and format list.
+
+## Review of dce4652
 
 Generator and checker: a planted-markup generator and a checker kept outside the repository. Every planted string contains
 `CANARY7731`. Status of each finding:
@@ -169,7 +252,7 @@ Generator and checker: a planted-markup generator and a checker kept outside the
 | `draw:image` to `../../x` | Element removed; reported |
 | Linked sections, OLE links, database ranges, DDE sources, linked templates | Any `xlink:href` on another file is removed; DDE elements removed |
 | `draw:name` | Replaced with generated names, unless referred to (then kept and listed) |
-| `style:display-name` | Kept and listed under Kept, as the finding asked |
+| `style:display-name` | Kept and listed under Kept, as the review asked |
 | `office:scripts` | Kept and listed; removed under RemoveHiddenContent |
 | Unreferenced `Pictures/unused.jpg` | Removed and reported |
 | Hidden sheets, slides and text under RemoveHiddenContent | Refused with ErrUnsupported; never reported as cleaned |
@@ -182,7 +265,7 @@ Generator and checker: a planted-markup generator and a checker kept outside the
 | EPUB shared placeholder identifier | Replaced by a hash of the cleaned book; fonts re-keyed with it |
 | EPUB OPF guide and NCX page map with `file:///` targets | Link policy applied; a local target is removed, the element kept (test `TestEPUBGuideAndPageMapLinksCleaned`) |
 | EPUB JavaScript and inline script comments | Removed by the lexer; cleaned scripts checked with `node --check` (script gate) |
-| EPUB CSS comments in style attributes | Removed (found by the new policy test; was a leak before this round) |
+| EPUB CSS comments in style attributes | Removed (found by the policy test; was a leak before the review) |
 | EPUB conditional comments (`<!--[if ...]>`) | Removed with the other XML comments |
 
 Remaining in the adversarial samples, all kept and listed: the style display name, a user-field
@@ -265,7 +348,7 @@ Hashes are of the files as downloaded. The licence column is what the source pac
   none failed to parse before cleaning either.
 - Mutations (`scripts/gates/mutate.py`): 145 mutations, 145 CAUGHT, 0 SURVIVED, 0 NOT APPLIED,
   0 BUILD BROKEN. The list has this family's entries and the entries main added for the other
-  families. The run found three real gaps this round, each now covered by a test: EPUB script
+  families. The run found three real gaps, each now covered by a test: EPUB script
   comments, an undefined ODF element, and five patterns that no longer matched after refactors.
 - Java build: `cd java && mvn -B verify`: BUILD SUCCESS, 36 tests, 0 failures.
 - Go tests: `go test ./...` passes.
@@ -293,11 +376,16 @@ Hashes are of the files as downloaded. The licence column is what the source pac
 - EPUB links: a root-relative link such as `/wiki/...` is removed, because the cleaner cannot tell a
   website path from a local one. The gate counts these removals.
 - The SVG gate exclusion described above.
+- Vocabulary limits: SVG uses one union attribute list, not a list per element, so an SVG attribute is
+  kept if any SVG element may carry it. SMIL media overlays are not covered by the vocabulary check;
+  only the namespace and link policies apply to them. Unknown XHTML elements are unwrapped rather than
+  refused, so a non-standard wrapper is dropped but its text is kept.
+- ODF schema table: it is generated from the ODF 1.2 RELAX NG schema. Element names given through a
+  choice of names were missing before the review (`text:bookmark-ref` and 34 other text names); the
+  generator now reads them, and the table gained them and lost none.
 - XML: a DTD-based entity beyond the predefined ones refuses the part; a non-UTF-8 declared encoding is
   refused (reported as malformed).
 - Not obtained: LibreOffice core test documents, ODF Toolkit test documents, and Standard Ebooks.
-- One ODF input was not run in the gate; the difference between the 36 files found and the 35 run is
-  not investigated in this pass.
 - mat2 was not run (see above).
 - The CSS cleaner of the archive family was not read; the naming and CSS rules here are this
   branch's own.
