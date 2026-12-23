@@ -62,3 +62,11 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          output: ${{ runner.temp }}/sarif
+      - name: List every finding and fail on high severity
+        # GitHub's own CodeQL check looks only at the lines a pull request changes.
+        run: |
+          jq -r '.runs[] | ([.tool.driver, .tool.extensions[]?] | map(.rules[]?) | map({(.id): (.properties["security-severity"] // "0")}) | add) as $sev
+            | .results[] | "\($sev[.ruleId] // "0")\t\(.ruleId)\t\(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine)\t\(.message.text | split("\n")[0])"' "$RUNNER_TEMP"/sarif/*.sarif | sort -rn | tee "$RUNNER_TEMP/findings"
+          awk -F'\t' '$1 >= 7 { bad = 1 } END { exit bad }' "$RUNNER_TEMP/findings"
