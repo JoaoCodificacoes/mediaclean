@@ -754,6 +754,9 @@ func (p *ooxPlan) partData(name string) ([]byte, error) {
 		p.j.keep(KindStructure, name+": embedded font kept as stored", 1)
 		return part.data, nil
 	}
+	if out, handled, err := cleanMetafilePart(p, name, part.data); handled {
+		return out, err
+	}
 	if imageExtMismatch(name, part.data) {
 		return nil, fmt.Errorf("%w: %s is named as an image but its content is a document", ErrUnsupported, name)
 	}
@@ -942,4 +945,35 @@ func imageExtMismatch(name string, data []byte) bool {
 	}
 	format, err := detect(data, Options{})
 	return err == nil && (format == FormatPDF || format == FormatZIP)
+}
+
+// cleanMetafilePart cleans an EMF or WMF picture whose content really is one.
+// handled is false for any other part, so the general path still refuses it.
+func cleanMetafilePart(p *ooxPlan, name string, data []byte) ([]byte, bool, error) {
+	dot := strings.LastIndexByte(name, '.')
+	if dot < 0 {
+		return nil, false, nil
+	}
+	t := newTally(p.j, name)
+	var out []byte
+	var err error
+	switch strings.ToLower(name[dot+1:]) {
+	case "emf":
+		if !isEMF(data) {
+			return nil, false, nil
+		}
+		out, err = cleanEMF(data, t)
+	case "wmf":
+		if !isWMF(data) {
+			return nil, false, nil
+		}
+		out, err = cleanWMF(data, t)
+	default:
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, true, fmt.Errorf("embedded %s: %w", name, err)
+	}
+	t.flush()
+	return out, true, nil
 }

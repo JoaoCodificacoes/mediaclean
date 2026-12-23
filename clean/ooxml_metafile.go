@@ -1,0 +1,186 @@
+package clean
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+)
+
+// Windows metafiles inside Office packages. A metafile is a list of drawing
+// records. The records that draw text and shapes are kept as they are, because
+// they are what a reader shows. The header description (free text naming the
+// program and file) is cleared. Comment records are dropped, except EMF+ ones,
+// which carry the drawing layer and are kept whole and listed. A bitmap record
+// that embeds a JPEG or PNG stream is refused, since that stream can carry
+// metadata this cleaner does not read.
+
+const (
+	emrHeader       = 1
+	emrEOF          = 14
+	emrComment      = 70
+	emrHeaderBytes  = 88 // minimum EMF header size, with the description fields
+	wmfPlaceable    = 0x9AC6CDD7
+	wmfPlaceableLen = 22
+	wmfEscape       = 0x0626
+)
+
+// emfImageRecords are the EMF record types that carry a bitmap.
+var emfImageRecords = []uint32{76, 77, 78, 79, 80, 81, 114, 116, 117, 118}
+
+// wmfImageRecords are the WMF function codes that carry a DIB bitmap.
+var wmfImageRecords = []uint16{0x0940, 0x0B41, 0x0D33, 0x0F43, 0x0142, 0x0B23, 0x0F09}
+
+// isEMF reports whether data starts with an EMF header.
+func isEMF(data []byte) bool {
+	return len(data) >= emrHeaderBytes && le32(data, 0) == emrHeader && le32(data, 40) == 0x464D4520
+}
+
+// isWMF reports whether data is a placeable WMF or a standard WMF header.
+func isWMF(data []byte) bool {
+	if len(data) >= wmfPlaceableLen && le32(data, 0) == wmfPlaceable {
+		return true
+	}
+	return len(data) >= 18 && (le16(data, 0) == 1 || le16(data, 0) == 2) && le16(data, 2) == 9
+}
+
+// hasEmbeddedJPEGOrPNG reports whether a bitmap record holds a JPEG or PNG
+// stream rather than raw pixels.
+func hasEmbeddedJPEGOrPNG(rec []byte) bool {
+	return bytes.Contains(rec, []byte{0xFF, 0xD8, 0xFF}) || bytes.Contains(rec, []byte("\x89PNG\r\n\x1a\n"))
+}
+
+// cleanEMF returns the EMF with the description cleared and comment records
+// dropped, and reports each change to t.
+func cleanEMF(data []byte, t *ooxTally) ([]byte, error) {
+	out := append([]byte(nil), data...)
+	hsize := int(le32(out, 4))
+	if hsize < emrHeaderBytes || hsize > len(out) {
+		return nil, fmt.Errorf("%w: EMF header size", ErrMalformed)
+	}
+	if nd := le32(out, 60); nd > 0 {
+		off := int(le32(out, 64))
+		end := off + int(nd)*2
+		if off < 88 || end > hsize || end < off {
+			return nil, fmt.Errorf("%w: EMF description outside the header", ErrMalformed)
+		}
+		for i := off; i < end; i++ {
+			out[i] = 0
+		}
+		binary.LittleEndian.PutUint32(out[60:], 0)
+		binary.LittleEndian.PutUint32(out[64:], 0)
+		t.add(true, KindProvenance, "EMF header description cleared", 1)
+	}
+	var b bytes.Buffer
+	b.Write(out[:hsize])
+	pos := hsize
+	for pos < len(out) {
+		if pos+8 > len(out) {
+			return nil, fmt.Errorf("%w: EMF record past the end", ErrMalformed)
+		}
+		typ := le32(out, pos)
+		size := int(le32(out, pos+4))
+		if size < 8 || size%4 != 0 || pos+size > len(out) {
+			return nil, fmt.Errorf("%w: EMF record size %d", ErrMalformed, size)
+		}
+		rec := out[pos : pos+size]
+		pos += size
+		switch {
+		case typ == emrComment:
+			if size >= 16 && string(rec[12:16]) == "EMF+" {
+				b.Write(rec)
+				t.add(false, KindStructure, "EMF+ comment records kept (drawing layer)", 1)
+				break
+			}
+			b.Write([]byte{byte(emrComment), 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0}) // empty comment, same count
+			t.add(true, KindUnknownBlock, "EMF comment record removed", 1)
+		case containsUint32(emfImageRecords, typ) && hasEmbeddedJPEGOrPNG(rec):
+			return nil, fmt.Errorf("%w: EMF bitmap record holds a JPEG or PNG stream", ErrUnsupported)
+		default:
+			b.Write(rec)
+		}
+		if typ == emrEOF {
+			break
+		}
+	}
+	res := b.Bytes()
+	binary.LittleEndian.PutUint32(res[48:], uint32(len(res)))
+	return res, nil
+}
+
+func containsUint32(list []uint32, v uint32) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// cleanWMF returns the WMF without its escape records and with a valid
+// placeable checksum. Escape records carry program-specific data, so they are
+// dropped and reported.
+func cleanWMF(data []byte, t *ooxTally) ([]byte, error) {
+	base := 0
+	var out bytes.Buffer
+	if le32(data, 0) == wmfPlaceable {
+		if len(data) < wmfPlaceableLen {
+			return nil, fmt.Errorf("%w: short placeable WMF header", ErrMalformed)
+		}
+		out.Write(data[:wmfPlaceableLen])
+		base = wmfPlaceableLen
+	}
+	if len(data) < base+18 {
+		return nil, fmt.Errorf("%w: short WMF header", ErrMalformed)
+	}
+	out.Write(data[base : base+18])
+	pos := base + 18
+	for pos < len(data) {
+		if pos+6 > len(data) {
+			return nil, fmt.Errorf("%w: WMF record past the end", ErrMalformed)
+		}
+		words := int(le32(data, pos))
+		if words < 3 || pos+words*2 > len(data) {
+			return nil, fmt.Errorf("%w: WMF record size %d", ErrMalformed, words)
+		}
+		rec := data[pos : pos+words*2]
+		fn := le16(data, pos+4)
+		pos += words * 2
+		switch {
+		case fn == 0: // end of metafile
+			out.Write(rec)
+			return finishWMF(out.Bytes(), base, t)
+		case fn == wmfEscape:
+			t.add(true, KindUnknownBlock, "WMF escape record removed", 1)
+		case containsUint16(wmfImageRecords, fn) && hasEmbeddedJPEGOrPNG(rec):
+			return nil, fmt.Errorf("%w: WMF bitmap record holds a JPEG or PNG stream", ErrUnsupported)
+		default:
+			out.Write(rec)
+		}
+	}
+	return finishWMF(out.Bytes(), base, t)
+}
+
+// finishWMF sets the header's size in words and the placeable checksum.
+func finishWMF(res []byte, base int, t *ooxTally) ([]byte, error) {
+	out := res
+	hdr := base
+	words := (len(out) - hdr) / 2
+	binary.LittleEndian.PutUint32(out[hdr+4:], uint32(words))
+	if base == wmfPlaceableLen {
+		var sum uint16
+		for i := 0; i < 10; i++ {
+			sum ^= le16(out, i*2)
+		}
+		binary.LittleEndian.PutUint16(out[20:], sum)
+	}
+	return out, nil
+}
+
+func containsUint16(list []uint16, v uint16) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
