@@ -158,7 +158,7 @@ SVG cleaner. The gate leaves those out of the text comparison, so SVG text is no
 
 ## Adversarial review (coordinator findings at dce4652)
 
-Generator and checker: `adv/odf/mk.py` and `w.py` in the scratch area. Every planted string contains
+Generator and checker: a planted-markup generator and a checker kept outside the repository. Every planted string contains
 `CANARY7731`. Status of each finding:
 
 | Finding | Status |
@@ -299,8 +299,8 @@ Hashes are of the files as downloaded. The licence column is what the source pac
 - One ODF input was not run in the gate; the difference between the 36 files found and the 35 run is
   not investigated in this pass.
 - mat2 was not run (see above).
-- The CSS cleaner of the archive family (`/home/user/swarm/archives-text`) was not read; the naming
-  and CSS rules here are this branch's own.
+- The CSS cleaner of the archive family was not read; the naming and CSS rules here are this
+  branch's own.
 
 ## Reproduce
 
@@ -309,7 +309,7 @@ go test -count=1 ./clean
 GOMAXPROCS=2 go test -run='^$' -fuzz='^FuzzODFXML$' -fuzztime=60s ./clean
 GOMAXPROCS=2 go test -run='^$' -fuzz='^FuzzODF$' -fuzztime=60s ./clean
 GOMAXPROCS=2 go test -run='^$' -fuzz='^FuzzEPUB$' -fuzztime=60s ./clean
-go build -o /tmp/mediaclean ./cmd/mediaclean && /tmp/mediaclean FILE.odt FILE.epub
+go build -o mediaclean ./cmd/mediaclean && ./mediaclean FILE.odt FILE.epub
 python3 -I scripts/gates/odf_content.py ORIGINAL.odt CLEANED.odt
 python3 -I scripts/gates/epub_content.py ORIGINAL.epub CLEANED.epub
 python3 -I scripts/gates/gen_odf_names.py SCHEMA.rng > clean/odf_schema_names.go && gofmt -w clean/odf_schema_names.go
