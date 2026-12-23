@@ -137,10 +137,15 @@ func indexFrom(b []byte, from int, sub string) int {
 // document, XHTML or SVG. The script text is code; a comment in it carries no
 // content the reader sees.
 func epubCleanScripts(j *job, name string, root *xnode) {
-	root.eachElem(func(e *xnode) {
-		if e.local != "script" {
-			return
+	root.prune(func(e *xnode) bool {
+		if e.kind != xElem || e.local != "script" || e.ns != nsXHTML {
+			return false
 		}
+		if j.opts.RemoveHiddenContent {
+			j.remove(KindScript, name+": inline script (runs when the page opens) removed", 1)
+			return true
+		}
+		j.keep(KindScript, name+": inline script kept (runs when the page opens; listed)", 1)
 		for _, k := range e.kids {
 			if k.kind != xText {
 				continue
@@ -151,5 +156,6 @@ func epubCleanScripts(j *job, name string, root *xnode) {
 				j.remove(KindComment, name+": comments removed from a script", n)
 			}
 		}
+		return false
 	})
 }

@@ -135,7 +135,7 @@ func (lr linkRules) badLink(e *xnode) string {
 			continue
 		}
 		full, ok := linkAllowed(a.value, lr.dir, lr.pkg)
-		if !ok {
+		if !ok || loadsOnOpen(e, a) {
 			if bad == "" {
 				bad = a.name
 			}
@@ -148,6 +148,23 @@ func (lr linkRules) badLink(e *xnode) string {
 	return bad
 }
 
+// loadsOnOpen reports whether a names a remote (http or https) resource that the
+// element fetches when the document is shown, rather than one the reader follows.
+// An anchor is followed only on a click, so its remote target is kept.
+func loadsOnOpen(e *xnode, a xattr) bool {
+	if isAnchor(e) {
+		return false
+	}
+	scheme, ok := urlScheme(a.value)
+	return ok && (scheme == "http" || scheme == "https")
+}
+
+// isAnchor reports whether e is a hyperlink element of the namespaces the
+// policy knows (XHTML a, ODF text:a, SVG a, or an unqualified a).
+func isAnchor(e *xnode) bool {
+	return e.local == "a" && (e.ns == nsXHTML || e.ns == nsText || e.ns == nsSVG || e.ns == "")
+}
+
 // isLinkAttr reports whether a is an attribute that names another file.
 func isLinkAttr(e *xnode, a xattr) bool {
 	switch {
@@ -155,8 +172,27 @@ func isLinkAttr(e *xnode, a xattr) bool {
 		return true
 	case a.ns == "" && (a.local == "href" || a.local == "src" || a.local == "data" || a.local == "poster"):
 		return true
+	case a.ns == "" && a.local == "action" && isFormElement(e):
+		return true
 	}
 	return false
+}
+
+// isFormElement reports whether e is a form container or control: an ODF form
+// element, or an XHTML form element. Its submit target is removed, and the
+// control stays.
+func isFormElement(e *xnode) bool {
+	return e.ns == nsForm || e.ns == nsXHTML && e.local == "form"
+}
+
+// isRefreshMeta reports whether e is an XHTML meta element that reloads or
+// redirects the page (http-equiv="refresh"). It loads another page on open.
+func isRefreshMeta(e *xnode) bool {
+	if e.local != "meta" || (e.ns != nsXHTML && e.ns != "") {
+		return false
+	}
+	v, ok := e.attrVal("", "http-equiv")
+	return ok && strings.EqualFold(strings.TrimSpace(v), "refresh")
 }
 
 // rewrite applies the link policy below n. An anchor (a or text:a) whose target
@@ -168,7 +204,11 @@ func (lr linkRules) rewrite(j *job, part string, n *xnode) []*xnode {
 	if n.kind != xElem {
 		return []*xnode{n}
 	}
-	if n.local == "a" && (n.ns == nsXHTML || n.ns == nsText || n.ns == nsSVG || n.ns == "") {
+	if isRefreshMeta(n) {
+		j.remove(KindProvenance, part+": meta refresh loads another page on open, removed", 1)
+		return nil
+	}
+	if isAnchor(n) {
 		lr.badLink(n) // records the in-package members the anchor refers to
 		n.dropAttrs(func(a xattr) bool {
 			if !isLinkAttr(n, a) {
@@ -180,8 +220,21 @@ func (lr linkRules) rewrite(j *job, part string, n *xnode) []*xnode {
 			j.remove(KindProvenance, part+": link to a local or external file removed (text kept)", 1)
 		})
 	} else if lr.badLink(n) != "" {
-		j.remove(KindProvenance, part+": element "+n.name+" pointing to a local or external file removed", 1)
-		return nil
+		if isFormElement(n) {
+			// A form control keeps its place; only the target it submits to is removed.
+			n.dropAttrs(func(a xattr) bool {
+				if !isLinkAttr(n, a) {
+					return false
+				}
+				_, ok := linkAllowed(a.value, lr.dir, lr.pkg)
+				return !ok || loadsOnOpen(n, a)
+			}, func(a xattr) {
+				j.remove(KindProvenance, part+": form control "+n.name+" submit target removed", 1)
+			})
+		} else {
+			j.remove(KindProvenance, part+": element "+n.name+" loads or points to a local or external file, removed", 1)
+			return nil
+		}
 	}
 	var kids []*xnode
 	for _, c := range n.kids {

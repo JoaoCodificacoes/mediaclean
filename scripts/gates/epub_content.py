@@ -70,6 +70,12 @@ def image_digest(data):
         return None
 
 
+def remote(href):
+    """True when href is an http or https URL."""
+    m = re.match(r"([A-Za-z][A-Za-z0-9+.\-]*):", href.strip())
+    return bool(m) and m.group(1).lower() in ("http", "https")
+
+
 def link_allowed(href, dirname, members):
     """Mirrors the cleaner's link policy (clean/xml_policy.go, linkAllowed).
 
@@ -171,7 +177,10 @@ def main(argv):
         if ta != tb:
             problems.append("text differs in %s" % na)
         # The cleaner removes the targets it does not allow; the rest must match exactly.
-        want = [(tag, href) for tag, href, d in la if link_allowed(href, d, members)]
+        # A remote target is kept only on an anchor, which the reader must follow.
+        # Any other element loads it when the page opens, so the cleaner removes it.
+        want = [(tag, href) for tag, href, d in la
+                if link_allowed(href, d, members) and (tag == "a" or not remote(href))]
         removed_links += len(la) - len(want)
         got = [(tag, href) for tag, href, _ in lb]
         if want != got:

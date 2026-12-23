@@ -286,10 +286,14 @@ func epubContentOut(j *job, m zipMember, mt string, obfuscated bool, oldKey, new
 		mergeMemberReport(j, name, sub.report())
 		return zipOutFor(m, cleaned)
 	case epubIsScriptType(mt):
+		if j.opts.RemoveHiddenContent {
+			return zipOut{}, fmt.Errorf("%w: %s is a script; RemoveHiddenContent cannot remove a script member without rewriting every reference to it, so the book is refused", ErrUnsupported, name)
+		}
 		plain, err := epubInflate(j, m)
 		if err != nil {
 			return zipOut{}, err
 		}
+		j.keep(KindScript, name+": script kept (runs when the book opens; listed)", 1)
 		cleaned, n := stripJSComments(plain)
 		if n > 0 {
 			j.remove(KindComment, name+": comments removed from a script", n)
