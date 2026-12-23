@@ -152,3 +152,22 @@ func TestCLINameForDoubleExtension(t *testing.T) {
 		}
 	}
 }
+
+func TestOutputKeepsInputPermissions(t *testing.T) {
+	dir := t.TempDir()
+	in := filepath.Join(dir, "a.css")
+	if err := os.WriteFile(in, []byte("a{color:red}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dst, err := writeCleaned(in, []byte("a{color:red}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(dst)
+	if err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v, %v; want 0600", st.Mode(), err)
+	}
+	if _, err := readLimited(dir); err == nil {
+		t.Fatal("a directory was read")
+	}
+}

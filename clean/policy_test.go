@@ -326,7 +326,7 @@ func TestEPUBVocabularyInXHTML(t *testing.T) {
 // package holds, and loses a reference to an external file.
 func TestEPUBSVGKeepsPackagePictures(t *testing.T) {
 	files, order := epubTestFiles(t)
-	files["OEBPS/img/pic.svg"] = []byte(`<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="10" height="10"><image xlink:href="pic.png" width="10" height="10"/><image xlink:href="https://example.invalid/x.png" width="1" height="1"/></svg>`)
+	files["OEBPS/img/pic.svg"] = []byte(`<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="10" height="10"><image xlink:href="pic.png" width="10" height="10"/><image xlink:href="https://example.invalid/x.png" width="1" height="1"/><image xlink:href="gone.png" width="1" height="1"/></svg>`)
 	order = append(order, "OEBPS/img/pic.svg")
 	opf := string(files["OEBPS/content.opf"])
 	opf = strings.Replace(opf, "</manifest>", `<item id="pic-svg" href="img/pic.svg" media-type="image/svg+xml"/></manifest>`, 1)
@@ -338,5 +338,8 @@ func TestEPUBSVGKeepsPackagePictures(t *testing.T) {
 	}
 	if strings.Contains(out, "example.invalid") {
 		t.Errorf("SVG kept an external reference: %s", out)
+	}
+	if strings.Contains(out, "gone.png") {
+		t.Errorf("SVG kept a reference to a member the package does not hold: %s", out)
 	}
 }

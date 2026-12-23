@@ -46,6 +46,13 @@ const (
 	FormatZIP     Format = "ZIP"
 	FormatODF     Format = "ODF"
 	FormatEPUB    Format = "EPUB"
+	FormatTorrent Format = "TORRENT"
+	FormatTAR     Format = "TAR"
+	FormatXML     Format = "XML"
+	FormatCSS     Format = "CSS"
+	FormatJP2     Format = "JP2"
+	FormatJ2K     Format = "J2K"
+	FormatJXL     Format = "JPEG XL"
 	FormatPDF     Format = "PDF"
 	FormatMKV     Format = "MKV"
 	FormatMKA     Format = "MKA"
@@ -58,10 +65,6 @@ const (
 	FormatGZIP    Format = "GZIP"
 	FormatTARGZ   Format = "TAR.GZ"
 	FormatAVI     Format = "AVI"
-	FormatTorrent Format = "TORRENT"
-	FormatTAR     Format = "TAR"
-	FormatXML     Format = "XML"
-	FormatCSS     Format = "CSS"
 )
 
 // Kind says what a removed or kept item is. The values are stable: callers may
@@ -184,6 +187,10 @@ func Clean(ctx context.Context, data []byte, opts Options) (Result, error) {
 	}
 	out, err := runFormat(j, data)
 	if err != nil {
+		return Result{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		// A cleaner that did not notice the deadline must not report success after it.
 		return Result{}, err
 	}
 	res := Result{Data: out, Format: format, Report: j.report()}

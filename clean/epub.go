@@ -31,6 +31,9 @@ const (
 type epubCtx struct {
 	id    string
 	names map[string]bool
+	// listed holds the manifest members that the cleaner writes to the book.
+	// An unlisted member is removed, so a reference to it must not be kept.
+	listed map[string]string
 }
 
 // cleanEPUB cleans an EPUB 2 or EPUB 3 package. The package document keeps
@@ -136,6 +139,7 @@ func cleanEPUBPass(j *job, data []byte, id string) ([]byte, error) {
 			}
 		}
 	}
+	ctx.listed = role
 	for full := range role {
 		if _, ok := byName[full]; !ok {
 			return nil, fmt.Errorf("%w: EPUB manifest lists missing member %q", ErrMalformed, full)
@@ -265,7 +269,11 @@ func epubContentOut(j *job, m zipMember, mt string, obfuscated bool, oldKey, new
 		}
 		j.localRef = func(v string) bool {
 			full, ok := linkAllowed(v, path.Dir(name), ctx.names)
-			return ok && full != ""
+			if !ok || full == "" {
+				return false
+			}
+			_, kept := ctx.listed[full]
+			return kept
 		}
 		cleaned, sub, err := cleanEmbedded(j, plain)
 		j.localRef = nil

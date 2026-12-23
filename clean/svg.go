@@ -32,8 +32,10 @@ const (
 	xlinkNamespace = "http://www.w3.org/1999/xlink"
 )
 
-// svgElementsRemoved are elements dropped with their subtree. They run code,
-// embed other content types, or carry text that is not drawn.
+// svgElementsRemoved are elements dropped with their subtree, in lower case. They
+// run code, embed other content types, or carry text that is not drawn. The names
+// are matched without case, because an SVG pasted into an HTML page is read by the
+// HTML parser, where SCRIPT is a script.
 var svgElementsRemoved = map[string]Kind{
 	"script":        KindScript,
 	"handler":       KindScript,
@@ -42,7 +44,39 @@ var svgElementsRemoved = map[string]Kind{
 	"iframe":        KindScript,
 	"embed":         KindScript,
 	"object":        KindScript,
-	"foreignObject": KindStructure,
+	"foreignobject": KindStructure,
+}
+
+// svgElementAllowed reports whether an element can be written: one of the SVG
+// elements that draw or that animate a drawing. An unknown element is not drawn by
+// a browser, and could mean something in the HTML page the picture is pasted into.
+func svgElementAllowed(local string) bool {
+	switch local {
+	case "style", "animateColor", "cursor", "color-profile", "tref", "altGlyph", "altGlyphDef",
+		"altGlyphItem", "glyphRef", "font", "font-face", "font-face-src", "font-face-uri",
+		"font-face-format", "font-face-name", "glyph", "missing-glyph", "hkern", "vkern":
+		return true
+	}
+	return svgElementNames[local]
+}
+
+// svgAnimationUnsafe reports whether an element animates an attribute that this
+// cleaner checks or removes. The animation would set it after the check: a link
+// can become a script, and an image can load from a server.
+func svgAnimationUnsafe(t xml.StartElement) bool {
+	if !strings.HasPrefix(t.Name.Local, "animate") {
+		return false
+	}
+	for _, a := range t.Attr {
+		if a.Name.Local != "attributeName" {
+			continue
+		}
+		name := strings.TrimSpace(a.Value)
+		if name != "class" && !svgAttributeAllowed[name] && !svgCSSProperty[name] {
+			return true
+		}
+	}
+	return false
 }
 
 // cleanSVG rewrites an SVG document from its XML tokens. Comments and processing
@@ -63,6 +97,9 @@ func cleanSVG(j *job, data []byte) ([]byte, error) {
 	allVars := true
 	var names map[string]bool
 	for round := 0; round < svgVarRounds; round++ {
+		if err := j.ctx.Err(); err != nil {
+			return nil, err
+		}
 		trial := newJob(j.ctx, j.opts, j.format)
 		trial.localRef = j.localRef
 		w := &svgWriter{j: trial, dec: xml.NewDecoder(bytes.NewReader(data)), allVars: allVars, vars: names}
@@ -323,7 +360,7 @@ func (w *svgWriter) end(t xml.EndElement) error {
 // dropped as a whole; nothing of it goes through unfiltered.
 func (w *svgWriter) writeStyleSheet(css []byte) {
 	env := w.newCSSEnv()
-	sheet, err := cssSheet(string(css), env)
+	sheet, err := cssSheetChecked(string(css), env)
 	if err != nil {
 		w.j.remove(KindUnknownBlock, "SVG style element is malformed CSS (dropped)", 1)
 		return
@@ -352,8 +389,16 @@ func (w *svgWriter) removedElement(t xml.StartElement) bool {
 		w.j.remove(KindUnknownBlock, "SVG element in another namespace", 1)
 		return true
 	}
-	if kind, ok := svgElementsRemoved[t.Name.Local]; ok && (t.Name.Space == "" || t.Name.Space == svgNamespace) {
+	if kind, ok := svgElementsRemoved[asciiLower(t.Name.Local)]; ok {
 		w.j.remove(kind, "SVG element "+t.Name.Local, 1)
+		return true
+	}
+	if !svgElementAllowed(t.Name.Local) {
+		w.j.remove(KindUnknownBlock, "SVG element that is not in the allow-list", 1)
+		return true
+	}
+	if svgAnimationUnsafe(t) {
+		w.j.remove(KindScript, "SVG animation of a link or another attribute that is not drawn", 1)
 		return true
 	}
 	return false

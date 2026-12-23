@@ -210,5 +210,3 @@ code: no failure.
 - A bit flip inside a NAL unit can turn an SEI into a slice (kept), so NAL-internal
   canaries are exempt from the bit-flip check.
 - `mat2` cannot load its parsers in this environment, so it is not an independent check.
-- Attribution: the brief asked for "Claude Opus 5.6" in commit trailers. The work was
-  done by Claude Haiku 5.5, and the trailer says that.

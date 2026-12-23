@@ -39,7 +39,7 @@ func (e *cssEnv) valueOK(v string) bool {
 // standaloneRefOK reports whether one reference target of a standalone sheet may
 // be kept, and lists the http and https ones.
 func (e *cssEnv) standaloneRefOK(t string) bool {
-	t = strings.TrimSpace(t)
+	t = cssTrim(t)
 	lower := asciiLower(t)
 	switch {
 	case t == "" || t[0] == '#':
@@ -144,7 +144,7 @@ func cssImportTarget(prelude string) string {
 // target is not kept, because the imported sheet would not be cleaned.
 func (e *cssEnv) importOK(prelude string) bool {
 	t := cssImportTarget(prelude)
-	if t == "" || strings.HasPrefix(asciiLower(strings.TrimSpace(t)), "data:") {
+	if t == "" || strings.HasPrefix(asciiLower(cssTrim(t)), "data:") {
 		return false
 	}
 	return e.standaloneRefOK(t)
