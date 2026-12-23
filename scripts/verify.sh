@@ -29,6 +29,7 @@ run_gates() {
   python3 -I scripts/gates/gzip.py --selftest
   python3 -I scripts/gates/xml.py --selftest
   python3 -I scripts/gates/css.py --selftest
+  python3 -I scripts/gates/zip.py --selftest
 }
 
 run_planted() {
