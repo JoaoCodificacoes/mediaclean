@@ -93,3 +93,82 @@ func TestODFHiddenContentRefusedOrKept(t *testing.T) {
 		t.Errorf("hidden sheet not listed as kept: %+v", res.Report.Kept)
 	}
 }
+
+// An EPUB content document with local links, a local link relation, a CSS
+// comment in a style attribute and in a style element, and data-* attributes
+// keeps its text and loses those. The manifest identifiers are generated, and
+// the spine refers to them.
+func TestEPUBLinksStylesAndIDsCleaned(t *testing.T) {
+	files, order := epubTestFiles(t)
+	chap := string(files["OEBPS/text/chap1.xhtml"])
+	const oldBody = `<body><p>Spine text <a href="../text/chap1.xhtml#x">link</a>`
+	if !strings.Contains(chap, oldBody) {
+		t.Fatal("fixture body changed")
+	}
+	chap = strings.Replace(chap, oldBody, `<body>`+
+		`<p>Spine text <a href="file:///home/`+canary+`-filelink">local</a> `+
+		`<a href="../text/chap1.xhtml#x">link</a>`+
+		`<link rel="x" href="file:///`+canary+`-linkrel"/>`+
+		`<p style="color:red /* `+canary+`-style */" data-x="`+canary+`-data">styled</p>`+
+		`<style>/* `+canary+`-stylecss */ p{color:red}</style>`, 1)
+	files["OEBPS/text/chap1.xhtml"] = []byte(chap)
+
+	opf := string(files["OEBPS/content.opf"])
+	for _, pair := range [][2]string{{`<item id="c1" href`, `<item id="` + canary + `-mid" href`}, {`idref="c1"`, `idref="` + canary + `-mid"`}} {
+		if !strings.Contains(opf, pair[0]) {
+			t.Fatalf("fixture OPF lacks %q", pair[0])
+		}
+		opf = strings.Replace(opf, pair[0], pair[1], 1)
+	}
+	files["OEBPS/content.opf"] = []byte(opf)
+
+	members := unzipAll(t, mustClean(t, epubPackage(t, files, order), Options{}).Data)
+	out := string(members["OEBPS/text/chap1.xhtml"])
+	for _, bad := range []string{canary + "-filelink", canary + "-linkrel", canary + "-style", canary + "-data", canary + "-stylecss", "file:///"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("chapter still holds %q", bad)
+		}
+	}
+	if !strings.Contains(out, "Spine text") || !strings.Contains(out, ">local<") || !strings.Contains(out, ">styled<") {
+		t.Errorf("text of the chapter was lost: %s", out)
+	}
+	cleanOPF := string(members["OEBPS/content.opf"])
+	if strings.Contains(cleanOPF, canary+"-mid") {
+		t.Errorf("manifest identifier was not renamed")
+	}
+	if !strings.Contains(cleanOPF, `idref="item`) {
+		t.Errorf("spine no longer refers to a generated manifest identifier")
+	}
+}
+
+// An unreferenced picture is removed and reported. A display name of a style is
+// kept, and listed as kept, because the cleaner keeps style display names.
+func TestODFUnreferencedPictureAndKeptDisplayName(t *testing.T) {
+	files, order := odfTestFiles(t, odtMIME)
+	files["META-INF/manifest.xml"] = []byte(strings.Replace(odfManifestXML, "</manifest:manifest>",
+		`<manifest:file-entry manifest:full-path="Pictures/unused.png" manifest:media-type="image/png"/></manifest:manifest>`, 1))
+	files["Pictures/unused.png"] = tinyPNGWithText(t, canary+"-unused")
+	order = append(order, "Pictures/unused.png")
+	files["styles.xml"] = []byte(strings.Replace(odfStylesXML, `<style:default-style style:family="paragraph"/>`,
+		`<style:default-style style:family="paragraph"/><style:style style:name="P9" style:family="paragraph" style:display-name="`+canary+`-disp"/>`, 1))
+	res := mustClean(t, odfPackage(t, files, order, false), Options{})
+	for name := range unzipAll(t, res.Data) {
+		if name == "Pictures/unused.png" {
+			t.Errorf("unreferenced picture was kept")
+		}
+	}
+	removed := false
+	for _, f := range res.Report.Removed {
+		removed = removed || strings.Contains(f.Location, "unreferenced picture")
+	}
+	if !removed {
+		t.Errorf("unreferenced picture not reported as removed")
+	}
+	kept := false
+	for _, f := range res.Report.Kept {
+		kept = kept || strings.Contains(f.Location, "style display name kept")
+	}
+	if !kept {
+		t.Errorf("style display name not listed as kept")
+	}
+}

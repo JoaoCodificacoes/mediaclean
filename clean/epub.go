@@ -638,7 +638,11 @@ func epubCleanStyles(j *job, name string, root *xnode, lr linkRules) {
 		}
 		for i := range e.attrs {
 			if e.attrs[i].ns == "" && e.attrs[i].local == "style" {
-				out, _ := cssLinkPolicy(j, name, []byte(e.attrs[i].value), lr)
+				cleaned, n := stripCSSComments([]byte(e.attrs[i].value))
+				if n > 0 {
+					j.remove(KindComment, fmt.Sprintf("CSS comments in a style attribute of %s (%d)", name, n), n)
+				}
+				out, _ := cssLinkPolicy(j, name, cleaned, lr)
 				e.attrs[i].value = string(out)
 			}
 		}
