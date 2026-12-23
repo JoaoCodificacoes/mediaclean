@@ -1,8 +1,11 @@
 package clean
 
 import (
+	"bytes"
+	"compress/zlib"
 	"encoding/binary"
 	"fmt"
+	"io"
 )
 
 // PSD and PSB cleaner (Adobe Photoshop File Formats). The file is read section
@@ -700,9 +703,17 @@ func cleanPSDImage(j *job, data []byte, h psdHeader) ([]byte, error) {
 			return nil, fmt.Errorf("%w: merged image rows run past the end of the file", ErrMalformed)
 		}
 		size = tableEnd + int(sum)
-	case 2, 3: // ZIP, with or without prediction: no length of its own
-		j.keep(KindStructure, "merged image is ZIP-compressed: copied to the end of the file, length not checked", 1)
-		return data, nil
+	case 2, 3: // ZIP, with or without prediction: the stream ends where inflating ends
+		size, err := psdZipEnd(j, data[2:], h)
+		if err != nil {
+			return nil, err
+		}
+		size += 2
+		if trailing := len(data) - size; trailing > 0 {
+			j.remove(KindTrailing, "bytes after the ZIP-compressed merged image", trailing)
+		}
+		j.keep(KindStructure, "merged image data copied unchanged (ZIP stream)", 1)
+		return data[:size], nil
 	default:
 		return nil, fmt.Errorf("%w: merged image compression %d", ErrUnsupported, comp)
 	}
@@ -779,4 +790,31 @@ func psdPascalText(field []byte) string {
 		n = len(field) - 1
 	}
 	return string(field[1 : 1+n])
+}
+
+// psdZipEnd inflates the zlib stream at the start of b and returns its length in
+// bytes. The decoded size is known from the header (prediction does not change
+// it), so the stream is read to that size and then to its end, which includes
+// the checksum. The decoder reads one byte at a time from the reader, so the
+// bytes it did not use are the ones after the stream. Decoded bytes are counted
+// against the job's decompression budget and not stored.
+func psdZipEnd(j *job, b []byte, h psdHeader) (int, error) {
+	rowBits := h.width * h.depth
+	row := (rowBits + 7) / 8
+	total := row * h.height * h.channels
+	if err := j.addDecompressed(int64(total)); err != nil {
+		return 0, err
+	}
+	br := bytes.NewReader(b)
+	zr, err := zlib.NewReader(br)
+	if err != nil {
+		return 0, fmt.Errorf("%w: merged image ZIP stream: %v", ErrMalformed, err)
+	}
+	if _, err := io.CopyN(io.Discard, zr, int64(total)); err != nil {
+		return 0, fmt.Errorf("%w: merged image ZIP stream is shorter than the image", ErrMalformed)
+	}
+	if _, err := io.Copy(io.Discard, zr); err != nil {
+		return 0, fmt.Errorf("%w: merged image ZIP stream does not end cleanly", ErrMalformed)
+	}
+	return len(b) - br.Len(), nil
 }

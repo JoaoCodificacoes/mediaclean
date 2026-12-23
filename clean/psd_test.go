@@ -2,6 +2,7 @@ package clean
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -385,5 +386,39 @@ func TestPSDResourceNamesEmptied(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("clipping path text not listed as kept: %+v", cleaned.Report.Kept)
+	}
+}
+
+// psdZipMerged returns a ZIP-compressed merged image (compression 2) of the
+// 2x2 RGB test picture, followed by junk bytes.
+func psdZipMerged(junk []byte) []byte {
+	var raw bytes.Buffer
+	for c := 0; c < 3; c++ {
+		raw.Write([]byte{byte(10 + c), byte(20 + c), byte(30 + c), byte(40 + c)})
+	}
+	var z bytes.Buffer
+	w := zlib.NewWriter(&z)
+	w.Write(raw.Bytes())
+	w.Close()
+	out := append([]byte{0, 2}, z.Bytes()...)
+	return append(out, junk...)
+}
+
+// TestPSDZipMergedImageEndFound checks that the end of a ZIP-compressed merged
+// image is found by inflating it, and bytes after the stream are removed and
+// reported.
+func TestPSDZipMergedImageEndFound(t *testing.T) {
+	junk := []byte(strings.Repeat("J", 20))
+	data := buildPSD(psdSpec{merged: psdZipMerged(junk)})
+	res := mustClean(t, data, Options{})
+	if bytes.Contains(res.Data, junk) {
+		t.Fatal("bytes after the ZIP stream survive")
+	}
+	if countKind(res.Report.Removed, KindTrailing) < len(junk) {
+		t.Fatalf("bytes after the ZIP stream not reported: %+v", res.Report.Removed)
+	}
+	again := mustClean(t, res.Data, Options{})
+	if !bytes.Equal(again.Data, res.Data) || len(again.Report.Removed) != 0 {
+		t.Fatal("cleaned ZIP image is not stable on a second clean")
 	}
 }
