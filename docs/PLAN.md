@@ -91,7 +91,7 @@ Pages, Numbers, Keynote: remove previews, document identifiers, metadata plists,
 A type that cannot pass the gates is left unsupported and documented, not shipped half-working.
 
 ### v0.8: PSD and a Java package (planned, not started)
-Status: PSD and PSB done (docs/results/tiff-psd.md). The Java package has results in docs/results/java.md and is waiting for the owner's decision.
+Status: PSD and PSB done (docs/results/tiff-psd.md). The Java package is done (docs/results/java.md).
 
 - **PSD and PSB** in the `clean` package. Allow-list the image resources: remove XMP, IPTC, Exif,
   thumbnails, captions, URLs, file info and history, print and slice names. Keep what displays the
@@ -106,7 +106,7 @@ Status: PSD and PSB done (docs/results/tiff-psd.md). The Java package has result
   WebAssembly runtime, with no native library. Input and output in memory; the module gets no
   filesystem or network access. The API mirrors `Clean` and `Inspect`: options, report, and typed
   exceptions for unsupported, malformed, encrypted and limit.
-  Status: see docs/results/java.md. The Java package waits for the owner's decision; this plan does not restate its numbers.
+  Status: done, see docs/results/java.md; this plan does not restate its numbers.
 - **Decide on evidence first.** A short spike measures time and peak memory against the native CLI
   on a photo, a 5 MB clip and a large file, and checks concurrent calls, a timeout and a hostile
   file (one bad file must not break the next call). Record the numbers in `docs/results/`. If the

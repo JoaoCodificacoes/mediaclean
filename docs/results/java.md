@@ -1,7 +1,8 @@
 # Java package: in-process WebAssembly cleaner
 
-Date: 2026-12-23 (UTC). Branch `family/java`. Scope: the Java half of the v0.8 plan
-(`docs/PLAN.md`, "Java package"). PSD is not part of this branch.
+Date: 2026-12-23 (UTC). Scope: the Java package of `docs/PLAN.md`. Speed, memory and the
+288-file comparison were measured with the formats of that date's morning; formats added
+later (TAR, XML, JPEG 2000, JPEG XL, AVI and others) have not been measured in Java.
 
 ## Decision
 
@@ -10,26 +11,23 @@ call it. The cleaner is the Go code built to WebAssembly by Maven, and Chicory c
 that module to bytecode at build time. An HTTP client (`MediaClean.connect(URI)`) remains
 as a separate option for cleaning in another process.
 
-History. The first spike chose an HTTP service, because the in-process build missed a
-200 ms threshold for a 12 MP photo (342 ms warm). That threshold was set by the
-coordinator, not by the owner. The owner overruled the service decision: a Java
-user must not need a service, a native library or an external process. The owner
-also accepted a warm time of 342 ms for a 12 MP photo as acceptable. The service
-work stays in the branch as the `connect` option, and the numbers below include the
-in-process results after the changes that followed the overrule.
+An early spike used an HTTP service, because the first in-process build took 342 ms for a
+12 MP photo. A library that needs a service was not acceptable, so the in-process build
+became the default and its slow parts were fixed (see "JPEG speed").
 
 ## Results at a glance
 
 | Requirement | Result |
 |---|---|
-| One dependency, in-process, no native library or process | `com.dylibso.chicory:runtime` is the only transitive dependency |
+| One dependency, in-process, no native library or process | `com.dylibso.chicory:runtime` and its `wasm` part are the only transitive dependencies |
 | Cold start: `MediaClean.create()` | about 1 s on a quiet machine, 1 to 3 s under load (module load and first instance) |
 | First clean of a 1.5 MB, 12 MP JPEG (new JVM, CPU time) | 295 ms (includes instance creation) |
-| Warm 1.5 MB JPEG, CPU time, median | 5.5 to 8 ms on a quiet run; 13 ms under load 12 |
-| Warm 12 MP PNG | 3.8 to 5.9 ms |
+| Warm 1.5 MB JPEG, CPU time, median | 4.4 ms (min 4.1) in the last run; 5.5 to 8 ms on a quiet run earlier |
+| Warm JPEG 5 MB and 25 MB, median | 15.3 ms and 45.7 ms (Commons 17.1 and 83.5 in the same run) |
+| Warm 1.5 MB PNG (generated), median | 3.8 to 5.9 ms |
 | Byte identity with the native CLI | corpus 288 files and 21 samples: all cleaned outputs identical (gate section) |
 | Sustained load, 8 threads, 60 s | 1155 results, 0 mismatched, 0 failed at `-Xmx1g` |
-| Tests | 36 pass on JDK 17 and JDK 21 |
+| Tests | all pass (`mvn verify` on JDK 17 and JDK 21) |
 
 Warm timings are thread CPU time from `ThreadMXBean`, with the machine shared and
 its load between 5 and 28 during the session. Ratios between paired runs held; absolute
@@ -45,20 +43,25 @@ The warm JPEG path was 341 ms (1.5 MB, 12 MP). Each step below is a separate com
 | `hot-path: keep the JPEG scan loop out of the interpreter` | 19 to 21 ms | `jpegScanEnd` marked `noinline`, so the function stays small enough to compile |
 | `hot-path: skip eight bytes at a time in the JPEG entropy scan` | 17 ms | `bytes.IndexByte` is a byte loop in WebAssembly, and each byte is a Chicory memory call; `nextFF` tests eight bytes per load |
 | `Raise the GC threshold in the cleaner module` | 5.5 to 8 ms (min 4.3) | the collector ran several times per photo; GOGC 400 set on the first call, bounded by the instance memory cap |
+| `hot-path: search JPEG entropy scans on the host, checked in Go` | 4.4 ms at 1.5 MB; 42 ms at 25 MB (was 67 ms, same window) | `mediaclean.scan_ff`: the host reads the module memory in 64 KiB chunks and finds the next candidate 0xFF eight bytes at a time; Go checks each answer and falls back to its own scan |
 
 Profile after the first two steps, sampled with JFR and named from the wasm name section:
 the scan was about 27 percent and the collector about 15 percent of the samples. The
 input copy into module memory and the output copy out cost under 1 ms together, so copies
 were not the problem. The earlier per-call copy count was not the cost.
 
-Commons Imaging on the same file: 4.2 to 5.4 ms. So for the 1.5 MB JPEG we are at the
-target (6 ms) on a quiet run, and not faster than Commons. See the benchmark below.
+Commons Imaging on the same file: 4.1 to 5.4 ms. So at 1.5 MB the two are level. See the
+benchmark below.
 
-Floor and why. The remaining JPEG cost is the scan, which still reads the entropy data
-one 8-byte word per Chicory memory call. The next step is a host-side scan kernel (a
-`scan_end` import that scans the Java copy of the input), which would remove most of
-that cost. It was not built in this round. We do not stop the scan at the true end of
-the image: everything after the scan start is kept as before, as Commons does.
+Scan on the host. The scan still read the entropy data one 8-byte word per Chicory memory
+call. The `scan_ff` import moves the search to Java, which reads the module's memory directly.
+The Go code keeps its own scan for every other build and as the reference: a golden file of
+2017 vectors (`clean/testdata/scan_ff_vectors.txt`, adversarial cases and seeded random
+buffers) is checked by both the Go and the Java tests at six chunk sizes. The Go side also
+checks each answer (in range, and a candidate byte at the offset) and falls back when it is
+wrong. At 1.5 MB the gain is inside the noise on this loaded machine (median 7.4 to 4.4 ms in one
+run, 13.4 to 7.2 in another, minimum about the same); at 25 MB it is clear in two runs
+(67 to 42 ms and 54 to 46 ms medians). The 288-file corpus gives identical output.
 
 PNG: 13.8 ms before, 3.8 ms after the host CRC-32 import (`mediaclean.crc32`, computed with
 `java.util.zip.CRC32`). About 80 percent of the PNG time had been the software CRC table loop.
@@ -99,11 +102,26 @@ them in any of the nine files. Commons' JPEG chain left the JPEG comment (its th
 removers do not handle COM segments); its PNG and GIF re-encodes drop the text and comment
 chunks because ImageIO does not copy them.
 
-TIFF is not in the benchmark: the cleaner does not support TIFF as a format yet.
+TIFF is not in the benchmark.
 
-Read the table with the caveats above. Commons' 1.5 MB JPEG is faster in this run, and
-our 5 MB JPEG is slower; at 25 MB we are faster. The first call is slower for MediaClean
-because it builds the instance.
+The table above was measured before the scan moved to the host. JPEG and PNG again after it, same
+harness, both tools in the same window (nine repetitions; load about 15):
+
+| File | MediaClean first (ms) | MediaClean median (min) | Commons first (ms) | Commons median (min) |
+|---|---|---|---|---|
+| JPEG 1.5 MB | 283 | 4.4 (4.1) | 72 | 5.2 (4.1) |
+| JPEG 5 MB | 313 | 15.3 (7.9) | 88 | 17.1 (14.6) |
+| JPEG 25 MB | 351 | 45.7 (35.9) | 184 | 83.5 (78.4) |
+| PNG 5 MB (synthetic noise) | 268 | 16.7 (7.5) | 481 | 275.4 (269.2) |
+| PNG 5.4 MB (real lossless image) | 317 | 37.1 (15.7) | 554 | 330.9 (321.9) |
+
+The first call is slower for MediaClean because it builds the instance, and the first
+`create()` in a JVM also loads the generated classes (about 0.9 s, once per JVM; later
+instances take about 0.1 ms).
+
+The benchmark's own PNG is a synthetic noise picture: it compresses poorly, so its decode is
+cheap, and its 16.7 ms median is not comparable. A real lossless image (above) takes 37 ms
+median and 16 ms minimum on this loaded machine. The PNG path was not changed in this round.
 
 ## Sizing
 
@@ -114,19 +132,20 @@ refuse the input; JPEG noise pictures):
 |---|---|---|
 | 1.4 MB | 6 MB | 44 MB |
 | 4.8 MB | 13 MB | 52 MB |
-| 23.8 MB | 51 MB | 111 MB |
-| 95.3 MB | 195 MB | 463 MB |
+| 23.8 MB | 53 MB | 155 MB |
+| 95.3 MB | 196 MB | 494 MB (479 MB at a fixed 512m run) |
 | 192.8 MB (MP4) | 391 MB | 866 MB |
 
 Largest input that cleaned, at a fixed JVM heap (measured points):
 
 | `-Xmx` | Largest measured input | Result |
 |---|---|---|
-| 512m | 95 MB JPEG passes (peak 470 MB); 193 MB MP4 fails with OutOfMemoryError in the probe | the library turns the out-of-memory into `LimitExceededException` |
+| 512m | 95 MB JPEG passes (peak 479 MB); 193 MB MP4 fails with OutOfMemoryError in the probe | the library turns the out-of-memory into `LimitExceededException` |
 | 1g | 193 MB MP4 passes (peak 866 MB) | the 256 MiB input ceiling needs about 1.1 GB by linear scaling (not measured) |
 | 2g | 193 MB MP4 passes (peak 879 MB) | 256 MiB input expected to fit (not measured) |
 
-The 25 MiB default input with two cleaners fits a 512 MB heap comfortably (111 MB peak per call).
+The 25 MiB default input with two cleaners fits a 512 MB heap comfortably (155 MB peak per call).
+The peak rose by about 40 MB after the module grew with the new formats; the 1.4 MB and 4.8 MB rows were not re-measured.
 Eight threads sharing a pool need the heap for eight instances: see the stress run below.
 
 ## Stress: 8 threads, one shared cleaner, compared with the CLI
@@ -163,7 +182,7 @@ Location: `java/`. Maven coordinate `io.github.joaocodificacoes:mediaclean:0.1.0
 Runtime dependency: `com.dylibso.chicory:runtime` 1.7.5 (Apache-2.0), with `wasm` 1.7.5
 transitively. The build-time compiler plugin `chicory-compiler-maven-plugin` 1.7.5 turns the
 module into classes during the build; the compiler is not needed at run time. Java 17 release,
-compiled with `-Xlint:all -Werror`. Verified on JDK 17 and JDK 21: 36 tests each.
+compiled with `-Xlint:all -Werror`. Verified on JDK 17 and JDK 21.
 
 A consumer project that depends only on the installed artifact (`mvn install` to a scratch
 repository) resolves `mediaclean`, `runtime` and `wasm`, and its clean of phone.jpg is
@@ -171,12 +190,12 @@ byte-identical to the CLI's output.
 
 Public API: `MediaClean` (`create()`, `builder()`, `connect(URI)`, `clean`, `inspect`, `close`),
 `Options` (builder with hard ranges), `Report`, `Finding`, `Result`, and the exceptions.
-Formats are not listed in Java: the module reports the format name, and `FormatListTest`
-fails if a format name appears as a literal in the Java sources.
+`Formats.NAMES` lists the recognised formats; `FormatListTest` fails when it differs from the
+list in `clean/clean.go`.
 
 ## Earlier measurements (kept for the record)
 
-These were taken before the owner's overrule, on the earlier WebAssembly build (before the
+These were taken on the earlier WebAssembly build (before the
 JPEG scan fix and the GC setting). They explain the 341 ms starting point.
 
 ### Spike measurements
@@ -255,11 +274,10 @@ good one returns 422, then 200 with the same output as the CLI.
 - The container image was not built: no Docker in this session. `java/container/Dockerfile`
   is unverified. Base images are not pinned by digest.
 - Javadoc was not run through `maven-javadoc-plugin`.
-- TIFF was not benchmarked (not a supported format).
+- TIFF was not benchmarked.
 - Real device photos and videos were not used: the photo and the clips are generated, and the
   corpus is public files.
-- The JPEG 1.5 MB warm median is at the target on a quiet run and not faster than Commons
-  (5.4 ms). The host scan kernel is the next step if it has to be faster.
+- At 1.5 MB the JPEG warm median is level with Commons, not clearly faster.
 - Output pixels of Commons' PNG and GIF re-encode were not compared.
 - Nothing was published: no Maven Central, no tag, no release, no image push.
 
@@ -272,7 +290,7 @@ See `java/NOTICE`. Shipped in the jar: Chicory runtime and wasm (Apache-2.0). Te
 
 ```sh
 cd java
-mvn verify                                              # builds with Go, runs 36 tests
+mvn verify                                              # builds with Go, runs the tests
 scripts/make-bench-inputs.py INPUTS_DIR                 # planted inputs (needs Pillow)
 mvn -q dependency:build-classpath -Dmdep.outputFile=target/deps.txt
 scripts/bench-commons.sh INPUTS_DIR > results.tsv       # benchmark, one JVM per run

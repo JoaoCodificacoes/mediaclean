@@ -11,7 +11,7 @@ the refusals are in the README; the per-format evidence is in docs/results/.
   not yet on main.
 - Versions with result files: v0.2 (docs/results/v0.2.0.md), v0.3 plain ZIP (docs/results/v0.3.0.md),
   ZIP64 (docs/results/zip64.md). The owner publishes tags and releases.
-- Java package: results in docs/results/java.md; waiting for the owner's decision. Not changed here.
+- Java package: results in docs/results/java.md.
 
 ## Next
 

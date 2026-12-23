@@ -17,9 +17,16 @@ final class ClassCodeSize {
 
     /** Length in bytes of the Code attribute of {@code method} in the class at {@code resource}. */
     static Optional<Integer> codeLength(String resource, String method) throws IOException {
+        Integer size = codeLengths(resource).get(method);
+        return Optional.ofNullable(size);
+    }
+
+    /** Code attribute length of every method with code in the class at {@code resource}; empty if absent. */
+    static java.util.Map<String, Integer> codeLengths(String resource) throws IOException {
+        java.util.Map<String, Integer> out = new java.util.HashMap<>();
         try (InputStream in = ClassCodeSize.class.getClassLoader().getResourceAsStream(resource)) {
             if (in == null) {
-                return Optional.empty();
+                return out;
             }
             ByteBuffer b = ByteBuffer.wrap(in.readAllBytes());
             b.position(8);
@@ -66,11 +73,11 @@ final class ClassCodeSize {
                     }
                     b.position(next);
                 }
-                if (name.equals(method) && codeLen >= 0) {
-                    return Optional.of(codeLen);
+                if (codeLen >= 0) {
+                    out.put(name, codeLen);
                 }
             }
-            return Optional.empty();
+            return out;
         }
     }
 
