@@ -1,5 +1,6 @@
 N	http://schemas.microsoft.com/office/2006/metadata/contentType	contentTypeSchema
 N	http://schemas.microsoft.com/office/2006/metadata/properties	properties
+N	http://schemas.microsoft.com/office/drawing/2008/diagram	dataModelExt
 N	http://schemas.microsoft.com/office/drawing/2010/main	useLocalDpi
 N	http://schemas.microsoft.com/office/drawing/2014/main	rowId
 N	http://schemas.microsoft.com/office/drawing/2016/SVG/main	svgBlip
@@ -10,6 +11,7 @@ N	http://schemas.microsoft.com/office/word/2010/wordml	defaultImageDpi
 N	http://schemas.microsoft.com/office/word/2012/wordml	chartTrackingRefBased
 N	http://schemas.microsoft.com/office/word/2016/wordml/cid	commentId commentsIds
 N	http://schemas.microsoft.com/sharepoint/v3/contenttype/forms	Display FormTemplates New
+U	http://schemas.microsoft.com/office/drawing/2008/diagram	keep	SmartArt link to its drawing cache (dsp:dataModelExt relId); hand-written, not checked against the MS-ODRAWXML page
 U	http://schemas.microsoft.com/office/mac/excel/2008/main	drop	Mac platform markers (ArchID, PLV); not needed to render
 U	{05A4C25C-085E-4340-85A3-A5531E510DB2}	keep	
 U	{0D108BD9-81ED-4DB2-BD59-A6C34878D82A}	keep	

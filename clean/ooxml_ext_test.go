@@ -151,3 +151,15 @@ func TestOOXMLRelationshipIDNameKept(t *testing.T) {
 		}
 	}
 }
+
+// The SmartArt link from a diagram's data model to its drawing cache is kept:
+// without it the diagram is laid out again and its text wraps differently.
+func TestSmartArtDataModelLinkKept(t *testing.T) {
+	const uri = "http://schemas.microsoft.com/office/drawing/2008/diagram"
+	if !ooxExt().keep[uri] {
+		t.Error("SmartArt link extension is not kept")
+	}
+	if !ooxExtNameKept(uri, "dataModelExt") {
+		t.Error("dataModelExt is not kept")
+	}
+}
