@@ -11,10 +11,10 @@ macros.
 
 | Set | Source | Licence | Files | Cleaned | Refused | Gate pass | Gate fail |
 |---|---|---|---|---|---|---|---|
-| govdocs DOCX | govdocs1 research corpus, Word files | public research corpus | 163 | 148 | 15 | see gate | see gate |
+| govdocs DOCX | govdocs1 research corpus, Word files | public research corpus | 163 | 148 | 15 | 148 | 0 |
 | govdocs XLSX | govdocs1 research corpus, Excel files | public research corpus | 37 | 27 | 10 | 27 | 0 |
-| python-docx test files | python-docx 1.2.0 sdist (PyPI) | MIT | 45 | 44 | 1 | see gate | see gate |
-| python-pptx test files | python-pptx 1.0.2 sdist (PyPI) | MIT | 67 (64 PPTX, 3 PPTM) | 64 | 3 | see gate | see gate |
+| python-docx test files | python-docx 1.2.0 sdist (PyPI) | MIT | 45 | 44 | 1 | 44 | 0 |
+| python-pptx test files | python-pptx 1.0.2 sdist (PyPI) | MIT | 67 (64 PPTX, 3 PPTM) | 64 | 3 | 64 | 0 |
 
 SHA-256 of the sdist archives: python-docx 1.2.0
 `7bc9d7b7d8a69c9c02ca09216118c86552704edc23bac179283f2e38f86220ce`,
@@ -35,6 +35,17 @@ brief. Each one must be absent from the output. Relationships and
 `[Content_Types].xml` are checked for consistency on every output.
 
 ## Refusals and reasons
+
+Breakdown of the 15 + 10 + 1 + 3 real refusals:
+
+- DOCX (15): 6 embedded EMF or WMF pictures (no known signature), 6 OLE
+  `oleObject` parts, 2 pictures linked to an external file, 1 file with no
+  known signature.
+- XLSX (10): 5 data connections (`tableSingleCells` with `connectionId`),
+  2 legacy OLE compound files, 1 `oleObject` part, 1 `queryTable` part.
+- python-docx (1): picture linked to an external local file.
+- python-pptx (3): embedded EMF (no known signature), a picture-named EMF
+  that holds a PDF, and an unknown package relationship type.
 
 Real files (all sets):
 
@@ -71,6 +82,10 @@ its cleaned copy:
 
 Exit 2 means not checked and never counts as a pass.
 
+Final content gate, all sets, on the final HEAD (before the last
+documentation commit): every cleaned file that was not refused passes
+package, tags, text (LibreOffice text and pixels) and cells.
+
 Gate failures found and fixed on this branch:
 
 - Mac Excel and Mac Office namespaces and `docProps/app.xml` Application and
@@ -81,6 +96,9 @@ Gate failures found and fixed on this branch:
   one Word page count changed.
 - Cached SmartArt shapes (`dsp` namespace) were dropped, so SmartArt text
   disappeared from a deck.
+- After merging main (PDF support), an EMF picture that held a PDF trailer
+  was cleaned as a PDF and lost the EMF records. Picture-named parts that
+  hold a document are now refused.
 
 Elements with no namespace are dropped and listed. The root is kept, because a
 VML drawing's root `<xml>` has no namespace.
