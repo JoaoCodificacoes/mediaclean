@@ -72,6 +72,14 @@ func TestARWKeepsDecodingEntries(t *testing.T) {
 			t.Errorf("raw IFD lost tag %#x", tag)
 		}
 	}
+	exif := int(binary.LittleEndian.Uint32(res.Data[arwEntry(res.Data, ifd0, 0x8769)+8:]))
+	mk := int(binary.LittleEndian.Uint32(res.Data[arwEntry(res.Data, exif, 0x927c)+8:]))
+	if arwEntry(res.Data, mk, 0xb001) < 0 {
+		t.Error("maker note lost the model ID 0xb001")
+	}
+	if arwEntry(res.Data, mk, 0x0010) >= 0 {
+		t.Error("maker note kept the private text tag 0x0010")
+	}
 	if arwEntry(res.Data, raw, 0x7f00) >= 0 {
 		t.Error("raw IFD kept the private string tag 0x7f00")
 	}
@@ -82,13 +90,13 @@ func TestARWKeepsDecodingEntries(t *testing.T) {
 	}
 }
 
-func TestARWSR2KeepsOnlyWhiteBalance(t *testing.T) {
+func TestARWSR2KeepsNumericOnly(t *testing.T) {
 	data, lay := arwGenerate("DSC-HX95")
 	res := cr2Clean(t, data)
 	off, n := arwSR2Window(t, res.Data, lay)
 	tags := arwSR2Tags(t, res.Data, off, n)
-	if len(tags) != 1 || tags[0] != 0x7313 {
-		t.Fatalf("SR2 tags after cleaning = %#v, want only 0x7313", tags)
+	if len(tags) != 2 || tags[0] != 0x7310 || tags[1] != 0x7313 {
+		t.Fatalf("SR2 tags after cleaning = %#v, want numeric 0x7310 and 0x7313", tags)
 	}
 }
 
@@ -149,5 +157,39 @@ func TestARWMutationsDoNotPanic(t *testing.T) {
 		m := append([]byte(nil), data...)
 		m[i] ^= 0xff
 		_, _ = Clean(t.Context(), m, Options{})
+	}
+}
+
+// TestARWTiledRawIsKeptByteExact checks that a tiled, compression 7 raw IFD keeps
+// its tile bytes unchanged, keeps compression 7 and the tile arrays, and zeroes
+// the canary in the gap.
+func TestARWTiledRawIsKeptByteExact(t *testing.T) {
+	data, lay := arwGenerateTiled("ILCE-7M4")
+	if !bytes.Contains(data, []byte(canary+"-gap")) {
+		t.Fatal("tiled file has no gap canary; the test would prove nothing")
+	}
+	res := cr2Clean(t, data)
+	if bytes.Contains(res.Data, []byte(canary)) {
+		t.Fatal("gap canary survived cleaning")
+	}
+	if !bytes.Contains(res.Data, bytes.Repeat([]byte{0xa7}, 96)) || !bytes.Contains(res.Data, bytes.Repeat([]byte{0x3c}, 96)) {
+		t.Fatal("tile bytes were changed or removed")
+	}
+	raw := lay.raw
+	if got := cr2Find(res.Data, raw, 0x0103); got != 7 {
+		t.Fatalf("compression after cleaning = %d, want 7", got)
+	}
+	if arwEntry(res.Data, raw, 0x0144) < 0 || arwEntry(res.Data, raw, 0x0145) < 0 {
+		t.Fatal("tile arrays were dropped")
+	}
+}
+
+// TestARWTileWithoutArrayIsRefused checks that a tile tag whose array has the
+// wrong type is refused rather than cleaned.
+func TestARWTileWithoutArrayIsRefused(t *testing.T) {
+	data, lay := arwGenerateTiled("ILCE-7M4")
+	binary.LittleEndian.PutUint16(data[arwEntry(data, lay.raw, 0x0144)+2:], 2) // ASCII
+	if _, err := Clean(t.Context(), data, Options{}); err == nil {
+		t.Fatal("tile array of the wrong type was accepted")
 	}
 }

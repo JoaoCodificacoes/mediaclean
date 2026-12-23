@@ -24,6 +24,7 @@ var arwBodies = keySet([]string{
 	"DSC-HX95", "DSC-RX100M7", "DSLR-A700", "DSLR-A900",
 	"ILCE-6000", "ILCE-6300", "ILCE-6400", "ILCE-6600", "ILCE-7C", "ILCE-7M2",
 	"ILCE-7M3", "ILCE-7RM2", "ILCE-7RM3", "ILCE-7RM4", "ILCE-7SM3", "ILCE-9",
+	"ILCE-1", "ILCE-6700", "ILCE-7M4", "ILCE-7RM5",
 })
 
 // arwIFD0Keep are the IFD0 tags kept: the make and model, orientation, the image
@@ -204,7 +205,7 @@ func (c *cr2Cleaner) arwRaw(keep0 []cr2Entry) error {
 	}
 	var keep []cr2Entry
 	for _, e := range ents {
-		if arwSubKeep[e.tag] {
+		if arwSubKeep[e.tag] || (arwNumericRaw[e.tag] && arwRawNumericOK(e)) {
 			keep = append(keep, e)
 		}
 	}
@@ -215,13 +216,15 @@ func (c *cr2Cleaner) arwRaw(keep0 []cr2Entry) error {
 	}
 	strip, ok := c.findTag(keep, 0x0111)
 	count, okc := c.findTag(keep, 0x0117)
+	// Tiles win when present: some Alpha bodies also carry one strip entry that
+	// does not cover the tiles, and claiming only that strip would zero the pixels.
 	switch {
-	case ok && okc:
-		if err := c.claim(cr2Span{from: int(strip), to: int(uint64(strip) + uint64(count))}, "raw strip"); err != nil {
-			return err
-		}
 	case arwHasTiles(keep):
 		if err := c.arwTiles(keep); err != nil {
+			return err
+		}
+	case ok && okc:
+		if err := c.claim(cr2Span{from: int(strip), to: int(uint64(strip) + uint64(count))}, "raw strip"); err != nil {
 			return err
 		}
 	default:
@@ -255,12 +258,79 @@ func (c *cr2Cleaner) arwExif(keep0 []cr2Entry) error {
 			keep = append(keep, e)
 		}
 	}
-	// The maker-note pointer is kept but its value (the maker-note bytes) is not
-	// claimed, so the sweep zeroes the maker note.
 	if n := len(ents) - len(keep); n > 0 {
 		c.j.remove(KindDates, fmt.Sprintf("Exif IFD: %d tags zeroed (dates, lens, serial and camera settings)", n), n)
 	}
-	return c.writeTable(off, nextPos, keep, 0)
+	if err := c.writeTable(off, nextPos, keep, 0); err != nil {
+		return err
+	}
+	for _, e := range keep {
+		if e.tag == 0x927c {
+			return c.arwMaker(int(e.val))
+		}
+	}
+	return nil
+}
+
+// arwMakerKeep is the Sony maker-note entry kept: 0xb001, the body's model ID
+// (a short code, not a serial number). The bisection on ILCE-7M4 found it to be
+// the only maker-note tag LibRaw needs for the raw visible area.
+var arwMakerKeep = keySet([]uint16{0xb001})
+
+// arwMaker keeps the maker-note table (and the model ID entry in it) and zeroes the
+// rest of the maker note. A "SONY DSC" header is skipped if present.
+func (c *cr2Cleaner) arwMaker(mp int) error {
+	ifd := mp
+	if mp >= 0 && mp+12 <= len(c.out) && string(c.out[mp:mp+8]) == "SONY DSC" {
+		ifd = mp + 12
+	}
+	ents, nextPos, err := c.entries(ifd)
+	if err != nil {
+		return err
+	}
+	var keep []cr2Entry
+	for _, e := range ents {
+		if arwMakerKeep[e.tag] && arwNumericOK(e) {
+			keep = append(keep, e)
+		}
+	}
+	if n := len(ents) - len(keep); n > 0 {
+		c.j.remove(KindDevice, fmt.Sprintf("Sony maker note: %d tags zeroed (lens, shutter count, serial and settings); the model ID is kept", n), n)
+	}
+	c.j.keep(KindDevice, "Sony model ID (maker note tag 0xb001) kept: a body code LibRaw reads", len(keep))
+	return c.writeTable(ifd, nextPos, keep, 0)
+}
+
+// arwNumericRaw are raw-IFD numbers the converters read: the raw file type and
+// format (0x7000, 0x7001, 0x7011, 0x7020), the raw image size and crop (0x7038,
+// 0x74c7, 0x74c8, 0xc61f, 0xc620), the CFA pattern (0x828d, 0x828e), 0x7316, and
+// the lens correction tables 0x7031 to 0x7037. Each is kept only when its type and
+// count are numeric and small (arwNumericOK); anything else is dropped.
+var arwNumericRaw = keySet([]uint16{
+	0x7000, 0x7001, 0x7011, 0x7020, 0x7031, 0x7032, 0x7034, 0x7035, 0x7036, 0x7037,
+	0x7038, 0x74c7, 0x74c8, 0xc61f, 0xc620, 0x828d, 0x828e, 0x7316,
+})
+
+// arwNumericOK reports whether an entry holds numbers of a numeric type with a
+// small total size (at most 4 KB). ASCII, UNDEFINED and BYTE values are not numbers
+// here (BYTE is used for free bytes), so they are rejected.
+func arwNumericOK(e cr2Entry) bool {
+	switch e.typ {
+	case 3, 4, 8, 9, 11, 12:
+	default:
+		return false
+	}
+	size := uint64(cr2TypeSize(e.typ)) * uint64(e.cnt)
+	return size > 0 && size <= 4096
+}
+
+// arwRawNumericOK is arwNumericOK for the explicit raw-IFD list, where a BYTE
+// value is allowed for the CFA pattern (0x828e) when it is at most 16 bytes.
+func arwRawNumericOK(e cr2Entry) bool {
+	if e.typ == 1 {
+		return e.cnt > 0 && e.cnt <= 16
+	}
+	return arwNumericOK(e)
 }
 
 // arwHasTiles reports whether the raw IFD has tile offsets and counts.
@@ -288,12 +358,7 @@ func (c *cr2Cleaner) arwTiles(keep []cr2Entry) error {
 	if offE.typ != 4 || cntE.typ != 4 || offE.cnt != cntE.cnt || offE.cnt == 0 || offE.cnt > 1<<20 {
 		return fmt.Errorf("%w: Sony tile arrays are not matching LONG arrays", ErrMalformed)
 	}
-	if err := c.claimEntry(offE, "raw tile offsets"); err != nil {
-		return err
-	}
-	if err := c.claimEntry(cntE, "raw tile counts"); err != nil {
-		return err
-	}
+	// The two arrays are claimed with the other kept entries by the caller.
 	for i := uint32(0); i < offE.cnt; i++ {
 		o, err := c.u32(int(offE.val) + int(4*i))
 		if err != nil {

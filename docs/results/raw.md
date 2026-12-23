@@ -121,21 +121,34 @@ data). The cause was not traced; compressed NEFs may read their curve from the m
 Encrypted maker notes: the older bodies are not encrypted here. The newer High Efficiency
 files are not decodable by this LibRaw, so their encryption could not be checked.
 
-## Sony ARW (cleaned for sixteen bodies)
+## Sony ARW (cleaned for twenty bodies)
 
 Cleaned in place (`clean/arw.go`, `clean/arw_sr2.go`). A body is accepted only when the LibRaw gate
-(nine facts) passes on its cleaned output (fresh output, each run). Passing bodies (samples from
-raw.pixls.us, CC0): DSC-HX95, DSC-RX100M7, DSLR-A700, DSLR-A900; ILCE-6000, ILCE-6300, ILCE-6400,
-ILCE-6600, ILCE-7C, ILCE-7M2, ILCE-7M3, ILCE-7RM2, ILCE-7RM3, ILCE-7RM4, ILCE-7SM3, ILCE-9.
-Compression covered: Sony packed (32767, most bodies), uncompressed (1: ILCE-7SM3, ILCE-7M2,
-ILCE-7RM3, ILCE-7RM4, A900).
+(nine facts) passes on its cleaned output, on fresh output. Passing bodies (samples from
+raw.pixls.us, CC0): DSC-HX95, DSC-RX100M7, DSLR-A700, DSLR-A900; ILCE-1, ILCE-6000, ILCE-6300,
+ILCE-6400, ILCE-6600, ILCE-6700, ILCE-7C, ILCE-7M2, ILCE-7M3, ILCE-7M4, ILCE-7RM2, ILCE-7RM3,
+ILCE-7RM4, ILCE-7RM5, ILCE-7SM3, ILCE-9. Covered: packed (32767), uncompressed (1), lossless
+compressed with tiles (compression 7: ILCE-6700, 7M4, 7RM5).
 
-Refused by name, with the reason:
-- DSLR-A100: the raw pointer (0x14a) does not lead to a sub-IFD, so the layout is not known.
-- ILCE-1, ILCE-6700, ILCE-7M4, ILCE-7RM5: compression 7 with tiles (ILCE-6700, 7M4, 7RM5) or
-  packed (ILCE-1). The cleaner keeps tiles, but the LibRaw gate fails on raw_visible and rendered
-  (the visible area or crop). Not bisected yet.
-- Any other Sony body is refused until its layout is tested.
+Refused by name: DSLR-A100 (the raw pointer 0x14a does not lead to a sub-IFD). Any other Sony body is
+refused until its layout is tested.
+
+What is kept, beyond the LibRaw identity:
+- Raw IFD: image structure, the raw strip or the tiles (0x142 to 0x145), black and white level
+  (0x7310, 0x7313), the raw type and format (0x7000, 0x7001, 0x7011, 0x7020), the image size and
+  crop (0x7038, 0x74c7, 0x74c8, 0xc61f, 0xc620), the CFA pattern (0x828d, 0x828e), 0x7316 and the
+  lens correction tables 0x7031 to 0x7037. Each is kept only with a numeric type and a small size.
+- SR2 sub-IFD: numeric calibration (SHORT, LONG, SSHORT, SLONG, FLOAT, DOUBLE, at most 4 KB each).
+  ASCII, UNDEFINED and BYTE values are dropped, since they can hold free text.
+- Maker note: only the model ID (0xb001, a SHORT code). Every other maker-note tag is zeroed.
+- IFD0: make, model, orientation, structure and the pointers.
+
+What is dropped: software and dates, the Exif tags except the maker-note pointer, the GPS block,
+IFD1, the SR2 string tags, the other SR2Private entries (0x7202, 0x7220, 0x7240 to 0x7251, which
+on the A900 include an MRW-style block with a firmware ID), and every unclaimed byte.
+
+The maker-note bisection (ILCE-7M4) found 0xb001 as the one maker-note tag LibRaw needs. The
+newer bodies failed raw_visible and rendered only until the tile claim and that tag were fixed.
 
 Bisection (`ddmin` over the non-structural tags of the raw IFD, IFD0 and Exif of the four
 bodies): the decoder needs IFD0 tag 0xc634 (the SR2Private table), raw-IFD tags 0x7010 and
@@ -181,7 +194,7 @@ cleaner refuses each one, and the reason is the one shown.
 Reasons in one line each: Nikon NEF is refused because its serial number and shutter count
 decode the white balance; NRW is refused on that assumption. Canon CR3 is refused because removing its Canon metadata box
 changes the decoded image. The others are refused because they have not been analysed,
-so no safe set of kept fields is known. Sony ARW is cleaned for the sixteen bodies above. No other raw maker has been cleaned except DNG and CR2.
+so no safe set of kept fields is known. Sony ARW is cleaned for the twenty bodies above. No other raw maker has been cleaned except DNG and CR2.
 
 ## Limits
 

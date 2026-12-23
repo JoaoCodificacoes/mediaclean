@@ -99,7 +99,9 @@ func (c *cr2Cleaner) arwSR2(tp int) (int, error) {
 	dropped := 0
 	for i := 0; i < m; i++ {
 		tag := binary.LittleEndian.Uint16(dec[2+12*i:])
-		if arwSR2Keep[tag] {
+		typ := binary.LittleEndian.Uint16(dec[2+12*i+2:])
+		cnt := binary.LittleEndian.Uint32(dec[2+12*i+4:])
+		if arwSR2Keep[tag] || arwNumericOK(cr2Entry{tag: tag, typ: typ, cnt: cnt}) {
 			kept = append(kept, i)
 		} else {
 			dropped++
@@ -114,7 +116,7 @@ func (c *cr2Cleaner) arwSR2(tp int) (int, error) {
 			continue
 		}
 		lo, hi := int(s.from)-int(off), int(s.to)-int(off)
-		if lo < 2+12*m+4 || hi > len(dec) || lo > hi {
+		if lo < 2+12*m || hi > len(dec) || lo > hi {
 			return 0, fmt.Errorf("%w: Sony SR2 tag %#x value lies outside the sub-IFD", ErrMalformed, binary.LittleEndian.Uint16(e))
 		}
 		copy(clean[lo:hi], dec[lo:hi])
