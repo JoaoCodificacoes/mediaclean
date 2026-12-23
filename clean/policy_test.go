@@ -343,3 +343,16 @@ func TestEPUBSVGKeepsPackagePictures(t *testing.T) {
 		t.Errorf("SVG kept a reference to a member the package does not hold: %s", out)
 	}
 }
+
+// A title or desc element of an SVG picture is removed and listed as a comment
+// (it can carry names and notes), not as an unknown element.
+func TestSVGTitleListedAsComment(t *testing.T) {
+	svg := []byte(`<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><title>zztitle</title><rect width="1" height="1"/></svg>`)
+	res := mustClean(t, svg, Options{})
+	if strings.Contains(string(res.Data), "zztitle") {
+		t.Fatalf("title text kept")
+	}
+	if !hasFinding(res.Report.Removed, KindComment, "SVG title element") {
+		t.Errorf("title removal not listed as a comment: %+v", res.Report.Removed)
+	}
+}
