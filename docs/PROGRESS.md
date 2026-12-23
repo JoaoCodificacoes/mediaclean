@@ -4,7 +4,7 @@ Owner-facing status for the clean package work (v0.2.0 to v0.6.0). Updated after
 
 ## Now
 
-- v0.2.0 fixes (Part A of the adversarial review): A1 to A7 done. Next: A8 formats without real files (PNM, WebP, MP3, M4B, M4V), A9 corpus manifest and docs cleanup. v0.7 PSD and Java plan recorded in docs/PLAN.md.
+- v0.2.0 fixes (Part A): A1 to A9 done except the v0.2.0 results rewrite and release SHA. Next: rewrite docs/results/v0.2.0.md with the new numbers, then Part B (v0.3.0).
 
 - v0.2.0 is verified: 127 pass, 20 refused, 4 not checked, 0 fail across 151 corpus files;
   16 of 16 mutations caught. Measured numbers and limits: `docs/results/v0.2.0.md`.

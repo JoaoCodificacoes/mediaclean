@@ -70,11 +70,31 @@ def gen_mp4(d):
         "mov": ffmpeg_media(d, "planted.mov", src + ["-c:v", "libx264", "-c:a", "aac", "-shortest",
                             "-f", "mov"], chapters=True),
         "m4a": ffmpeg_media(d, "planted.m4a", ["-f", "lavfi", "-i", "sine=d=1", "-c:a", "aac", "-vn"]),
+        # Other MP4-family extensions the cleaner accepts.
+        "m4v": ffmpeg_media(d, "planted.m4v", src + ["-c:v", "libx264", "-c:a", "aac", "-shortest",
+                            "-f", "mp4"]),
+        "m4b": ffmpeg_media(d, "planted.m4b", ["-f", "lavfi", "-i", "sine=d=1", "-c:a", "aac", "-vn",
+                            "-f", "ipod"]),
         # Fragmented (DASH-style moof and mdat pairs): the planted metadata is in the
         # moov, and the SEI text is in the fragment samples.
         "frag-mp4": ffmpeg_media(d, "planted-frag.mp4", src + ["-c:v", "libx264", "-c:a", "aac",
                                  "-shortest", "-movflags", "frag_keyframe+empty_moov+default_base_moof"]),
     }
+
+
+def gen_pnm(d):
+    """PNM with the canary in a header comment (the header is the only text place)."""
+    px = bytes([90, 120, 150]) * (32 * 32)
+    out = {}
+    path = os.path.join(d, "planted.ppm")
+    with open(path, "wb") as f:
+        f.write(b"P6\n# " + TEXT.encode() + b"\n32 32\n255\n" + px)
+    out["ppm"] = path
+    pbm = os.path.join(d, "planted.pbm")
+    with open(pbm, "wb") as f:
+        f.write(b"P1\n# " + TEXT.encode() + b"\n8 2\n01010101\n10101010\n")
+    out["pbm"] = pbm
+    return out
 
 
 def gen_audio(d):
@@ -178,6 +198,7 @@ GENERATORS = [
     (gen_mp4, ["ffmpeg"]),
     (gen_audio, ["ffmpeg"]),
     (gen_images, ["exiftool"]),
+    (gen_pnm, []),
     (gen_svg, []),
 ]
 
