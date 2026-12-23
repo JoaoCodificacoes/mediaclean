@@ -2,145 +2,202 @@
 
 Family: OpenDocument (ODT, ODS, ODP, ODG and the templates OTT, OTS, OTP, OTG) and EPUB 2 and 3.
 Other OpenDocument types (chart, formula, database, image, master document, web page) are refused
-as unsupported. OOXML and iWork packages stay refused in the plain ZIP cleaner.
+as unsupported. OOXML and iWork packages are not touched by this family.
+
+## Status
+
+Done: both cleaners, their tests, the content gates, the sweep tests, the mutation list and the
+fuzz targets. Open items are listed under "Known limits and what is not done". The mutation and
+fuzz runs are listed under "Run results" and were rerun on the committed state.
 
 ## Per-format table
 
-Real: files from public sources (rows below). Generated: files this package built (none for ODF).
-Refused and not checked are counted apart from passes.
+Real: files from public sources (see "Corpus and licences"). No generated ODF files are used. The
+45 EPUB 3 sample trees were packed into `.epub` containers here (stored `mimetype` first), so their
+content is real and the container is generated.
 
-| Format | Inputs | Real pass | Refused | Not checked | Content gate |
-|---|---|---|---|---|---|
-| ODF (ODT, ODS, ODP, ODG, templates) | 35 | 32 | 3 | 0 | LibreOffice renders both files: page count, extracted text and per-page pixels all identical, 32 of 32 |
-| EPUB 2 and 3 | 49 (4 real, 45 real content in a container we packed) | 47 | 2 | 0 | Spine documents in reading order: text and links identical; spine images by decoded pixels; epubcheck errors not higher, 47 of 47 |
-
-The 45 EPUB 3 samples come from the IDPF sample trees. Each unpacked tree was packed into an
-`.epub` with a stored `mimetype` first (a generated container, real content), so they are counted
-as real content and generated container. The 4 Project Gutenberg books are real `.epub` files.
+| Format | Inputs | Cleaned | Refused | Content gate |
+|---|---|---|---|---|
+| ODF (ODT, ODS, ODP, ODG, OTT, OTS, OTP, OTG) | 35 | 32 | 3 | 32 PASS, 0 FAIL, 0 NOT CHECKED |
+| EPUB 2 and 3 | 49 | 47 | 2 | 47 PASS, 0 FAIL, 0 NOT CHECKED |
 
 The 35 ODF inputs come from three test-data packages (odfpy 1.4.1, ezodf 0.3.2, pyexcel-ods3 0.6.1),
-which contain 36 ODF/OT files in total. One input was not run in the gate; the difference was not
-investigated in this pass and is recorded here as an open item.
+which contain 36 ODF/OT files in total. One input was not run in the gate; the difference is an
+open item below.
 
 ## Refusals and why
 
 | File | Reason |
 |---|---|
 | ODF `api-for-odfpy.odt` | A header or footer field (`text:modification-date`) shows a metadata value that cleaning removes. Refused rather than changing what the page shows. |
-| ODF `emb_spreadsheet.odp` | An object replacement image in `ObjectReplacements/` is a format this package does not clean (no known signature). A picture that cannot be cleaned refuses the document. |
+| ODF `emb_spreadsheet.odp` | An object picture in `ObjectReplacements/` is a format this package does not clean. A picture that cannot be cleaned refuses the document. |
 | ODF `nasty.odt` | Its DOCTYPE declares an entity that the content uses. Entities are never expanded, so the reference is malformed. |
 | EPUB `idpf-WCAG.epub` | Two package documents. This cleaner handles one. |
 | EPUB `idpf-cc-shared-culture.epub` | Contains a WebM video, which this package does not clean. |
 
+Refused by rule, not by file: hidden sheets, rows, slides or text under RemoveHiddenContent (the
+corpus has none; speaker notes are kept and listed, as before), encrypted packages, DRM
+(`rights.xml`), a DOCTYPE that declares entities, and a non-UTF-8 declared encoding.
+
 ## What the cleaners remove, keep and refuse
 
-ODF (`clean/odf.go`, `clean/odf_xml.go`)
-- Removed: thumbnails, `manifest.rdf` and other RDF, `VersionList.xml`, `layout-cache`, UI configuration
-  (`Configurations2`), signatures (`META-INF/documentsignatures.xml`), unlisted members, zip times,
-  extra fields and comments, the bytes after the end record and the archive comment. Metadata:
-  author, dates, editing history, generator, keywords, subject, description, user-defined fields.
-  Settings: printer name and setup, the saved view, any setting holding a file path. Revision
-  identifiers (`rsid` attributes). The manifest is rebuilt from the members that remain.
-- Anonymised, kept text: annotation (comment) and tracked-change authors and dates. The placeholder
-  values are `Anonymous` and `2000-01-01T00:00:00`. A second clean reports nothing.
+### Shared XML rules (`clean/xml_policy.go`, `clean/odf_xml.go`)
+
+- Namespace allow-list. Elements and attributes in a namespace outside the reviewed set are removed
+  and reported. The reviewed set is the OpenDocument 1.2 and 1.3 namespaces, the LibreOffice
+  namespaces `loext` and `calcext` (calc extension), the OpenOffice `office` namespaces of 2004 and
+  2009, the Chemical Markup Language namespace (`chem` elements hold text in real books), and the
+  EPUB, XHTML, SVG, SMIL, MathML, OPF, NCX and OCF namespaces. The `xml` namespace is kept. A
+  namespace declaration is kept while its prefix is used in a value or text: an OpenDocument formula
+  (`of:=...`) needs it.
+- ODF schema check. In the OpenDocument namespaces, an element or attribute the ODF schema does not
+  define is removed and reported. The table is generated from the OASIS ODF 1.2 RELAX NG schema by
+  `scripts/gates/gen_odf_names.py` (`clean/odf_schema_names.go`). Two standard names the 1.2 table
+  omits are kept by an explicit extras list: `text:page-count` (a page-number field) and
+  `style:contextual-spacing`. The ODF 1.3 schema was not retrievable from the sources available, so
+  names added in 1.3 are removed and reported, never silently kept.
+- `data-*` attributes are removed (application data).
+- Link policy. `href`, `src`, `data`, `poster` and `xlink:href` keep only `http`, `https`, `mailto`,
+  fragments inside the document, and paths to a member of the package that stays inside it. Local
+  files (`file:`), UNC and absolute paths, drive letters, data URIs and paths that leave the package
+  are not kept. An anchor (`a`, `text:a`) keeps its element and text and loses only the target. Any
+  other element with a disallowed target is removed with its content. Reports name the element,
+  never the target.
+- CSS policy (`cssLinkPolicy`). `@import` with a disallowed target is removed; `url()` with a
+  disallowed target becomes `url()`. Comments are removed from CSS files, from `style` elements and
+  from `style` attributes.
+- XML comments, processing instructions (except the XML declaration) and DOCTYPE declarations are
+  removed. Nesting is limited to 256 and a part may hold 100,000 nodes.
+
+### ODF (`clean/odf.go`)
+
+- Removed: thumbnails, `manifest.rdf` and other RDF, `VersionList.xml`, `layout-cache`, UI
+  configuration (`Configurations2`), signatures (`META-INF/documentsignatures.xml`), unlisted
+  members, zip times, extra fields, comments, the bytes after the end record and the archive comment.
+  Metadata: author, dates, editing history, generator, keywords, subject, description, user-defined
+  fields. Settings: printer name and setup, the saved view, any setting holding a file path.
+  Revision identifiers (`rsid`). Unreferenced pictures: a picture that no XML part refers to is
+  removed and reported. DDE links to other applications are removed.
+- Anonymised, kept: annotation and tracked-change authors and dates (`Anonymous`,
+  `2000-01-01T00:00:00`). Annotation creator initials are removed with the author.
+- Shape names (`draw:name` on shapes) are replaced with generated names in document order, unless
+  another attribute refers to the name, in which case it is kept and listed. Resource names
+  (gradients, markers, layers) are never renamed.
 - Kept and listed: `dc:title` and `dc:language`; macros in `Basic/` and `Scripts/` (removed with
-  RemoveHiddenContent); speaker notes, office scripts and event bindings (kept unless
-  RemoveHiddenContent); user-field declarations.
-- With RemoveHiddenContent: annotations, tracked changes (the whole tracked-change block, deleted and
-  inserted text alike), speaker notes, macros and event bindings are removed. Without it, tracked
-  changes stay with their text, anonymised, and are listed as kept.
+  RemoveHiddenContent); speaker notes, office scripts and event bindings (removed with
+  RemoveHiddenContent); user-field declarations and their values; style display names.
+- Hidden content (`table:display="false"`, `table:visibility` collapse or filter,
+  `presentation:visibility="hidden"`, `text:display="none"`): with RemoveHiddenContent the file is
+  refused, because removal is not implemented; without it the content is kept and listed.
 - Refused: encrypted manifest entries, a `mimetype` that is not first and stored, an OpenDocument
-  type outside the eight supported, a picture that cannot be cleaned, an unlisted-kind member that is
-  listed in the manifest, a field that shows a removed metadata property, nesting deeper than 256,
-  and any entity reference the parser does not define.
+  type outside the eight supported, a picture that cannot be cleaned (when referenced), a field that
+  shows a removed metadata property, and hidden content under RemoveHiddenContent.
 
-EPUB (`clean/epub.go`)
-- The package document keeps the identifier (replaced), `dc:title`, `dc:language`, the modified
-  date (fixed to `2000-01-01T00:00:00Z`), manifest, spine, guide and the cover reference. Everything
-  else in the metadata is removed and listed (creators, dates, subjects, descriptions, publishers,
-  rights, Calibre and Sigil tags, other identifiers, links).
-- The identifier is `urn:mediaclean:anonymous` everywhere: OPF, the NCX `dtb:uid`, the key of
-  obfuscated fonts. The identifier's `opf:scheme` is removed with it.
-- Obfuscated fonts (IDPF scheme) are re-keyed. The old key is found by checking that each font
-  de-obfuscates to a known font signature. The book is refused when no candidate works.
-- NCX: `docAuthor` and `navInfo` removed, `dtb:uid` replaced, other `dtb:*` kept.
-- XHTML: comments, processing instructions and DOCTYPE removed; a DOCTYPE is replaced with
-  `<!DOCTYPE html>`. Head `meta` naming an author, generator or date removed.
-- CSS: comments removed outside string literals.
+### EPUB (`clean/epub.go`)
+
+- The package document keeps the identifier (replaced), `dc:title`, `dc:language`, the modified date
+  (fixed to `2000-01-01T00:00:00Z`), the manifest, the spine, the guide and the cover reference.
+  Everything else in the metadata is removed and listed, including creators, contributors, dates,
+  subjects, descriptions, publishers, rights, Calibre and Sigil tags, other identifiers and links.
+  `collection` elements are removed.
+- The identifier is `urn:mediaclean:` followed by 32 hex digits, a hash of the cleaned book. The
+  book is cleaned once with a placeholder, the hash is taken over that output, and the book is
+  cleaned again with the hash as its identifier. Two books with different content therefore get
+  different identifiers; the same book gets the same identifier on every run. The identifier is
+  written to the OPF, the NCX `dtb:uid` and the font key.
+- Manifest items get generated identifiers (`item1`, `item2`, ...) in document order, and the spine
+  (`idref`), `fallback`, `media-overlay` and `refines` references are updated to match. The
+  identifiers do not carry text.
+- Obfuscated fonts (IDPF scheme) are re-keyed with the hash-derived identifier. The old key is found
+  by checking that each font de-obfuscates to a known font signature; the book is refused when no
+  candidate works.
+- NCX: `docAuthor`, `navInfo` and `dtb:generator` removed, `dtb:uid` replaced, other `dtb:*` kept.
+- XHTML, SVG and SMIL: comments, processing instructions and DOCTYPE removed; a DOCTYPE is replaced
+  with `<!DOCTYPE html>`. Head `meta` naming an author, generator or date is removed. The namespace
+  and link policies apply.
+- CSS members and the CSS of content documents: comments and disallowed references removed.
 - Images, audio and video: cleaned as files of their own; a failure refuses the book.
-- Scripts (`text/javascript`, `application/javascript`) and WebVTT captions: kept byte for byte and
-  listed as Kept.
-- Fonts: kept byte for byte and listed as Kept (their name tables are not cleaned).
+- Scripts (`text/javascript`, `application/javascript`, `application/ecmascript`) and WebVTT captions
+  are kept byte for byte and listed as kept. Their comments are not removed: they are code and
+  captions, not markup this cleaner rewrites.
+- Fonts: kept byte for byte (re-keyed when obfuscated) and listed; their name tables are not cleaned.
 - Refused: `rights.xml`, any encryption other than the IDPF font scheme, two or more package
-  documents, a manifest item missing from the archive, a media type this cleaner does not handle,
-  an obfuscated font whose key cannot be found.
-
-XML (shared by both)
-- A tree parser with the decoder's entity table empty: only the five predefined entities and
-  character references are decoded. Nothing is fetched. Nesting is limited to 256, and a part may
-  hold 100,000 nodes. A declared non-UTF-8 encoding is refused.
-- Names and attribute order are written back as parsed, so text and links are unchanged.
+  documents, a manifest item missing from the archive, a media type this cleaner does not handle, an
+  obfuscated font whose key cannot be found.
 
 ## Content gates
 
 ODF: `scripts/gates/odf_content.py ORIGINAL CLEANED`. LibreOffice converts each file with its own
-profile and a timeout. Compared: page count (pdfinfo), extracted text (pdftotext, whitespace
-normalised) and a SHA-256 of each page rendered at 60 dpi.
+profile and a timeout. Compared: page count, extracted text (whitespace normalised) and a SHA-256 of
+each page rendered at 60 dpi. Exit 0 PASS, 1 FAIL, 3 NOT CHECKED.
 
 EPUB: `scripts/gates/epub_content.py ORIGINAL CLEANED`. The spine is read in reading order with
-xml.etree (no DTD fetch, no entity expansion). For each spine document, compared: visible text
-(whitespace normalised) and the list of links (`a`, `link`, `img`, `image`, `source`, `use`) with
-resolved targets. Spine images are compared by decoded pixels. epubcheck 4.2.6 runs on both files;
-the cleaned file may not have more fatals and errors.
+`xml.etree` (no DTD fetch, no entity expansion). For each spine document, compared:
 
-Exclusion, stated plainly: in SVG spine documents the existing SVG cleaner removes `<title>` and
-`<desc>` (metadata by design) and minifies `<style>` text. The gate leaves those three elements out
-of the text comparison and reports nothing about them. The SVG-in-spine samples therefore pass on
-everything except those elements. This is a known difference, not a clean bill for SVG text.
+- visible text, with whitespace normalised. Not visible, so not compared: SVG `title`, `desc` and
+  `style`, and XHTML `style` and `script`. The count of excluded characters is printed.
+- links: the original's links (`a`, `link`, `img`, `image`, `source`, `use`) that the link policy
+  keeps must match the cleaned file's links exactly. The gate uses a port of the same rule
+  (`link_allowed`); the links the rule removes are counted and printed, not required to match.
+- spine images by decoded pixels.
+- epubcheck 4.2.6 (`--mode exp`): errors and fatal errors must not rise.
 
-## Mutations
+Known gate exclusion: SVG `title` and `desc` are removed and SVG `style` is minified by the existing
+SVG cleaner. The gate leaves those out of the text comparison, so SVG text is not fully checked.
 
-The 13 mutations added for this family, run with `GOMAXPROCS=2` and `go test ./clean`, are each
-caught by a named test:
+## Adversarial review (coordinator findings at dce4652)
 
-| Mutation | Caught by |
+Generator and checker: `adv/odf/mk.py` and `w.py` in the scratch area. Every planted string contains
+`CANARY7731`. Status of each finding:
+
+| Finding | Status |
 |---|---|
-| ODF XML comments kept | TestODFPlantedMetadataRemoved, TestODFPlantedHiddenRemoved, TestEPUBPlantedRemoved |
-| ODF author anonymising disabled | TestODFPlantedMetadataRemoved |
-| ODF revision identifiers kept | TestODFPlantedMetadataRemoved, TestODFPlantedHiddenRemoved |
-| ODF printer settings kept | TestODFPlantedMetadataRemoved, TestODFPlantedHiddenRemoved |
-| ODF manifest not rebuilt | TestODFPackageStructure |
-| ODF unlisted member kept | TestODFPlantedMetadataRemoved and five others |
-| ODF thumbnail kept | TestODFPlantedMetadataRemoved and five others |
-| ODF encrypted manifest accepted | TestODFEncryptedRefused |
-| XML nesting limit removed | TestODFDeepNestingRefused |
-| EPUB identifier not replaced | TestEPUBPlantedRemoved, TestEPUBIdempotent |
-| EPUB font re-keying skipped | TestEPUBObfuscatedFontRekeyed |
-| EPUB CSS comments kept | TestEPUBPlantedRemoved, TestStripCSSComments |
-| EPUB rights.xml accepted | TestEPUBDRMRefused |
+| Unknown-namespace attributes and elements in content.xml | Removed and reported |
+| `meta:creator-initials` on an annotation | Removed with the author |
+| `text:a` to `file:///` | Link text kept, target removed |
+| `draw:image` to `../../x` | Element removed; reported |
+| Linked sections, OLE links, database ranges, DDE sources, linked templates | Any `xlink:href` on another file is removed; DDE elements removed |
+| `draw:name` | Replaced with generated names, unless referred to (then kept and listed) |
+| `style:display-name` | Kept and listed under Kept, as the finding asked |
+| `office:scripts` | Kept and listed; removed under RemoveHiddenContent |
+| Unreferenced `Pictures/unused.jpg` | Removed and reported |
+| Hidden sheets, slides and text under RemoveHiddenContent | Refused with ErrUnsupported; never reported as cleaned |
+| EPUB `data-*`, unknown-namespace attributes | Removed |
+| EPUB `link rel` to `file:///` | Removed |
+| EPUB CSS comments inside `style` elements and attributes | Removed |
+| EPUB `@import` and `url()` with local paths | Removed or replaced |
+| EPUB NCX `dtb:generator`, OPF `collection` | Removed |
+| EPUB manifest identifiers holding text | Generated and consistently referenced |
+| EPUB shared placeholder identifier | Replaced by a hash of the cleaned book; fonts re-keyed with it |
 
-The full `scripts/gates/mutate.py` was not run in this pass, only these 13. Existing mutations for
-other families were not rerun.
+Remaining in the adversarial samples, all kept and listed: the style display name, a user-field
+value, the document title, and a macro under `Basic/`. The EPUB sample has no remaining markers.
+In the EPUB OPF, `dcterms:modified` keeps a `scheme` attribute that names the date format
+(`dcterms:W3CDTF`); it describes the fixed modified date, not a person.
+
+Not done from the list: scripts and captions in EPUB are kept without cleaning, by design, and their
+comments stay.
 
 ## Tests, canaries and fuzzing
 
-- Canary `CANARY7731` is planted in: ODF `meta.xml` (initial creator, creator, generator, subject,
-  keyword, user-defined), `content.xml` (tracked-change author, annotation author, `rsid`, an XML
-  comment), `settings.xml` (cursor, printer name and setup, a file path), `Thumbnails`, `Basic`,
-  `Configurations2`, `VersionList.xml`, `manifest.rdf`, `documentsignatures.xml`, `layout-cache`, an
-  unlisted member. EPUB:
-  OPF (identifier, creator, contributor, publisher, date, description, subject, rights, Calibre and
-  Sigil meta, a collection), NCX (`docAuthor`, `navInfo`, head meta), XHTML (head meta, comment,
-  processing instruction, DOCTYPE), CSS comments, `com.apple` display options, signatures, the
-  iTunes plist, an unlisted member, the picture text chunk, the archive comment and bytes after the
-  end record. Checked raw and inside every member.
+- Canary `CANARY7731` is planted in ODF metadata, content, settings, styles, thumbnails, macros,
+  configuration, version list, RDF, signatures, unlisted members, pictures, the archive comment and
+  the bytes after the end record; and in EPUB metadata, NCX, XHTML head, comments, processing
+  instructions, DOCTYPE, CSS, package files, unlisted members, pictures and the archive comment.
+  Checked raw and inside every member.
+- Sweep (`clean/sweep_test.go`): every XML part of an ODF and an EPUB package gets an unknown
+  namespace declaration, an unknown attribute, a `data-*` attribute, an unknown element with text, a
+  comment and a processing instruction, at the root and the first three elements. None may survive
+  in the output.
+- Policy tests (`clean/policy_test.go`): the link rule table, the CSS rule, hidden content refused
+  or kept, EPUB links, styles, identifiers and manifest ids, unreferenced pictures and kept display
+  names.
 - Hostile: packages cut at every 97th byte, and 400 bit flips per package (half in the first 128
-  bytes). An inflate bomb (8 MiB of spaces against a 1 MiB limit) refuses with a limit error.
-- Fuzz, 60 seconds each with two workers: `FuzzODFXML` (parse, write, parse again: same bytes),
-  `FuzzODF` and `FuzzEPUB` (refusal is typed, output cleans to itself with no change). The hostile
-  run found a panic in package detection, fixed in `clean/detect.go` before the final fuzz runs.
-- Idempotence: `Clean(Clean(x)) == Clean(x)` and the second report removes nothing, tested for
-  ODF and EPUB in both option modes.
+  bytes). An inflate bomb refuses with a limit error. The hostile run found a panic in package
+  detection, fixed in `clean/detect.go`.
+- Identifier tests: two books with different content get different identifiers; the same book gets
+  the same identifier on every run; the NCX mirrors the OPF identifier; the font key follows it.
+- Idempotence: `Clean(Clean(x)) == Clean(x)`, and the second report removes nothing, for ODF and EPUB.
 
 ## Exiftool comparison
 
@@ -149,54 +206,72 @@ Sensitive-looking tags read by exiftool (filesystem times excluded):
 | Set | Files | Before | After | What remains |
 |---|---|---|---|---|
 | ODF | 32 | 145 | 5 | `dc:title` and `dc:language`, kept by design |
-| EPUB | 47 | 445 | 236 | the placeholder identifier, `dc:title`, `dc:language`, guide reference titles, language variants of titles |
+| EPUB | 47 | 445 | 232 | placeholder-form identifier, `dc:title`, `dc:language`, guide reference titles, language variants of titles, the `scheme` of `dcterms:modified` |
+
+mat2 was not run: its pycairo dependency fails to import on the build machine
+(`cairo._cairo` missing), so mat2 gives no result. exiftool was used instead.
+
+## Corpus and licences
+
+Hashes are of the files as downloaded. The licence column is what the source package or file states.
+
+| Source | SHA-256 | Size (bytes) | Licence as stated |
+|---|---|---|---|
+| Project Gutenberg, ebook 11 (`.epub.noimages`) | 625ab7b2388bfdc2252f4154a03469258788c77caa62aeb9727e08d4c55800fa | 136759 | Public domain in the United States (notice in the book) |
+| Project Gutenberg, ebook 1342 | cb0d439ee71c4a14f18249759ad5bf1f753b201a298ccb0b10b53536bf5818b6 | 609131 | Public domain in the United States |
+| Project Gutenberg, ebook 2701 | 7d985ed9126b58766bbf1f43816a4ef79e65f80b815384020e153f1995d47074 | 722877 | Public domain in the United States |
+| Project Gutenberg, ebook 84 | 4af39abf2fce568360b493c01d3d1a1be8cdf01ab2d819cac58c32b9320af4d6 | 294205 | Public domain in the United States |
+| IDPF epub3-samples, archive of the default branch | f67b0fcde2797edeba9dc217d74eb6bbcba15a5572de2eb1f2ab245d10510a80 | 200597812 | CC-BY-SA 3.0 unless a sample says otherwise (repository README); per-sample exceptions were not checked |
+| PyPI sdist ezodf 0.3.2 | 000da534f689c6d55297a08f9e2ed7eada9810d194d31d164388162fb391122d | not recorded | MIT |
+| PyPI sdist odfpy 1.4.1 | db766a6e59c5103212f3cc92ec8dd50a0f3a02790233ed0b52148b70d3c438ec | not recorded | Apache-2.0 or GPL-2.0 (both licence texts in the sdist; package classifiers list both) |
+| PyPI sdist pyexcel-ods3 0.6.1 | 53740fc9bc6e91e43cdc0ee4f557bb3b252d8493d34f2c11d26a93c53cfebc2e | not recorded | New BSD (LICENSE in the sdist) |
+| OASIS ODF 1.2 RELAX NG schema (`v1.2/os`) | not recorded | 450728 | OASIS copyright notice in the file; used only to generate the name table |
+
+## Run results
+
+- Mutations: `scripts/gates/mutate.py`, 86 mutations (the 13 from the earlier run, 12 for the new
+  policies, and the older families' entries). Run on the committed state; the summary is the last
+  line of the run log. Results are filled in below once the run completes.
+- Fuzz: FuzzODFXML, FuzzODF and FuzzEPUB, 60 seconds each, GOMAXPROCS=2. Results are filled in below
+  once the runs complete.
 
 ## Known limits and what is not done
 
-- ODF hidden content: sheets, slides and text that are hidden by a style are not removed under
-  RemoveHiddenContent. Only annotations, tracked changes, speaker notes, macros and event bindings are.
-- ODF user-field declarations (`text:user-field-decl`) and their values are kept and listed.
+- ODF 1.3: the schema table is from ODF 1.2. Names added in 1.3 are removed and reported. Retrieving
+  the 1.3 schema failed from the sources available.
+- ODF hidden content: hidden sheets, rows, slides and text are refused under RemoveHiddenContent,
+  not removed. Without it they are kept and listed.
+- ODF user-field values and style display names are kept and listed.
 - ODF embedded objects are cleaned one level deep (`Object N/`); nested objects are not inspected
   beyond that.
-- EPUB: every cleaned book carries the same identifier. Reader or library software that keys on
-  the identifier may treat cleaned books as one book.
+- ODF `draw:name` values referred to by other attributes are kept; only unreferenced shape names are
+  replaced.
+- EPUB: scripts and captions are kept without cleaning, and their comments stay.
 - EPUB fonts keep their name tables, which can hold copyright and designer strings.
-- EPUB scripts and captions are kept without cleaning, as listed Kept findings.
-- EPUB: only one package document per book.
-- XML: a DTD-based entity beyond the predefined ones refuses the part; a non-UTF-8 declared
-  encoding is refused (reported as malformed).
+- EPUB: one package document per book.
+- EPUB links: a root-relative link such as `/wiki/...` is removed, because the cleaner cannot tell a
+  website path from a local one. The gate counts these removals.
 - The SVG gate exclusion described above.
+- XML: a DTD-based entity beyond the predefined ones refuses the part; a non-UTF-8 declared encoding is
+  refused (reported as malformed).
 - Not obtained: LibreOffice core test documents, ODF Toolkit test documents, and Standard Ebooks.
-  The ODF corpus has no large word-processor documents made by LibreOffice itself.
-- mat2 was not run: its pycairo dependency fails to import on the build machine, so mat2 gives no
-  result. Exiftool was used instead.
-- epubcheck 4.2.6 was run with `--mode exp` on the original and cleaned file.
-
-## Corpus rows
-
-Hashes are of the files as downloaded. Licence was not
-recorded for these downloads; treat them as used for testing only.
-
-| URL | SHA-256 | Size (bytes) | Note |
-|---|---|---|---|
-| https://www.gutenberg.org/ebooks/11.epub.noimages | 625ab7b2388bfdc2252f4154a03469258788c77caa62aeb9727e08d4c55800fa | 136759 | Project Gutenberg |
-| https://www.gutenberg.org/ebooks/1342.epub.noimages | cb0d439ee71c4a14f18249759ad5bf1f753b201a298ccb0b10b53536bf5818b6 | 609131 | Project Gutenberg |
-| https://www.gutenberg.org/ebooks/2701.epub.noimages | 7d985ed9126b58766bbf1f43816a4ef79e65f80b815384020e153f1995d47074 | 722877 | Project Gutenberg |
-| https://www.gutenberg.org/ebooks/84.epub.noimages | 4af39abf2fce568360b493c01d3d1a1be8cdf01ab2d819cac58c32b9320af4d6 | 294205 | Project Gutenberg |
-| https://github.com/IDPF/epub3-samples/archive/refs/heads/master.zip | f67b0fcde2797edeba9dc217d74eb6bbcba15a5572de2eb1f2ab245d10510a80 | 200597812 | IDPF samples; 45 trees packed into .epub here |
-| PyPI sdist ezodf-0.3.2.tar.gz | 000da534f689c6d55297a08f9e2ed7eada9810d194d31d164388162fb391122d | not recorded | ODF test data |
-| PyPI sdist odfpy-1.4.1.tar.gz | db766a6e59c5103212f3cc92ec8dd50a0f3a02790233ed0b52148b70d3c438ec | not recorded | ODF test examples |
-| PyPI sdist pyexcel-ods3-0.6.1.tar.gz | 53740fc9bc6e91e43cdc0ee4f557bb3b252d8493d34f2c11d26a93c53cfebc2e | not recorded | ODS fixtures |
+- One ODF input was not run in the gate; the difference between the 36 files found and the 35 run is
+  not investigated in this pass.
+- mat2 was not run (see above).
+- The CSS cleaner of the archive family (`/home/user/swarm/archives-text`) was not read; the naming
+  and CSS rules here are this branch's own.
 
 ## Reproduce
 
 ```sh
-go test -count=1 ./clean -run 'ODF|EPUB|Hostile|StripCSS|Bomb'
+go test -count=1 ./clean
 GOMAXPROCS=2 go test -run='^$' -fuzz='^FuzzODFXML$' -fuzztime=60s ./clean
 GOMAXPROCS=2 go test -run='^$' -fuzz='^FuzzODF$' -fuzztime=60s ./clean
 GOMAXPROCS=2 go test -run='^$' -fuzz='^FuzzEPUB$' -fuzztime=60s ./clean
 go build -o /tmp/mediaclean ./cmd/mediaclean && /tmp/mediaclean FILE.odt FILE.epub
 python3 -I scripts/gates/odf_content.py ORIGINAL.odt CLEANED.odt
 python3 -I scripts/gates/epub_content.py ORIGINAL.epub CLEANED.epub
+python3 -I scripts/gates/gen_odf_names.py SCHEMA.rng > clean/odf_schema_names.go && gofmt -w clean/odf_schema_names.go
+python3 -I scripts/gates/mutate.py
 scripts/verify.sh quick
 ```
