@@ -124,8 +124,7 @@ func readLimited(path string) ([]byte, error) {
 // writeCleaned writes the cleaned bytes to name.cleaned.ext next to the input.
 // O_EXCL means an existing file is never replaced.
 func writeCleaned(path string, data []byte) (string, error) {
-	ext := filepath.Ext(path)
-	dst := strings.TrimSuffix(path, ext) + ".cleaned" + ext
+	dst := cleanedName(path)
 	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return "", err
@@ -135,6 +134,19 @@ func writeCleaned(path string, data []byte) (string, error) {
 		return "", err
 	}
 	return dst, f.Close()
+}
+
+// cleanedName returns the output name. A compression suffix (.gz, .bz2, .xz)
+// stays last, so a.tar.gz becomes a.cleaned.tar.gz and not a.tar.cleaned.gz.
+func cleanedName(path string) string {
+	ext := filepath.Ext(path)
+	stem := strings.TrimSuffix(path, ext)
+	if ext == ".gz" || ext == ".bz2" || ext == ".xz" {
+		if inner := filepath.Ext(stem); inner != "" {
+			return strings.TrimSuffix(stem, inner) + ".cleaned" + inner + ext
+		}
+	}
+	return stem + ".cleaned" + ext
 }
 
 // printReport writes the report as text or JSON. Values are printed only when
