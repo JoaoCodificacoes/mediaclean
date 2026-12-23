@@ -1,0 +1,6 @@
+ts	phase	decision	why	evidence	result
+2026-12-23T00:54:14Z	start	read the pstack proof-standard skills and PLAN.md Proof standard section; no subagents, no cross-model review	coordinator instruction; PLAN now has a Proof standard section	PLAN.md lines 116-144; coordinator message	reading done, plan drafted below
+2026-12-23T00:54:14Z	frame	tools installed from apt (exiftool 12.76, qpdf 11.9, mat2, flac, libheif-examples, libavif-bin, libjxl-tools, webp, libraw-bin, epubcheck, mkvtoolnix, vorbis-tools, wavpack); mupdf-tools installed	PLAN corpus and tools list	apt log: logs/apt.log	installed
+2026-12-23T00:54:14Z	frame	no tag v0.1.0 on remote yet; waiting with poll script (2 h cap) before cloning	plan says do not start on the base before it exists	scratchpad/wait_tag.sh	waiting
+2026-12-23T00:57:08Z	corpus	downloaded 97 of 102 v0.2 ffmpeg sample files (189 MB) into corpus/ffmpeg-samples/v02; 5 refused by 26 MB cap or 404	curl with per-file size cap, 3 parallel, generic User-Agent, no retries around refusals	work/fetch.sh, work/v02-paths.txt, work/fetch-v02.err	97 files present
+2026-12-23T00:57:08Z	incident	a path-export bug in fetch.sh wrote 97 files named fNNNN.ext into / ; deleted them (names and mtime checked), fixed the script, re-ran	bug in my own script, not in the corpus	work/fetch.sh	root cleaned, corpus rebuilt from scratch
