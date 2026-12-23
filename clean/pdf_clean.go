@@ -735,6 +735,11 @@ func (c *pdfCleaner) reportContent(comments, props int) {
 // profileData scrubs an ICC colour profile stream. Other streams with /N are
 // copied unchanged.
 func (c *pdfCleaner) profileData(s *pdfStream, steps []pdfFilterStep) ([]byte, bool, error) {
+	if c.j.opts.DropColorProfile {
+		// Colour spaces name their profile by object: dropping it would change
+		// the colours, so the request cannot be honoured for PDF.
+		return nil, false, fmt.Errorf("%w: DropColorProfile is not supported for PDF (colour spaces refer to profiles)", ErrUnsupported)
+	}
 	data, err := pdfDecodeStream(c.j, s.dict, s.raw)
 	if err != nil || len(data) < 132 || string(data[36:40]) != "acsp" {
 		c.j.keep(KindStructure, "stream data copied unchanged (not an ICC profile)", 1)

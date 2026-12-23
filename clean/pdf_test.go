@@ -315,6 +315,40 @@ func TestPDFRemoveHiddenContentRefusesForms(t *testing.T) {
 	}
 }
 
+// TestPDFRemoveHiddenContentRefusesHiddenLayers checks that hidden layers are
+// not removed by simply dropping their names: the content would still use them.
+func TestPDFRemoveHiddenContentRefusesHiddenLayers(t *testing.T) {
+	src := pdfMake(pdfPlan{
+		catalog: "/OCProperties << /OCGs [5 0 R] /D << /OFF [5 0 R] >> >>",
+		extra:   []string{"<< /Type /OCG /Name (" + pdfCanary + ") >>"},
+	})
+	_, err := Clean(context.Background(), src, Options{RemoveHiddenContent: true})
+	if !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("err = %v, want ErrUnsupported", err)
+	}
+	// Without the request the same file is cleaned and the layer name is kept and listed.
+	res := mustClean(t, src, Options{})
+	if _, ok := findKind(res.Report.Kept, KindHidden); !ok {
+		t.Fatalf("hidden layers not listed under Kept")
+	}
+}
+
+// TestPDFDropColorProfileIsRefused checks that a colour profile is not silently
+// kept when the caller asked for it to be dropped.
+func TestPDFDropColorProfileIsRefused(t *testing.T) {
+	src := pdfMake(pdfPlan{
+		catalog: "/OutputIntents [5 0 R]",
+		extra: []string{
+			"<< /Type /OutputIntent /S /GTS_PDFX /OutputConditionIdentifier (sRGB) /DestOutputProfile 6 0 R >>",
+			pdfFlateStream("/N 3", pdfICCWithCopyright()),
+		},
+	})
+	_, err := Clean(context.Background(), src, Options{DropColorProfile: true})
+	if !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("err = %v, want ErrUnsupported", err)
+	}
+}
+
 // TestPDFDetectedByContent checks that the format is found from the bytes, even
 // with junk before the header, and that the name does not matter.
 func TestPDFDetectedByContent(t *testing.T) {

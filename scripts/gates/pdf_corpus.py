@@ -17,6 +17,8 @@ Gates on each output:
   text      pdftotext output identical to the source's
   render    pdftoppm pixels identical per page (first and last page, or all pages up to 12)
   tags      exiftool reports no author, producer, creator, date, title, subject, keywords or XMP tag
+  qdf       the source's metadata values do not occur in the output decompressed with qpdf --qdf
+            (values also in the source's visible text are not counted)
   mat2      mat2 --show reports no metadata (when mat2 is installed)
   idempotent a second clean of the output gives the same bytes and removes nothing
 """
@@ -115,6 +117,43 @@ def deny_hits(tags):
     return sorted(hits)
 
 
+def qdf_bytes(path, tmpdir):
+    """The file with every stream decompressed and objects in plain text (qpdf QDF)."""
+    if not have("qpdf"):
+        return None
+    out = os.path.join(tmpdir, "qdf-" + os.path.basename(path))
+    r = run(["qpdf", "--qdf", "--object-streams=disable", "--stream-data=uncompress", path, out])
+    if r.returncode not in (0, 3) or not os.path.exists(out):
+        return None
+    with open(out, "rb") as f:
+        return f.read()
+
+
+def metadata_values(tags):
+    """Values of the personal-data tags in a source file, long enough to search for."""
+    vals = set()
+    for k, v in (tags or {}).items():
+        name = k.split(":", 1)[-1]
+        if (name in DENY_TAGS or k.startswith("XMP")) and isinstance(v, str) and len(v) >= 5:
+            vals.add(v)
+    return sorted(vals)
+
+
+def qdf_leaks(src, out, tmpdir):
+    """Returns the source metadata values found in the decompressed output that
+    are not also in the source's visible text."""
+    qdf = qdf_bytes(out, tmpdir)
+    if qdf is None:
+        return None
+    text = text_of(src) or b""
+    leaks = []
+    for v in metadata_values(exif_tags(src)):
+        needle = v.encode("utf-8", "replace")
+        if needle in qdf and needle not in text:
+            leaks.append(v)
+    return leaks
+
+
 def mat2_clean(path):
     if not have("mat2"):
         return None, "mat2 missing"
@@ -208,6 +247,14 @@ def judge(cli, src, workdir):
         if hits:
             failed = True
             reasons.append("metadata left: " + ", ".join(hits[:8]))
+
+    leaks = qdf_leaks(src, out, workdir)
+    if leaks is None:
+        not_checked = True
+        reasons.append("qdf: qpdf could not decompress the output")
+    elif leaks:
+        failed = True
+        reasons.append("source metadata found in the decompressed output: " + " | ".join(leaks[:4])[:160])
 
     ok, detail = mat2_clean(out)
     if ok is None:
