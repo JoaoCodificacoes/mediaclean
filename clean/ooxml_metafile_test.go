@@ -88,18 +88,26 @@ func docxWithPicture(t *testing.T, name, ct string, pic []byte) ([]byte, map[str
 	return p.finish(ov), ov
 }
 
-func TestMetafileEMFDescriptionAndCommentRemoved(t *testing.T) {
-	pic := emfFixture("CANARYEMFDESC7731", []byte("GDICCANARYCOMMENT7731"), "VISIBLEEMF7731")
+func TestMetafileEMFDescriptionRemoved(t *testing.T) {
+	pic := emfFixture("CANARYEMFDESC7731", nil, "VISIBLEEMF7731")
 	res := mustClean(t, mustDocx(t, pic, "image1.emf", "image/x-emf"), Options{})
 	media := readPkg(t, res.Data)["word/media/image1.emf"]
-	if bytes.Contains(media, []byte("CANARYEMF")) || bytes.Contains(media, []byte("CANARYCOMMENT")) {
-		t.Error("EMF description or comment record survived")
+	if bytes.Contains(media, []byte("CANARYEMF")) {
+		t.Error("EMF description survived")
 	}
 	if !bytes.Contains(media, []byte("VISIBLEEMF7731")) {
 		t.Error("EMF visible text was dropped")
 	}
 	if int(binary.LittleEndian.Uint32(media[48:])) != len(media) {
 		t.Error("EMF header byte count does not match the file")
+	}
+}
+
+func TestMetafileEMFCommentWithDataRefused(t *testing.T) {
+	pic := emfFixture("d", []byte("GDICCANARYCOMMENT7731"), "VISIBLEEMF7731")
+	_, err := Clean(context.Background(), mustDocx(t, pic, "image1.emf", "image/x-emf"), Options{})
+	if !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("err = %v, want ErrUnsupported", err)
 	}
 }
 

@@ -9,8 +9,9 @@ import (
 // Windows metafiles inside Office packages. A metafile is a list of drawing
 // records. The records that draw text and shapes are kept as they are, because
 // they are what a reader shows. The header description (free text naming the
-// program and file) is cleared. Comment records are dropped, except EMF+ ones,
-// which carry the drawing layer and are kept whole and listed. A bitmap record
+// program and file) is cleared. EMF+ comments are kept, since they carry the
+// drawing layer. Other comments with data are refused, because they can carry
+// drawing records; empty ones are dropped. A bitmap record
 // that embeds a JPEG or PNG stream is refused, since that stream can carry
 // metadata this cleaner does not read.
 
@@ -49,8 +50,8 @@ func hasEmbeddedJPEGOrPNG(rec []byte) bool {
 	return bytes.Contains(rec, []byte{0xFF, 0xD8, 0xFF}) || bytes.Contains(rec, []byte("\x89PNG\r\n\x1a\n"))
 }
 
-// cleanEMF returns the EMF with the description cleared and comment records
-// dropped, and reports each change to t.
+// cleanEMF returns the EMF with the description cleared. EMF+ comments are kept;
+// an empty comment is dropped; a comment with data is refused.
 func cleanEMF(data []byte, t *ooxTally) ([]byte, error) {
 	out := append([]byte(nil), data...)
 	hsize := int(le32(out, 4))
@@ -91,8 +92,12 @@ func cleanEMF(data []byte, t *ooxTally) ([]byte, error) {
 				t.add(false, KindStructure, "EMF+ comment records kept (drawing layer)", 1)
 				break
 			}
-			b.Write([]byte{byte(emrComment), 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0}) // empty comment, same count
-			t.add(true, KindUnknownBlock, "EMF comment record removed", 1)
+			// A comment with data can hold drawing records (a GDIC comment
+			// does, and dropping one changed the rendered text), so it is refused.
+			if size > 12 {
+				return nil, fmt.Errorf("%w: EMF comment record with data", ErrUnsupported)
+			}
+			t.add(true, KindUnknownBlock, "empty EMF comment record removed", 1)
 		case containsUint32(emfImageRecords, typ) && hasEmbeddedJPEGOrPNG(rec):
 			return nil, fmt.Errorf("%w: EMF bitmap record holds a JPEG or PNG stream", ErrUnsupported)
 		default:
