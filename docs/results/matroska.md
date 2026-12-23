@@ -119,3 +119,12 @@ per file. They are downloaded to a git-ignored cache and never committed.
 
 Reproduce: `go build -o mc ./cmd/mediaclean`, then
 `python3 -I scripts/gates/matroska_check.py "$PWD/mc" /path/to/corpus/*.mkv`.
+
+## Frame rules added in the AVI review
+
+Motion JPEG (V_MJPEG, and VFW tracks with MJPG) frames are cleaned with the JPEG cleaner, keeping the
+AVI1 segment; MPEG-4 Part 2 (V_MPEG4/ISO/ASP and VFW tracks with an MPEG-4 fourcc) frames lose user
+data, except the DivX, XviD and Lavc encoder names that decoders need. Unit test
+`TestMatroskaVideoFrameMetadataIsRemoved`; ffmpeg-generated MJPEG and MPEG-4 files pass the gate.
+These tracks were previously copied with a finding only. Fuzz: FuzzMatroska, fresh cache, three runs
+of 60 s, 1.24 to 1.26 million executions each, no failures.
