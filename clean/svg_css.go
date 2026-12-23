@@ -315,6 +315,31 @@ func cssHasBareBrace(s string) bool {
 	return false
 }
 
+// cssIdent reports whether s is written as a CSS identifier: letters, digits,
+// hyphens, underscores, non-ASCII characters and escapes.
+func cssIdent(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '\\':
+			i++
+			if i < len(s) && isHexDigit(s[i]) {
+				// A hex escape takes one space after it.
+				for i+1 < len(s) && isHexDigit(s[i+1]) {
+					i++
+				}
+				if i+1 < len(s) && isCSSSpace(s[i+1]) {
+					i++
+				}
+			}
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '_', c >= 0x80:
+		default:
+			return false
+		}
+	}
+	return s != ""
+}
+
 // cssOneDeclaration checks one "name: value" piece. It returns the piece as
 // written, or the reason it is dropped.
 func cssOneDeclaration(piece string, env *cssEnv) (string, *cssDrop) {
@@ -332,6 +357,9 @@ func cssOneDeclaration(piece string, env *cssEnv) (string, *cssDrop) {
 	dn := strings.ToLower(strings.TrimSpace(cssDecode(name)))
 	if dn == "" || value == "" {
 		return "", &cssDrop{KindUnknownBlock, "malformed declaration (empty name or value)"}
+	}
+	if !cssIdent(name) || !cssValueLocal(name) {
+		return "", &cssDrop{KindUnknownBlock, "malformed declaration (name is not an identifier)"}
 	}
 	if oddTrailingBackslash(name) || oddTrailingBackslash(value) {
 		// The writer puts a colon after the name and a brace after the value; a
