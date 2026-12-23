@@ -29,6 +29,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import xml.etree.ElementTree as ET
 import posixpath
 
 PASS, FAIL, UNABLE = 0, 1, 2
@@ -209,6 +210,91 @@ def render_check(orig, out):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def xlsx_sheets_xml(path):
+    """Sheet names in order, and each sheet's cells as {ref: (formula, value)}.
+
+    Read from the package parts directly, so a workbook that openpyxl rejects
+    can still be compared."""
+    ns_main = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    ns_rel = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+    ns_pkg = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+    with zipfile.ZipFile(path) as z:
+        wb = ET.fromstring(z.read("xl/workbook.xml"))
+        rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+        target = {r.get("Id"): r.get("Target") for r in rels.iter(ns_pkg + "Relationship")}
+        names, sheets = [], {}
+        for sh in wb.iter(ns_main + "sheet"):
+            name = sh.get("name")
+            names.append((name, sh.get("state", "visible")))
+            t = target.get(sh.get(ns_rel + "id"), "")
+            part = t.lstrip("/") if t.startswith("/") else "xl/" + t
+            cells = {}
+            root = ET.fromstring(z.read(part))
+            for c in root.iter(ns_main + "c"):
+                f = c.find(ns_main + "f")
+                v = c.find(ns_main + "v")
+                cells[c.get("r")] = (
+                    (f.text or "") if f is not None else None,
+                    (v.text or "") if v is not None else None,
+                    c.get("t", ""),
+                )
+            sheets[name] = cells
+    return names, sheets
+
+
+def soffice_csv(src, outdir, profile):
+    """Convert every sheet to CSV with LibreOffice; returns {sheet: text}."""
+    exe = shutil.which("soffice") or "/usr/bin/soffice"
+    base = os.path.splitext(os.path.basename(src))[0]
+    cmd = [exe, f"-env:UserInstallation=file://{profile}", "--headless", "--norestore",
+           "--convert-to", "csv:Text - txt - csv (StarCalc):44,34,76,1,,0,false,true,false,false,false,-1",
+           "--outdir", outdir, src]
+    try:
+        run(cmd, timeout=180)
+    except subprocess.TimeoutExpired:
+        return None
+    out = {}
+    for fn in os.listdir(outdir):
+        if fn.startswith(base + "-") and fn.endswith(".csv"):
+            sheet = fn[len(base) + 1:-4]
+            with open(os.path.join(outdir, fn), encoding="utf-8", errors="replace") as f:
+                out[sheet] = f.read()
+    return out
+
+
+def cells_fallback(orig, out):
+    """Used when openpyxl cannot read the original: compare the XML cells and the
+    LibreOffice CSV of every sheet."""
+    try:
+        na, ca = xlsx_sheets_xml(orig)
+        nb, cb = xlsx_sheets_xml(out)
+    except (KeyError, ET.ParseError, zipfile.BadZipFile) as e:
+        return UNABLE, f"XML of the workbook cannot be read: {e}"[:200]
+    if na != nb:
+        return FAIL, f"sheet names or states {na} became {nb}"
+    for name, _ in na:
+        if ca[name] != cb[name]:
+            ref = next((r for r in set(ca[name]) | set(cb[name]) if ca[name].get(r) != cb[name].get(r)), "?")
+            return FAIL, f"{name}!{ref}: formula or value changed"
+    tmp = tempfile.mkdtemp(prefix="ooxcsv")
+    try:
+        profile = os.path.join(tmp, "profile")
+        da, db = os.path.join(tmp, "a"), os.path.join(tmp, "b")
+        os.makedirs(da)
+        os.makedirs(db)
+        xa = soffice_csv(orig, da, profile)
+        xb = soffice_csv(out, db, profile)
+        if xa is None or xb is None:
+            return UNABLE, "LibreOffice CSV conversion timed out"
+        if not xa:
+            return UNABLE, "LibreOffice wrote no CSV for the original"
+        if xa != xb:
+            return FAIL, "CSV of a sheet differs between original and cleaned"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return PASS, f"{len(na)} sheets: formulas and values from the XML equal, CSV per sheet equal"
+
+
 def cells_check(orig, out):
     try:
         import openpyxl
@@ -218,7 +304,7 @@ def cells_check(orig, out):
         a = openpyxl.load_workbook(orig, data_only=False)
         b = openpyxl.load_workbook(out, data_only=False)
     except Exception as e:  # openpyxl raises many types for odd files
-        return UNABLE, f"openpyxl cannot read the source: {e}"[:200]
+        return cells_fallback(orig, out)
     if a.sheetnames != b.sheetnames:
         return FAIL, f"sheet names {a.sheetnames} became {b.sheetnames}"
     for sa, sb in zip(a.worksheets, b.worksheets):
