@@ -13,4 +13,12 @@ public class MalformedFileException extends FileRefusedException {
     public MalformedFileException(String message) {
         super(message);
     }
+
+    /**
+     * @param message what failed
+     * @param cause the underlying error
+     */
+    public MalformedFileException(String message, Throwable cause) {
+        super(message, cause);
+    }
 }

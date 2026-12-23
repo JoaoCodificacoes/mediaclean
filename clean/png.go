@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
-	"hash/crc32"
 )
 
 var pngSignature = []byte("\x89PNG\r\n\x1a\n")
@@ -124,7 +123,7 @@ func readPNGChunk(data []byte, pos int) (string, []byte, int, error) {
 	}
 	body := data[pos+8 : pos+8+n]
 	want := be32(data, pos+8+n)
-	got := crc32.ChecksumIEEE(data[pos+4 : pos+8+n])
+	got := checksumIEEE(data[pos+4 : pos+8+n])
 	if got != want {
 		return "", nil, 0, fmt.Errorf("%w: PNG chunk CRC does not match", ErrMalformed)
 	}
@@ -137,7 +136,7 @@ func appendPNGChunk(out []byte, typ string, body []byte) []byte {
 	start := len(out)
 	out = append(out, typ...)
 	out = append(out, body...)
-	return binary.BigEndian.AppendUint32(out, crc32.ChecksumIEEE(out[start:]))
+	return binary.BigEndian.AppendUint32(out, checksumIEEE(out[start:]))
 }
 
 // validPNGType checks the four letters of a chunk type: each must be an ASCII

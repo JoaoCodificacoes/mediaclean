@@ -1,77 +1,79 @@
 package io.github.joaocodificacoes.mediaclean;
 
-import java.io.IOException;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.net.http.HttpTimeoutException;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.Semaphore;
 
 /**
- * Removes hidden data from files by calling a MediaClean HTTP service.
+ * Removes hidden data (GPS, device and author details, dates, edit history,
+ * comments, embedded thumbnails) from files.
  *
- * <p>The cleaning itself runs in the service, which uses the same Go code as the
- * {@code mediaclean} command. This class sends the bytes, decodes the answer and
- * turns a refusal into a typed exception. Input and output stay in memory; the
- * client never touches the filesystem.
- *
- * <p>Instances are thread-safe. The number of calls in flight is bounded by
- * {@link Builder#maxConcurrent(int)}: a call that cannot get a slot within
- * {@link Builder#acquireTimeout(Duration)} fails with
- * {@link ServiceUnavailableException} instead of queueing without limit.
+ * <p>The default implementation runs in-process: the cleaner is a WebAssembly
+ * module, compiled to JVM bytecode when the library is built, and it runs inside
+ * your JVM with no native library, no external process and no network access.
+ * Start with {@link #create()}:
  *
  * <pre>{@code
- * MediaClean cleaner = MediaClean.builder(URI.create("http://127.0.0.1:8080")).build();
- * Result result = cleaner.clean(upload, Options.defaults());
+ * try (MediaClean cleaner = MediaClean.create()) {
+ *     Result result = cleaner.clean(upload, Options.defaults());
+ *     byte[] cleaned = result.data();
+ * }
  * }</pre>
+ *
+ * <p>{@link #connect(URI)} returns a client for a MediaClean HTTP service instead.
+ * It is a separate option for when the cleaning must run in another process. It
+ * shares {@link Options}, {@link Report} and the exceptions with this one.
+ *
+ * <p>Implementations are thread-safe. Close an in-process instance when you have
+ * finished with it; {@link #close()} releases its threads and memory.
  */
-public final class MediaClean {
+public interface MediaClean extends AutoCloseable {
 
-    /** Media type of the answer that carries a cleaned file or a refusal. */
-    static final String RECORD_TYPE = "application/x-mediaclean-record";
-
-    private final URI endpoint;
-    private final HttpClient http;
-    private final Semaphore slots;
-    private final Duration acquireTimeout;
-
-    private MediaClean(Builder b) {
-        this.endpoint = b.endpoint;
-        this.http = HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(b.connectTimeout)
-                .build();
-        this.slots = new Semaphore(b.maxConcurrent, true);
-        this.acquireTimeout = b.acquireTimeout;
-    }
-
-    /** Starts a builder for a client that talks to the service at {@code endpoint}. */
-    public static Builder builder(URI endpoint) {
-        return new Builder(Objects.requireNonNull(endpoint, "endpoint"));
+    /**
+     * Creates an in-process cleaner with the default pool and memory settings.
+     *
+     * @return a new cleaner; close it when done
+     */
+    static MediaClean create() {
+        return builder().build();
     }
 
     /**
-     * Cleans a file with the given options.
+     * Starts a builder for an in-process cleaner.
+     *
+     * @return a builder with the defaults set
+     */
+    static Builder builder() {
+        return new Builder();
+    }
+
+    /**
+     * Returns a client for a MediaClean HTTP service. The file is sent to the
+     * service, so this runs in another process.
+     *
+     * @param endpoint the service's base address, for example {@code http://127.0.0.1:8080}
+     * @return a client; closing it is a no-op
+     */
+    static MediaClean connect(URI endpoint) {
+        Objects.requireNonNull(endpoint, "endpoint");
+        return new RemoteMediaClean(endpoint, 4, Duration.ofSeconds(5), Duration.ofSeconds(5));
+    }
+
+    /**
+     * Cleans a file.
      *
      * @param data the file bytes; not modified
      * @param options cleaning options, or {@code null} for {@link Options#defaults()}
      * @return the cleaned bytes and the report of what was removed and kept
-     * @throws UnsupportedFormatException the bytes are not a format the service handles
-     * @throws MalformedFileException the file claims a format but is broken
+     * @throws UnsupportedFormatException the bytes are not a format the cleaner handles
+     * @throws MalformedFileException the file claims a format but its structure is broken
      * @throws EncryptedFileException the content is encrypted and cannot be checked
-     * @throws LimitExceededException the file is larger than a limit
-     * @throws CleaningTimeoutException the service did not finish in time
-     * @throws ServiceUnavailableException the service is busy, unreachable or failed
+     * @throws LimitExceededException the file is larger than a limit, or the memory budget
+     * @throws CleaningTimeoutException the time budget ran out; the work was stopped
+     * @throws CleanerBusyException every cleaner in the pool stayed busy for the whole wait
+     * @throws MediaCleanException any other failure; the message never contains file contents
      */
-    public Result clean(byte[] data, Options options) {
-        Wire.Decoded d = call("/v1/clean", data, options);
-        return new Result(d.format(), d.data(), new Report(d.format(), d.removed(), d.kept()));
-    }
+    Result clean(byte[] data, Options options);
 
     /**
      * Reports what {@link #clean(byte[], Options)} would remove and keep, without
@@ -81,138 +83,75 @@ public final class MediaClean {
      * @param options cleaning options, or {@code null} for {@link Options#defaults()}
      * @return the report
      */
-    public Report inspect(byte[] data, Options options) {
-        Wire.Decoded d = call("/v1/inspect", data, options);
-        return new Report(d.format(), d.removed(), d.kept());
-    }
+    Report inspect(byte[] data, Options options);
 
-    private Wire.Decoded call(String path, byte[] data, Options options) {
-        Objects.requireNonNull(data, "data");
-        Options o = options == null ? Options.defaults() : options;
-        long limit = o.maxInputBytes() > 0 ? o.maxInputBytes() : Options.DEFAULT_MAX_INPUT_BYTES;
-        if (data.length > limit) {
-            throw new LimitExceededException("input is " + data.length + " bytes, limit is " + limit);
-        }
-        acquire();
-        try {
-            HttpRequest request = HttpRequest.newBuilder(uri(path, o))
-                    .timeout(o.timeout() != null ? o.timeout() : Options.DEFAULT_TIMEOUT)
-                    .header("Content-Type", "application/octet-stream")
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(data))
-                    .build();
-            HttpResponse<byte[]> response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
-            return answer(response);
-        } catch (HttpTimeoutException e) {
-            throw new CleaningTimeoutException("the service did not answer in time", e);
-        } catch (IOException e) {
-            throw new ServiceUnavailableException("the service could not be reached", e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new ServiceUnavailableException("the call was interrupted", e);
-        } finally {
-            slots.release();
-        }
-    }
+    /** Releases the cleaner's threads and memory. Calls after this fail with {@link IllegalStateException}. */
+    @Override
+    void close();
 
-    private void acquire() {
-        try {
-            if (!slots.tryAcquire(acquireTimeout.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)) {
-                throw new ServiceUnavailableException("too many calls in progress; try again");
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new ServiceUnavailableException("the call was interrupted", e);
-        }
-    }
+    /** Builder for the in-process cleaner. */
+    final class Builder {
 
-    private static Wire.Decoded answer(HttpResponse<byte[]> response) {
-        String type = response.headers().firstValue("Content-Type").orElse("");
-        if (!type.startsWith(RECORD_TYPE)) {
-            throw new ServiceUnavailableException("unexpected answer from the service (HTTP " + response.statusCode() + ")");
-        }
-        Wire.Decoded d = Wire.decode(response.body());
-        switch (d.status()) {
-            case Wire.OK:
-                return d;
-            case Wire.UNSUPPORTED:
-                throw new UnsupportedFormatException(d.message());
-            case Wire.MALFORMED:
-                throw new MalformedFileException(d.message());
-            case Wire.ENCRYPTED:
-                throw new EncryptedFileException(d.message());
-            case Wire.LIMIT:
-                throw new LimitExceededException(d.message());
-            case Wire.TIMEOUT:
-                throw new CleaningTimeoutException(d.message());
-            default:
-                throw new MediaCleanException("the service failed: " + d.message());
-        }
-    }
-
-    private URI uri(String path, Options o) {
-        List<String> q = new ArrayList<>();
-        flag(q, "hidden", o.removeHiddenContent());
-        flag(q, "values", o.includeValues());
-        flag(q, "drop_profile", o.dropColorProfile());
-        if (o.timeout() != null) {
-            q.add("timeout_ms=" + o.timeout().toMillis());
-        }
-        num(q, "max_input", o.maxInputBytes());
-        num(q, "max_decompressed", o.maxDecompressedBytes());
-        num(q, "max_entries", o.maxEntries());
-        num(q, "max_depth", o.maxDepth());
-        num(q, "max_pixels", o.maxPixels());
-        String query = q.isEmpty() ? "" : "?" + String.join("&", q);
-        return endpoint.resolve(path + query);
-    }
-
-    private static void flag(List<String> q, String name, boolean on) {
-        if (on) {
-            q.add(name + "=1");
-        }
-    }
-
-    private static void num(List<String> q, String name, long v) {
-        if (v > 0) {
-            q.add(name + "=" + v);
-        }
-    }
-
-    /** Builder for {@link MediaClean}. */
-    public static final class Builder {
-        private final URI endpoint;
-        private int maxConcurrent = 4;
+        private int poolSize = 2;
+        private long maxInstanceMemoryBytes = InProcessMediaClean.DEFAULT_MAX_INSTANCE_MEMORY;
         private Duration acquireTimeout = Duration.ofSeconds(5);
-        private Duration connectTimeout = Duration.ofSeconds(5);
 
-        private Builder(URI endpoint) {
-            this.endpoint = endpoint;
+        private Builder() {
         }
 
-        /** Calls allowed in flight at once. Default 4. Must be at least 1. */
-        public Builder maxConcurrent(int maxConcurrent) {
-            if (maxConcurrent < 1) {
-                throw new IllegalArgumentException("maxConcurrent must be at least 1");
+        /**
+         * Cleaners that can run at once. Each one holds up to
+         * {@link #maxInstanceMemory(long)} of memory, so the most the pool can hold
+         * is this number times that size. Default 2.
+         *
+         * @param poolSize a number from 1 to 16
+         * @return this builder
+         */
+        public Builder poolSize(int poolSize) {
+            if (poolSize < 1 || poolSize > 16) {
+                throw new IllegalArgumentException("poolSize must be from 1 to 16");
             }
-            this.maxConcurrent = maxConcurrent;
+            this.poolSize = poolSize;
             return this;
         }
 
-        /** How long a call waits for a free slot before it fails. Default 5 seconds. */
+        /**
+         * Largest memory one cleaner may use, in bytes. A file that needs more is
+         * refused with {@link LimitExceededException}. Default 256 MiB; at least 8 MiB.
+         *
+         * @param bytes the memory cap per cleaner
+         * @return this builder
+         */
+        public Builder maxInstanceMemory(long bytes) {
+            if (bytes < InProcessMediaClean.MIN_INSTANCE_MEMORY || bytes > InProcessMediaClean.MAX_INSTANCE_MEMORY) {
+                throw new IllegalArgumentException("maxInstanceMemory must be from 8 MiB to 2 GiB");
+            }
+            this.maxInstanceMemoryBytes = bytes;
+            return this;
+        }
+
+        /**
+         * How long a call waits for a free cleaner before it fails. Default 5 seconds.
+         *
+         * @param acquireTimeout a positive duration
+         * @return this builder
+         */
         public Builder acquireTimeout(Duration acquireTimeout) {
-            this.acquireTimeout = Objects.requireNonNull(acquireTimeout, "acquireTimeout");
+            if (acquireTimeout == null || acquireTimeout.isNegative() || acquireTimeout.isZero()) {
+                throw new IllegalArgumentException("acquireTimeout must be positive");
+            }
+            this.acquireTimeout = acquireTimeout;
             return this;
         }
 
-        /** Connection timeout. Default 5 seconds. */
-        public Builder connectTimeout(Duration connectTimeout) {
-            this.connectTimeout = Objects.requireNonNull(connectTimeout, "connectTimeout");
-            return this;
-        }
-
-        /** Builds the client. */
+        /**
+         * Builds the cleaner. This loads the module, which takes a few hundred
+         * milliseconds the first time in a JVM.
+         *
+         * @return a new in-process cleaner
+         */
         public MediaClean build() {
-            return new MediaClean(this);
+            return new InProcessMediaClean(poolSize, maxInstanceMemoryBytes, acquireTimeout);
         }
     }
 }

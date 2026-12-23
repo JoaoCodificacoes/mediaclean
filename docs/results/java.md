@@ -1,45 +1,192 @@
-# Java package: spike, decision and gates
+# Java package: in-process WebAssembly cleaner
 
 Date: 2026-12-23 (UTC). Branch `family/java`. Scope: the Java half of the v0.8 plan
 (`docs/PLAN.md`, "Java package"). PSD is not part of this branch.
 
 ## Decision
 
-**The in-process WebAssembly build is not good enough. The Java package calls a
-small HTTP service (`cmd/mediaclean-serve`, same Go code, same record format) instead.**
+**The Java package runs the cleaner in-process.** Java users add one dependency and
+call it. The cleaner is the Go code built to WebAssembly by Maven, and Chicory compiles
+that module to bytecode at build time. An HTTP client (`MediaClean.connect(URI)`) remains
+as a separate option for cleaning in another process.
 
-Threshold, set before the runs: a phone-class JPEG (about 1.5 MB, 12 MP) must take
-at most 200 ms warm (median, one instance, in-process), cold start at most 1 s,
-and a 200 MB file must be cleaned with repeated calls on one instance without
-exhausting a 1 GB heap.
+History. The first spike chose an HTTP service, because the in-process build missed a
+200 ms threshold for a 12 MP photo (342 ms warm). That threshold was set by the
+coordinator, not by the owner. The owner overruled the service decision: a Java
+user must not need a service, a native library or an external process. The owner
+also accepted a warm time of 342 ms for a 12 MP photo as acceptable. The service
+work stays in the branch as the `connect` option, and the numbers below include the
+in-process results after the changes that followed the overrule.
 
-| Requirement | Chicory, build-time compiled (AOT) | Result |
+## Results at a glance
+
+| Requirement | Result |
+|---|---|
+| One dependency, in-process, no native library or process | `com.dylibso.chicory:runtime` is the only transitive dependency |
+| Cold start: `MediaClean.create()` | about 1 s on a quiet machine, 1 to 3 s under load (module load and first instance) |
+| First clean of a 1.5 MB, 12 MP JPEG (new JVM, CPU time) | 295 ms (includes instance creation) |
+| Warm 1.5 MB JPEG, CPU time, median | 5.5 to 8 ms on a quiet run; 13 ms under load 12 |
+| Warm 12 MP PNG | 3.8 to 5.9 ms |
+| Byte identity with the native CLI | corpus 288 files and 21 samples: all cleaned outputs identical (gate section) |
+| Sustained load, 8 threads, 60 s | 1155 results, 0 mismatched, 0 failed at `-Xmx1g` |
+| Tests | 36 pass on JDK 17 and JDK 21 |
+
+Warm timings are thread CPU time from `ThreadMXBean`, with the machine shared and
+its load between 5 and 28 during the session. Ratios between paired runs held; absolute
+values moved by about 3 times. The numbers are not from a quiet, dedicated machine.
+
+## JPEG speed: what was slow and what changed
+
+The warm JPEG path was 341 ms (1.5 MB, 12 MP). Each step below is a separate commit.
+
+| Step | Warm median (CPU) | Cause and change |
 |---|---|---|
-| Phone JPEG, warm median | 342 ms on a quiet machine; 1036 ms under load | fails (200 ms) |
-| Phone JPEG, cold (new JVM, parse + instance + first call) | 856 ms | passes |
-| 200 MB file, one call, default heap | 1.7 s total; first call 1.2 s | passes |
-| 200 MB file, repeated calls, 1 GB heap | 1 GB heap runs out; repeated calls on the default heap trap on memory growth | fails |
-| Concurrency | 8 threads: no throughput gain on 4 vCPU (32 phone calls: 14.1 s; 1 thread: 5.7 s for 16) | fails |
-| Timeout | the thread stops within 16 ms of the interrupt | passes |
-| Hostile file, then a good one | good file byte-identical to the native output | passes |
+| Before | 341 ms | the entropy scan ran in HotSpot's interpreter: `cleanJPEG` with the scan inlined was over 8000 bytes of bytecode, the JIT limit |
+| `hot-path: keep the JPEG scan loop out of the interpreter` | 19 to 21 ms | `jpegScanEnd` marked `noinline`, so the function stays small enough to compile |
+| `hot-path: skip eight bytes at a time in the JPEG entropy scan` | 17 ms | `bytes.IndexByte` is a byte loop in WebAssembly, and each byte is a Chicory memory call; `nextFF` tests eight bytes per load |
+| `Raise the GC threshold in the cleaner module` | 5.5 to 8 ms (min 4.3) | the collector ran several times per photo; GOGC 400 set on the first call, bounded by the instance memory cap |
 
-The gap to native is the main cost. Warm, the JPEG path takes about 40 times the
-native time, in paired runs under the same load (native 26.6 ms, WebAssembly
-1036 ms; earlier quiet runs 8 ms and 342 ms). Turning off the Go garbage collector
-did not change it (363 ms), so the cost is computation in WebAssembly, not
-allocation.
+Profile after the first two steps, sampled with JFR and named from the wasm name section:
+the scan was about 27 percent and the collector about 15 percent of the samples. The
+input copy into module memory and the output copy out cost under 1 ms together, so copies
+were not the problem. The earlier per-call copy count was not the cost.
 
-The fallback serves every format from one code path. Its output is the native
-output by construction, and the gates below check that on real files.
+Commons Imaging on the same file: 4.2 to 5.4 ms. So for the 1.5 MB JPEG we are at the
+target (6 ms) on a quiet run, and not faster than Commons. See the benchmark below.
 
-## Spike numbers
+Floor and why. The remaining JPEG cost is the scan, which still reads the entropy data
+one 8-byte word per Chicory memory call. The next step is a host-side scan kernel (a
+`scan_end` import that scans the Java copy of the input), which would remove most of
+that cost. It was not built in this round. We do not stop the scan at the true end of
+the image: everything after the scan start is kept as before, as Commons does.
+
+PNG: 13.8 ms before, 3.8 ms after the host CRC-32 import (`mediaclean.crc32`, computed with
+`java.util.zip.CRC32`). About 80 percent of the PNG time had been the software CRC table loop.
+
+Hot-function check: `HotMethodSizeTest` (in `mvn verify`) reads the bytecode size of the
+named hot Go functions (`clean.nextFF`, `clean.jpegScanEnd`, `clean.readMarker`) and fails
+when one is over 8000 bytes, when it is missing, or when it is renamed. Other large
+functions (for example `cleanPNG`, `cleanWebP`, `cleanAIFF`) are over the limit too; none
+was hot in the profiles, so they are not on the list.
+
+## Benchmark against Apache Commons Imaging
+
+Test scope only (`commons-imaging` 1.0.0-alpha6, Apache-2.0, never a runtime dependency).
+`scripts/bench-commons.sh INPUT_DIR` runs one tool per JVM on each file; `scripts/make-bench-inputs.py`
+makes the inputs. Each JVM does one first call and then repeated warm calls; the numbers
+are thread CPU time (ms) on the shared machine at load 12.
+
+Commons: JPEG is its Exif, XMP and IPTC removers in sequence. Commons 1.0.0-alpha6 has no
+PNG or GIF metadata writer, so its PNG and GIF removal is decode (`Imaging.getBufferedImage`)
+followed by an ImageIO re-encode; that is the cost of a full decode and encode, and the output
+pixels are not compared.
+
+| Format | Size | MediaClean first | MediaClean warm median (min) | Commons first | Commons warm median (min) | Left by MediaClean | Left by Commons |
+|---|---|---|---|---|---|---|---|
+| JPEG | 1.5 MB | 295 | 13.1 (6.1) | 87 | 5.4 (4.2) | none | PLANT-COM (comment) |
+| JPEG | 5 MB | 309 | 23.6 (14.0) | 106 | 19.3 (18.3) | none | PLANT-COM |
+| JPEG | 25 MB | 442 | 66.6 (57.6) | 236 | 106.3 (97.6) | none | PLANT-COM |
+| PNG | 1.5 MB | 263 | 5.9 (4.2) | 314 | 118.1 (99.8) | none | none |
+| PNG | 5 MB | 264 | 18.0 (10.5) | 649 | 403.9 (315.3) | none | none |
+| PNG | 25 MB | 380 | 61.5 (52.4) | 2370 | 2061.9 (1862.4) | none | none |
+| GIF | 1.5 MB | 231 | 4.7 (4.0) | 679 | 332.6 (287.8) | none | none |
+| GIF | 5 MB | 287 | 15.7 (12.5) | 1480 | 907.6 (841.7) | none | none |
+| GIF | 25 MB | 361 | 47.3 (41.2) | 6220 | 5281.9 (4784.3) | none | none |
+
+Planted markers: PLANT-EXIF (Exif ImageDescription), PLANT-XMP, PLANT-IPTC, PLANT-COM and
+PLANT-TEXT (PNG tEXt). They were searched for in the output bytes. MediaClean left none of
+them in any of the nine files. Commons' JPEG chain left the JPEG comment (its three
+removers do not handle COM segments); its PNG and GIF re-encodes drop the text and comment
+chunks because ImageIO does not copy them.
+
+TIFF is not in the benchmark: the cleaner does not support TIFF as a format yet.
+
+Read the table with the caveats above. Commons' 1.5 MB JPEG is faster in this run, and
+our 5 MB JPEG is slower; at 25 MB we are faster. The first call is slower for MediaClean
+because it builds the instance.
+
+## Sizing
+
+Peak heap for one clean in a fresh JVM (`SizingProbe`, instance cap 1 GiB so the cap does not
+refuse the input; JPEG noise pictures):
+
+| Input | Instance memory (wasm pages) | JVM heap peak |
+|---|---|---|
+| 1.4 MB | 6 MB | 44 MB |
+| 4.8 MB | 13 MB | 52 MB |
+| 23.8 MB | 51 MB | 111 MB |
+| 95.3 MB | 195 MB | 463 MB |
+| 192.8 MB (MP4) | 391 MB | 866 MB |
+
+Largest input that cleaned, at a fixed JVM heap (measured points):
+
+| `-Xmx` | Largest measured input | Result |
+|---|---|---|
+| 512m | 95 MB JPEG passes (peak 470 MB); 193 MB MP4 fails with OutOfMemoryError in the probe | the library turns the out-of-memory into `LimitExceededException` |
+| 1g | 193 MB MP4 passes (peak 866 MB) | the 256 MiB input ceiling needs about 1.1 GB by linear scaling (not measured) |
+| 2g | 193 MB MP4 passes (peak 879 MB) | 256 MiB input expected to fit (not measured) |
+
+The 25 MiB default input with two cleaners fits a 512 MB heap comfortably (111 MB peak per call).
+Eight threads sharing a pool need the heap for eight instances: see the stress run below.
+
+## Stress: 8 threads, one shared cleaner, compared with the CLI
+
+`StressRun` shares one `MediaClean` (pool of 8) among 8 threads for 60 s and compares every
+result with the native CLI's output for the same file (phone.jpg, p.png, a.mp3, motion.jpg,
+clip5.mp4).
+
+| Heap | Results | Mismatched | Failed |
+|---|---|---|---|
+| `-Xmx512m` | 559 | 0 | 1: `LimitExceededException` (out-of-memory guard) |
+| `-Xmx1g` | 1155 | 0 | 0 |
+
+The failure is the intended outcome of a too-small heap: a call that cannot fit gets a typed
+exception and the next call works. Size the heap for `poolSize` times the largest instance.
+
+## Gates: byte identity with the native CLI (in-process)
+
+`scripts/gate_cli.py` runs the native `mediaclean --json` on a copy and the in-process cleaner
+(`CliGate`, with the CLI's limits) on the same bytes. The gate passes when the cleaned bytes are
+identical, the reports are equal (format, removed and kept, kind, location, count), and a refusal
+maps to the same exception class as the CLI's error text.
+
+| Set | Files | Byte-identical, report equal | Refused, same class | Failed |
+|---|---|---|---|---|
+| `adv/in` sample inputs (AAC, AIFF, FLAC, M4A, MP3, WAV, MP4, MOV, SVG, BMP, GIF, JPEG, PNG, WebP) | 21 | 20 | 1 | 0 |
+| Corpus (288 files, 190 MB) | 288 | 134 | 154 | 0 |
+
+Corpus refusals by class: 138 unsupported format, 16 malformed file (as the CLI reports them).
+
+## Package
+
+Location: `java/`. Maven coordinate `io.github.joaocodificacoes:mediaclean:0.1.0-SNAPSHOT`.
+Runtime dependency: `com.dylibso.chicory:runtime` 1.7.5 (Apache-2.0), with `wasm` 1.7.5
+transitively. The build-time compiler plugin `chicory-compiler-maven-plugin` 1.7.5 turns the
+module into classes during the build; the compiler is not needed at run time. Java 17 release,
+compiled with `-Xlint:all -Werror`. Verified on JDK 17 and JDK 21: 36 tests each.
+
+A consumer project that depends only on the installed artifact (`mvn install` to a scratch
+repository) resolves `mediaclean`, `runtime` and `wasm`, and its clean of phone.jpg is
+byte-identical to the CLI's output.
+
+Public API: `MediaClean` (`create()`, `builder()`, `connect(URI)`, `clean`, `inspect`, `close`),
+`Options` (builder with hard ranges), `Report`, `Finding`, `Result`, and the exceptions.
+Formats are not listed in Java: the module reports the format name, and `FormatListTest`
+fails if a format name appears as a literal in the Java sources.
+
+## Earlier measurements (kept for the record)
+
+These were taken before the owner's overrule, on the earlier WebAssembly build (before the
+JPEG scan fix and the GC setting). They explain the 341 ms starting point.
+
+### Spike measurements
 
 Environment: 4 vCPU shared machine, 15 GB RAM, JDK 21.0.13, Go 1.27.5 (module
 `go 1.26.0`), Chicory 1.7.5 (latest release on Maven Central when checked). The
 machine's load average was 5 to 20 during the runs, so absolute numbers vary by
 about 3 times. Ratios between paired runs are stable.
 
-Inputs (`java/spike/scripts/make-inputs.sh`): `phone.jpg` 1.48 MB, 4032x3024,
+Inputs (`java/scripts/make-inputs.sh`): `phone.jpg` 1.48 MB, 4032x3024,
 with Apple and GPS tags, generated; `clip5.mp4` 4.8 MB, generated; `clip25.mp4`
 25.2 MB, generated; `big200.mp4` 202 MB, generated (the copy in the sample
 directory, not committed); `hostile.jpg`, a JPEG header followed by random bytes.
@@ -84,7 +231,7 @@ With `-Xmx256m` the photo and the 25 MB clip both succeed.
 Output check: the WebAssembly output of phone.jpg is byte-identical to the native
 output.
 
-### Fallback service (`cmd/mediaclean-serve`)
+### Service numbers (`cmd/mediaclean-serve`, kept)
 
 Same machine, same load window as the paired runs, via a local HTTP call (Python client):
 
@@ -102,110 +249,36 @@ Same machine, same load window as the paired runs, via a local HTTP call (Python
 client limit lower than the file size returns 413. A hostile file followed by a
 good one returns 422, then 200 with the same output as the CLI.
 
-## Package
-
-Location: `java/` (Maven, `io.github.joaocodificacoes:mediaclean:0.1.0-SNAPSHOT`).
-Java 17, JUnit 5.11.4 (test only), maven-compiler 3.13.0, maven-surefire 3.5.2,
-maven-jar 3.4.2. No runtime dependencies. Compiled with `-Xlint:all -Werror`.
-
-- `MediaClean` (thread-safe; `clean`, `inspect`; `maxConcurrent` bound with an
-  acquire timeout), `Options` (immutable builder), `Report` and `Finding`
-  (immutable; `Finding.toString` omits the value), `Result`, typed exceptions:
-  `UnsupportedFormatException`, `MalformedFileException`, `EncryptedFileException`,
-  `LimitExceededException` (under `FileRefusedException`), `CleaningTimeoutException`,
-  `ServiceUnavailableException`, all under `MediaCleanException`.
-- The client never reads files, and the service never writes them. The service
-  recovers panics per request and never logs bodies.
-- Formats are never listed in Java. The service reports the format name; a new
-  format needs no Java change. `FormatListTest` fails if any format name from
-  `clean/clean.go` appears as a literal in the Java sources, and
-  `unknownFormatNameIsPassedThrough` checks a name the Java side has never seen.
-- Limits: the client refuses an input over `maxInputBytes` before sending. Limits
-  from the client only lower the service's values.
-- Javadoc: `javadoc -Xdoclint:all` reports no errors. The warnings are missing
-  `@return` and `@param` tags on the option accessors.
-
-Record format: `internal/wire/wire.go` (little-endian; status; data; findings).
-Status values: 0 ok, 1 unsupported, 2 malformed, 3 encrypted, 4 limit, 5 internal,
-6 timeout. HTTP status codes follow the record: 200, 415, 422, 413, 504, 500.
-
-## Gates
-
-Command (after `go build -o java/spike/build/mediaclean-native ./cmd/mediaclean`
-and `go build -o java/spike/build/mediaclean-serve ./cmd/mediaclean-serve`, and
-`mediaclean-serve -addr 127.0.0.1:8081` running):
-
-```sh
-cd java && mvn verify
-python3 scripts/gate_cli.py --cli spike/build/mediaclean-native \
-  --service http://127.0.0.1:8081 --test-classes target/test-classes \
-  --classes target/classes --work gate-work FILES...
-```
-
-`scripts/gate_cli.py` runs the CLI on a copy with `--json`, runs the Java client
-on the same bytes, then checks: cleaned bytes identical, reports equal (format,
-removed and kept findings with kind, location and count; values off, as in the
-default), and a refusal maps to the same exception class as the CLI's error text.
-
-| Set | Files | Byte-identical and report-equal | Refused, same class | Failed |
-|---|---|---|---|---|
-| `adv/in` sample inputs plus phone, clip5, clip25, hostile | 25 | 23 | 2 | 0 |
-| Corpus (`corpus/`, 288 files, 190 MB) | 288 | 134 | 154 | 0 |
-
-Corpus refusals by class (CLI): 138 unsupported format, 16 malformed file.
-
-Unit tests: `mvn verify` runs 23 tests (record decoding and its bounds, client
-query parameters, refusal mapping, timeout, unreachable service, bounded
-concurrency, oversized input without a request, option validation, format list).
-Go tests: `go test ./cmd/mediaclean-serve` (6 tests: refusal record and HTTP status,
-inspect with empty data, client cannot raise limits, oversized input, budget).
 
 ## Not checked
 
 - The container image was not built: no Docker in this session. `java/container/Dockerfile`
-  is written but unverified. Base images are not pinned by digest.
-- The service's memory on the 200 MB file (its RSS under `GOMEMLIMIT=1GiB`) was not measured.
-- Sustained load over minutes, and a service restart under load, were not run.
-- Real device photos (HEIC, camera JPEG) and real videos were not used: the photo and the clips are generated. The corpus is public files, not device originals.
-- The gates compare with the native CLI, not with exiftool or mat2 on the Java output. The
-  Java path adds no processing, so the format gates of the Go family apply to it.
-- The WebAssembly module is not shipped and has no gate. It is buildable with
-  `java/spike/scripts/build-wasm.sh`.
-- Javadoc was run with the JDK tool, not through `maven-javadoc-plugin` (not pinned yet).
-
-## Proposed CI and release steps (not done; for the owner)
-
-1. CI job `go`: `go vet ./...`, `go test ./cmd/... ./internal/...`.
-2. CI job `java`: `cd java && mvn -B verify` on JDK 17 and 21.
-3. CI job `gate`: build the native CLI and the service, run `scripts/gate_cli.py` on
-   the public corpus cache (the corpus is downloaded, not committed).
-4. CI job `image`: build `java/container/Dockerfile`, scan it, and run the gate
-   against the container. Pin the base images by digest first.
-5. Release: `mvn -B package`, attach `target/mediaclean-<version>.jar` and the
-   container image to the GitHub Release. Maven Central needs the owner's
-   account and signing key. Neither the release nor a registry push was done.
+  is unverified. Base images are not pinned by digest.
+- Javadoc was not run through `maven-javadoc-plugin`.
+- TIFF was not benchmarked (not a supported format).
+- Real device photos and videos were not used: the photo and the clips are generated, and the
+  corpus is public files.
+- The JPEG 1.5 MB warm median is at the target on a quiet run and not faster than Commons
+  (5.4 ms). The host scan kernel is the next step if it has to be faster.
+- Output pixels of Commons' PNG and GIF re-encode were not compared.
+- Nothing was published: no Maven Central, no tag, no release, no image push.
 
 ## Licences
 
-`java/NOTICE` lists the components: no runtime dependencies in the jar; JUnit
-(EPL-2.0, test only); `golang.org/x/image` v0.42.0 (BSD-3-Clause) in the service
-image, with its LICENSE copied into the image; Chicory 1.7.5 (Apache-2.0), spike
-only, not shipped.
+See `java/NOTICE`. Shipped in the jar: Chicory runtime and wasm (Apache-2.0). Test only: JUnit
+(EPL-2.0), commons-imaging (Apache-2.0). Service image: golang.org/x/image (BSD-3-Clause).
 
-## Reproduce the spike
+## Reproduce
 
 ```sh
-java/spike/scripts/make-inputs.sh INPUTS_DIR      # needs ffmpeg and exiftool
-java/spike/scripts/build-wasm.sh                  # wasm, native CLI and service under java/spike
-cd java/spike
-mvn -q -B package
-mvn -q -B dependency:copy-dependencies -DoutputDirectory=lib
-java -cp "target/classes:lib/*" spike.Bench cold src/main/resources/mediaclean.wasm 1 INPUTS_DIR/phone.jpg
-java -Daot=true -cp "target/classes:lib/*" spike.Bench warm src/main/resources/mediaclean.wasm 1 INPUTS_DIR/phone.jpg x 10
-python3 scripts/native.py build/mediaclean-native INPUTS_DIR/phone.jpg 10
-python3 scripts/svc_bench.py http://127.0.0.1:8080 INPUTS_DIR/phone.jpg 8 16
+cd java
+mvn verify                                              # builds with Go, runs 36 tests
+scripts/make-bench-inputs.py INPUTS_DIR                 # planted inputs (needs Pillow)
+mvn -q dependency:build-classpath -Dmdep.outputFile=target/deps.txt
+scripts/bench-commons.sh INPUTS_DIR > results.tsv       # benchmark, one JVM per run
+java -Xmx512m -cp target/test-classes:target/classes:$(cat target/deps.txt) \
+  io.github.joaocodificacoes.mediaclean.bench.StressRun 60 8 FILE:CLI_OUTPUT ...
+python3 -I scripts/gate_cli.py --cli NATIVE_CLI --test-classes target/test-classes \
+  --classes target/classes --deps target/deps.txt --work WORK FILES...
 ```
 
-The `Bench` modes are `cold`, `warm`, `conc`, `timeout` and `hostile`; the 4th
-argument of each is the flags string (`x` for none, `h` for hidden content).
-Use `-Daot=true` with the build-time compiled module.

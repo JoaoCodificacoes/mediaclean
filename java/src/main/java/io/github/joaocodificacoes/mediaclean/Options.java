@@ -11,10 +11,25 @@ import java.time.Duration;
  */
 public final class Options {
 
-    /** The largest input the client sends by default. Matches the service default. */
-    public static final long DEFAULT_MAX_INPUT_BYTES = 256L << 20;
+    /** The largest input accepted by default: 25 MiB. */
+    public static final long DEFAULT_MAX_INPUT_BYTES = 25L << 20;
 
-    /** Time allowed for one call when none is set. */
+    /** The largest value {@link Builder#maxInputBytes(long)} accepts: 256 MiB. */
+    public static final long MAX_INPUT_BYTES_LIMIT = 256L << 20;
+
+    /** Largest decompressed size accepted: 256 MiB. */
+    public static final long MAX_DECOMPRESSED_LIMIT = 256L << 20;
+
+    /** Largest entry count accepted. */
+    public static final int MAX_ENTRIES_LIMIT = 1_000_000;
+
+    /** Deepest nesting accepted. */
+    public static final int MAX_DEPTH_LIMIT = 64;
+
+    /** Largest pixel count accepted: 400 million. */
+    public static final long MAX_PIXELS_LIMIT = 400_000_000L;
+
+    /** Time allowed for one call when none is set: 30 seconds. */
     public static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(30);
 
     private static final Options DEFAULTS = new Builder().build();
@@ -60,7 +75,7 @@ public final class Options {
     /** Remove embedded colour profiles. Default false. */
     public boolean dropColorProfile() { return dropColorProfile; }
 
-    /** Largest accepted input in bytes; 0 for the default. */
+    /** Largest accepted input in bytes; 0 for the default of 25 MiB. */
     public long maxInputBytes() { return maxInputBytes; }
 
     /** Largest decompressed size in bytes; 0 for the default. */
@@ -102,20 +117,20 @@ public final class Options {
         /** See {@link Options#dropColorProfile()}. */
         public Builder dropColorProfile(boolean v) { this.dropColorProfile = v; return this; }
 
-        /** See {@link Options#maxInputBytes()}. Must not be negative. */
-        public Builder maxInputBytes(long v) { this.maxInputBytes = nonNegative(v, "maxInputBytes"); return this; }
+        /** See {@link Options#maxInputBytes()}. From 0 to {@link Options#MAX_INPUT_BYTES_LIMIT}. */
+        public Builder maxInputBytes(long v) { this.maxInputBytes = range(v, 0, MAX_INPUT_BYTES_LIMIT, "maxInputBytes"); return this; }
 
-        /** See {@link Options#maxDecompressedBytes()}. Must not be negative. */
-        public Builder maxDecompressedBytes(long v) { this.maxDecompressedBytes = nonNegative(v, "maxDecompressedBytes"); return this; }
+        /** See {@link Options#maxDecompressedBytes()}. From 0 to {@link Options#MAX_DECOMPRESSED_LIMIT}. */
+        public Builder maxDecompressedBytes(long v) { this.maxDecompressedBytes = range(v, 0, MAX_DECOMPRESSED_LIMIT, "maxDecompressedBytes"); return this; }
 
-        /** See {@link Options#maxEntries()}. Must not be negative. */
-        public Builder maxEntries(int v) { this.maxEntries = (int) nonNegative(v, "maxEntries"); return this; }
+        /** See {@link Options#maxEntries()}. From 0 to {@link Options#MAX_ENTRIES_LIMIT}. */
+        public Builder maxEntries(int v) { this.maxEntries = (int) range(v, 0, MAX_ENTRIES_LIMIT, "maxEntries"); return this; }
 
-        /** See {@link Options#maxDepth()}. Must not be negative. */
-        public Builder maxDepth(int v) { this.maxDepth = (int) nonNegative(v, "maxDepth"); return this; }
+        /** See {@link Options#maxDepth()}. From 0 to {@link Options#MAX_DEPTH_LIMIT}. */
+        public Builder maxDepth(int v) { this.maxDepth = (int) range(v, 0, MAX_DEPTH_LIMIT, "maxDepth"); return this; }
 
-        /** See {@link Options#maxPixels()}. Must not be negative. */
-        public Builder maxPixels(long v) { this.maxPixels = nonNegative(v, "maxPixels"); return this; }
+        /** See {@link Options#maxPixels()}. From 0 to {@link Options#MAX_PIXELS_LIMIT}. */
+        public Builder maxPixels(long v) { this.maxPixels = range(v, 0, MAX_PIXELS_LIMIT, "maxPixels"); return this; }
 
         /** See {@link Options#timeout()}. Must be positive; {@code null} restores the default. */
         public Builder timeout(Duration v) {
@@ -131,9 +146,9 @@ public final class Options {
             return new Options(this);
         }
 
-        private static long nonNegative(long v, String name) {
-            if (v < 0) {
-                throw new IllegalArgumentException(name + " must not be negative");
+        private static long range(long v, long min, long max, String name) {
+            if (v < min || v > max) {
+                throw new IllegalArgumentException(name + " must be from " + min + " to " + max);
             }
             return v;
         }

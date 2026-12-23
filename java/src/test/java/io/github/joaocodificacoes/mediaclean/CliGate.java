@@ -1,7 +1,6 @@
 package io.github.joaocodificacoes.mediaclean;
 
 import java.io.IOException;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -13,7 +12,10 @@ import java.util.Arrays;
  * name of the exception it threw. scripts/gate_cli.py compares the output with the
  * native mediaclean command.
  *
- * <p>Usage: CliGate SERVICE_URL OUT_DIR FILE...
+ * <p>It runs the in-process cleaner with the CLI's limits (input up to 256 MiB, cap
+ * 2 GiB per instance), so that the only difference left is the cleaner itself.
+ *
+ * <p>Usage: CliGate OUT_DIR FILE...
  */
 public final class CliGate {
 
@@ -21,16 +23,16 @@ public final class CliGate {
     }
 
     public static void main(String[] args) throws IOException {
-        URI endpoint = URI.create(args[0]);
-        Path out = Path.of(args[1]);
+        Path out = Path.of(args[0]);
         Files.createDirectories(out);
-        MediaClean client = MediaClean.builder(endpoint).maxConcurrent(2).build();
+        Options cliLimits = Options.builder().maxInputBytes(Options.MAX_INPUT_BYTES_LIMIT).build();
+        MediaClean client = MediaClean.builder().maxInstanceMemory(2048L << 20).build();
         int n = 0;
-        for (String f : Arrays.copyOfRange(args, 2, args.length)) {
+        for (String f : Arrays.copyOfRange(args, 1, args.length)) {
             String base = out.resolve(Integer.toString(n++)).toString();
             byte[] data = Files.readAllBytes(Path.of(f));
             try {
-                Result r = client.clean(data, Options.defaults());
+                Result r = client.clean(data, cliLimits);
                 Files.write(Path.of(base + ".bin"), r.data());
                 Files.writeString(Path.of(base + ".json"), json(r.report()), StandardCharsets.UTF_8);
                 Files.writeString(Path.of(base + ".src"), f + "\n", StandardCharsets.UTF_8);

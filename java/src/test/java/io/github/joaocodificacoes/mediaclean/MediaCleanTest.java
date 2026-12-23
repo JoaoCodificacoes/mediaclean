@@ -55,7 +55,7 @@ class MediaCleanTest {
     }
 
     private static void send(com.sun.net.httpserver.HttpExchange ex, int status, byte[] rec) throws IOException {
-        ex.getResponseHeaders().add("Content-Type", MediaClean.RECORD_TYPE);
+        ex.getResponseHeaders().add("Content-Type", RemoteMediaClean.RECORD_TYPE);
         ex.sendResponseHeaders(status, rec.length);
         try (OutputStream out = ex.getResponseBody()) {
             out.write(rec);
@@ -63,7 +63,7 @@ class MediaCleanTest {
     }
 
     private MediaClean client() {
-        return MediaClean.builder(endpoint).build();
+        return MediaClean.connect(endpoint);
     }
 
     @Test
@@ -177,7 +177,7 @@ class MediaCleanTest {
             }
             send(ex, 200, Records.okRecord("JPEG", body));
         };
-        MediaClean c = MediaClean.builder(endpoint).maxConcurrent(2).acquireTimeout(Duration.ofMillis(100)).build();
+        MediaClean c = new RemoteMediaClean(endpoint, 2, Duration.ofMillis(100), Duration.ofSeconds(5));
         Thread t1 = new Thread(() -> c.clean(new byte[] {1}, null));
         Thread t2 = new Thread(() -> c.clean(new byte[] {2}, null));
         t1.start();
@@ -193,7 +193,7 @@ class MediaCleanTest {
     void optionsRejectNegativeLimitsAndZeroTimeout() {
         assertThrows(IllegalArgumentException.class, () -> Options.builder().maxInputBytes(-1));
         assertThrows(IllegalArgumentException.class, () -> Options.builder().timeout(Duration.ZERO));
-        assertThrows(IllegalArgumentException.class, () -> MediaClean.builder(endpoint).maxConcurrent(0));
+        assertThrows(IllegalArgumentException.class, () -> new RemoteMediaClean(endpoint, 0, Duration.ofSeconds(5), Duration.ofSeconds(5)));
     }
 
     @Test
