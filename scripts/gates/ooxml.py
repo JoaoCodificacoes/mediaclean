@@ -183,7 +183,13 @@ def render_check(orig, out):
         pa, err = soffice_pdf(orig, a_dir, profile)
         if pa is None:
             return UNABLE, err
-        pb, err = soffice_pdf(out, b_dir, profile)
+        # A FILENAME field renders the file name, so the cleaned copy takes the
+        # original's name. Only the name differs in the rendered text.
+        bsrc = os.path.join(tmp, "bsrc")
+        os.makedirs(bsrc)
+        named = os.path.join(bsrc, os.path.basename(orig))
+        shutil.copy(out, named)
+        pb, err = soffice_pdf(named, b_dir, profile)
         if pb is None:
             return FAIL, "LibreOffice cannot open the cleaned file (" + err + ")"
         na, nb = pdf_pages(pa), pdf_pages(pb)
