@@ -22,6 +22,7 @@ Refused (typed error):
 - DOCTYPE with an internal subset (the part in square brackets, which can declare entities and attribute defaults) (ErrUnsupported). The SVG cleaner refuses it too;
 - declared encoding other than UTF-8, US-ASCII or UTF-16 with a byte order mark (ErrUnsupported);
 - a root element that is a metadata element: removing it would leave no XML (ErrUnsupported);
+- a name with a namespace prefix that no element declares (ErrMalformed; XML and SVG). Fuzzing found that such a name was written without its prefix, which made invalid output;
 - not well-formed, a second root element, text after the root, nesting past MaxDepth (ErrMalformed, ErrLimit).
 
 ### CSS (`clean/css.go`, standalone mode of the SVG rules in `clean/svg_css*.go`)
