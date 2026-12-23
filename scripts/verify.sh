@@ -31,6 +31,8 @@ run_gates() {
   python3 -I scripts/gates/css.py --selftest
   python3 -I scripts/gates/zip.py --selftest
   python3 -I scripts/gates/pdf_corpus.py --selftest
+  python3 -I scripts/gates/jp2_pixels.py --selftest
+  python3 -I scripts/gates/jxl_pixels.py --selftest
 }
 
 run_planted() {
