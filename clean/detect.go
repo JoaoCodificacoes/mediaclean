@@ -27,6 +27,8 @@ func detect(data []byte, o Options) (Format, error) {
 		return FormatAIFF, nil
 	case bytes.HasPrefix(data, []byte("fLaC")):
 		return FormatFLAC, nil
+	case bytes.HasPrefix(data, []byte("OggS")):
+		return detectOgg(newJob(context.Background(), o, FormatOGG), data)
 	case bytes.HasPrefix(data, []byte{0x1A, 0x45, 0xDF, 0xA3}):
 		return detectMatroska(data, o)
 	case isBMP(data):
