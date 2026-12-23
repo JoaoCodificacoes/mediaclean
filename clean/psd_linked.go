@@ -206,6 +206,12 @@ func psdSkipDescriptorBlock(b []byte, depth int) (int, error) {
 // psdSkipBody returns the offset after a descriptor body at pos: a name, a class
 // key, and the items, each a key, a type code and a value.
 func psdSkipBody(b []byte, pos, depth int) (int, error) {
+	return psdWalkBody(b, pos, depth, nil)
+}
+
+// psdWalkBody is psdSkipBody. When visit is not nil it is called with the key of
+// each top-level item (depth 0), in order, so a caller can check the key names.
+func psdWalkBody(b []byte, pos, depth int, visit func(key string)) (int, error) {
 	if depth > psdDescMaxDepth {
 		return 0, fmt.Errorf("descriptors nested deeper than %d", psdDescMaxDepth)
 	}
@@ -223,9 +229,13 @@ func psdSkipBody(b []byte, pos, depth int) (int, error) {
 	count := binary.BigEndian.Uint32(b[pos : pos+4])
 	pos += 4
 	for i := uint32(0); i < count; i++ {
+		keyStart := pos
 		pos, err = psdSkipKey(b, pos)
 		if err != nil {
 			return 0, err
+		}
+		if visit != nil && depth == 0 {
+			visit(psdKeyText(b, keyStart))
 		}
 		pos, err = psdSkipValue(b, pos, depth+1)
 		if err != nil {
@@ -233,6 +243,15 @@ func psdSkipBody(b []byte, pos, depth int) (int, error) {
 		}
 	}
 	return pos, nil
+}
+
+// psdKeyText returns the key at pos, which psdSkipKey has already checked.
+func psdKeyText(b []byte, pos int) string {
+	n := int(binary.BigEndian.Uint32(b[pos : pos+4]))
+	if n == 0 {
+		n = 4
+	}
+	return string(b[pos+4 : pos+4+n])
 }
 
 // psdSkipValue returns the offset after a value of the type code at pos.
