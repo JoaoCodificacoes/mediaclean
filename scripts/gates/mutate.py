@@ -88,6 +88,8 @@ MUTATIONS = [
      'if t == nil || t.codec == codecNone {', 'if true || t == nil || t.codec == codecNone {'),
     ("fragmented AAC track not listed as kept", "clean/iso.go",
      '\t\tkeepTrackNotes(j, t)\n\t}\n\tftyp := []byte(nil)', '\t}\n\tftyp := []byte(nil)'),
+    ("FLAC removed tag text not reported", "clean/flac.go",
+     'j.removeValue(KindTags, "FLAC Vorbis comment tag", string(body[p:p+n]))', '_ = string(body[p : p+n])'),
     ("JPEG ICC profile dropped silently", "clean/jpeg.go",
      'j.keep(KindColorProfile, "APP2 ICC profile (identifying fields scrubbed)", 1)',
      'j.keep(KindColorProfile, "APP2 ICC profile (identifying fields scrubbed)", 1)\n\t\tif len(body) > 0 {\n\t\t\treturn out\n\t\t}'),

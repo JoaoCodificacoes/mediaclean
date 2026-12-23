@@ -126,7 +126,7 @@ func flacVorbisTally(j *job, body []byte) {
 		j.remove(KindUnknownBlock, "FLAC Vorbis comment vendor string", 1)
 		return
 	}
-	j.remove(KindSoftware, "FLAC Vorbis comment vendor string", 1)
+	j.removeValue(KindSoftware, "FLAC Vorbis comment vendor string", string(body[4:4+vendorLen]))
 	p := 4 + vendorLen
 	if p+4 > len(body) {
 		return
@@ -139,7 +139,7 @@ func flacVorbisTally(j *job, body []byte) {
 		if n < 0 || n > len(body)-p {
 			return
 		}
-		j.remove(KindTags, "FLAC Vorbis comment tag", 1)
+		j.removeValue(KindTags, "FLAC Vorbis comment tag", string(body[p:p+n]))
 		p += n
 	}
 }

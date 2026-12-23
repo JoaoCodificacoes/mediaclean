@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -212,5 +213,37 @@ func TestMP3EncoderNameInFrameDataIsKeptAndReported(t *testing.T) {
 	}
 	if _, ok := findKind(res.Report.Kept, KindEncoder); !ok {
 		t.Fatal("encoder name inside a frame not listed under Kept")
+	}
+}
+
+// TestFLACReportNamesRemovedTagText: with IncludeValues the removed Vorbis comment
+// and vendor string are named in the report, not only counted.
+func TestFLACReportNamesRemovedTagText(t *testing.T) {
+	streamInfo := make([]byte, 34)
+	var comments []byte
+	vendor := []byte("reference libFLAC")
+	comments = binary.LittleEndian.AppendUint32(comments, uint32(len(vendor)))
+	comments = append(comments, vendor...)
+	comments = binary.LittleEndian.AppendUint32(comments, 1)
+	tag := []byte("ARTIST=Jane Example")
+	comments = binary.LittleEndian.AppendUint32(comments, uint32(len(tag)))
+	comments = append(comments, tag...)
+	in := append([]byte("fLaC"), flacMetaBlock(0, false, streamInfo)...)
+	in = append(in, flacMetaBlock(4, true, comments)...)
+	in = append(in, []byte{0xFF, 0xF8, 0x69, 0x18, 1, 2, 3, 4, 5, 6, 7, 8}...)
+	res := mustClean(t, in, Options{IncludeValues: true})
+	named := func(kind Kind, want string) bool {
+		for _, f := range res.Report.Removed {
+			if f.Kind == kind && strings.Contains(f.Value, want) {
+				return true
+			}
+		}
+		return false
+	}
+	if !named(KindTags, "ARTIST=Jane Example") {
+		t.Fatalf("removed tag not named in the report: %+v", res.Report.Removed)
+	}
+	if !named(KindSoftware, "reference libFLAC") {
+		t.Fatalf("removed vendor string not named in the report: %+v", res.Report.Removed)
 	}
 }

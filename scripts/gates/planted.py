@@ -20,6 +20,9 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GATES = os.path.join(HERE, "gates.py")
+sys.path.insert(0, HERE)
+import gates  # noqa: E402  (the same inflate helper the canary gate uses)
+
 CANARY = "CANARY7731"
 TEXT = CANARY + " planted"
 
@@ -185,9 +188,27 @@ def gate(*args):
     return r.returncode, r.stdout.decode("utf-8", "replace").strip().splitlines()[-1:]
 
 
+def in_has_canary(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    return any(CANARY.encode() in view for view in gates._inflated_views(data))
+
+
+def out_has_canary_gone_silently(rep, out):
+    """True when the output has no canary and the report has no Removed finding at
+    all. Values are named only when the cleaner can name them, so this checks that
+    something was reported, not that the text itself was printed."""
+    with open(out, "rb") as f:
+        data = f.read()
+    if any(CANARY.encode() in view for view in gates._inflated_views(data)):
+        return False
+    return not (rep.get("Removed") or [])
+
+
 def clean(cli, src, d):
-    r = subprocess.run([cli, "-json", src], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                       timeout=300, cwd=d)
+    # -include-values puts the removed text in the report, so completeness can be checked.
+    r = subprocess.run([cli, "-json", "-include-values", src], stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, timeout=300, cwd=d)
     if r.returncode != 0:
         return r.returncode, None, r.stderr.decode().strip()
     rep = json.loads(r.stdout.decode())["report"]
@@ -230,8 +251,13 @@ def main(argv):
             out = os.path.splitext(src)[0] + ".cleaned" + os.path.splitext(src)[1]
             kept_encoder = any(f["Kind"] == "encoder_text" for f in (rep.get("Kept") or []))
             notes = []
+            # Completeness: if the planted text was in the input and is gone from the
+            # output, the report must name it as removed. A silent removal fails.
+            silent = in_has_canary(src) and out_has_canary_gone_silently(rep, out)
+            if silent:
+                notes.append("completeness: planted text removed without a Removed finding")
             rc, last = gate("canary", out, CANARY)
-            verdict = "PASS"
+            verdict = "FAIL" if silent else "PASS"
             if rc != 0:
                 verdict = "FAIL"
                 notes.append("canary: " + (last[0] if last else "failed"))

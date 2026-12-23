@@ -4,7 +4,7 @@ Owner-facing status for the clean package work (v0.2.0 to v0.6.0). Updated after
 
 ## Now
 
-- v0.2.0 fixes (Part A of the adversarial review): A1 to A5 done (A5 includes fragment samples and AAC listing). A6 done: planted canary generator, canary and encoder checks on every corpus file, verify.sh planted and CI step. Next: A7 report completeness, A8 formats without real files, A9 manifest and docs cleanup.
+- v0.2.0 fixes (Part A of the adversarial review): A1 to A7 done. Next: A8 formats without real files (PNM, WebP, MP3, M4B, M4V), A9 corpus manifest and docs cleanup. v0.7 PSD and Java plan recorded in docs/PLAN.md.
 
 - v0.2.0 is verified: 127 pass, 20 refused, 4 not checked, 0 fail across 151 corpus files;
   16 of 16 mutations caught. Measured numbers and limits: `docs/results/v0.2.0.md`.
