@@ -3,6 +3,7 @@ package clean
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"fmt"
 	"io"
 )
@@ -26,6 +27,8 @@ func detect(data []byte, o Options) (Format, error) {
 		return FormatAIFF, nil
 	case bytes.HasPrefix(data, []byte("fLaC")):
 		return FormatFLAC, nil
+	case bytes.HasPrefix(data, []byte{0x1A, 0x45, 0xDF, 0xA3}):
+		return detectMatroska(data, o)
 	case isBMP(data):
 		return FormatBMP, nil
 	case isPNM(data):
@@ -45,6 +48,43 @@ func detect(data []byte, o Options) (Format, error) {
 		return f, nil
 	}
 	return "", fmt.Errorf("%w: no known signature", ErrUnsupported)
+}
+
+// detectMatroska names a Matroska or WebM file from its EBML document type. A
+// Matroska file with no video track is labelled MKA.
+func detectMatroska(data []byte, o Options) (Format, error) {
+	j := newJob(context.Background(), o, FormatMKV)
+	doc, err := mkvParse(j, data)
+	if err != nil {
+		return "", err
+	}
+	docType := ""
+	kids, err := mkvChildren(j, doc.header.body, 0)
+	if err != nil {
+		return "", err
+	}
+	for _, k := range kids {
+		if k.id == 0x4282 {
+			docType = string(k.body)
+		}
+	}
+	switch docType {
+	case "webm":
+		return FormatWebM, nil
+	case "matroska":
+	default:
+		return "", fmt.Errorf("%w: EBML document type %q", ErrUnsupported, docType)
+	}
+	st := newMKVState(j, doc)
+	if err := st.scanTracks(doc); err != nil {
+		return "", err
+	}
+	for _, t := range st.tracks {
+		if t.typ == 1 {
+			return FormatMKV, nil
+		}
+	}
+	return FormatMKA, nil
 }
 
 // isBMP checks the BITMAPFILEHEADER and the size of the DIB header that follows

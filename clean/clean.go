@@ -44,6 +44,9 @@ const (
 	FormatAIFF Format = "AIFF"
 	FormatFLAC Format = "FLAC"
 	FormatZIP  Format = "ZIP"
+	FormatMKV  Format = "MKV"
+	FormatMKA  Format = "MKA"
+	FormatWebM Format = "WEBM"
 )
 
 // Kind says what a removed or kept item is. The values are stable: callers may
