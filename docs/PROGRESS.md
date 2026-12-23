@@ -34,4 +34,4 @@ Owner-facing status for the clean package work (v0.2.0 to v0.6.0). Updated after
 
 ## Release-ready commit
 
-- v0.2.0: see the commit line below (filled in by the follow-up docs commit).
+- v0.2.0: `5a498d122770792a8db3cdbf7dfc22e2398c063f`. CI run 51224372676: go and web jobs succeeded.
