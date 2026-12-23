@@ -437,7 +437,7 @@ func TestOOXMLDOCXBookmarksAndFieldsStayConsistent(t *testing.T) {
 		t.Fatal("bookmark was dropped; it should be renamed")
 	}
 	name := between(doc[start:], `w:name="`, `"`)
-	if !generatedBookmark.MatchString(name) {
+	if !isGeneratedBookmark(name) {
 		t.Errorf("bookmark name %q is not a generated name", name)
 	}
 	if !strings.Contains(doc, " REF "+name+" ") {

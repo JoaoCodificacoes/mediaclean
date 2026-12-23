@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 )
@@ -327,30 +326,125 @@ func hasVanish(r *xmlNode) bool {
 	return rpr != nil && findChild(rpr, nsW, "vanish") != nil
 }
 
-// generatedBookmark matches the names Word generates and the names this
-// cleaner generates. Anything else is a name a person chose and may contain
-// private text, so it is replaced.
-var generatedBookmark = regexp.MustCompile(`^(_(Ref|Toc|Hlk|Hlt|NoteRef)[0-9]+|_GoBack|_b[0-9a-f]{12})$`)
+// isGeneratedBookmark reports whether name is one Word generates (_Ref1,
+// _Toc2, _Hlk3, _Hlt4, _NoteRef5, _GoBack) or one this cleaner generates
+// (_b followed by 12 lower-case hex digits). Anything else is a name a person
+// chose and may contain private text, so it is replaced.
+func isGeneratedBookmark(name string) bool {
+	if name == "_GoBack" {
+		return true
+	}
+	if len(name) == 14 && strings.HasPrefix(name, "_b") && isLowerHex(name[2:]) {
+		return true
+	}
+	for _, prefix := range []string{"_Ref", "_Toc", "_Hlk", "_Hlt", "_NoteRef"} {
+		if rest, ok := strings.CutPrefix(name, prefix); ok && isDigits(rest) {
+			return true
+		}
+	}
+	return false
+}
+
+func isLowerHex(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return s != ""
+}
+
+func isDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return s != ""
+}
 
 // bookmarkName returns the name a bookmark keeps in the output. A chosen name is
 // replaced by a hash of itself, so references to it still match.
 func bookmarkName(name string) string {
-	if generatedBookmark.MatchString(name) {
+	if isGeneratedBookmark(name) {
 		return name
 	}
 	h := sha256.Sum256([]byte(name))
 	return "_b" + hex.EncodeToString(h[:6])
 }
 
-var fieldBookmarkRE = regexp.MustCompile(`(?i)(\b(?:REF|PAGEREF|NOTEREF)\s+)(\S+)`)
-
 // renameFieldBookmarks rewrites the bookmark named by a REF, PAGEREF or NOTEREF
-// field so that it still names the renamed bookmark.
+// field so that it still names the renamed bookmark. The keyword must stand
+// alone, be followed by white space, and be followed by the bookmark name.
 func renameFieldBookmarks(instr string) string {
-	return fieldBookmarkRE.ReplaceAllStringFunc(instr, func(m string) string {
-		sub := fieldBookmarkRE.FindStringSubmatch(m)
-		return sub[1] + bookmarkName(sub[2])
-	})
+	var b strings.Builder
+	for i := 0; i < len(instr); {
+		if kw := fieldKeywordLen(instr, i); kw > 0 {
+			j := i + kw
+			k := j
+			for k < len(instr) && isRegexSpace(instr[k]) {
+				k++
+			}
+			e := k
+			for e < len(instr) && !isRegexSpace(instr[e]) {
+				e++
+			}
+			if k > j && e > k {
+				b.WriteString(instr[i:k])
+				b.WriteString(bookmarkName(instr[k:e]))
+				i = e
+				continue
+			}
+		}
+		b.WriteByte(instr[i])
+		i++
+	}
+	return b.String()
+}
+
+// fieldKeywordLen returns the length of a REF, PAGEREF or NOTEREF keyword that
+// starts at i and is not part of a longer word, or 0.
+func fieldKeywordLen(s string, i int) int {
+	if i > 0 && isWordByte(s[i-1]) {
+		return 0
+	}
+	for _, kw := range []string{"REF", "PAGEREF", "NOTEREF"} {
+		if i+len(kw) <= len(s) && asciiUpperEqual(s[i:i+len(kw)], kw) {
+			if i+len(kw) == len(s) || !isWordByte(s[i+len(kw)]) {
+				return len(kw)
+			}
+		}
+	}
+	return 0
+}
+
+// asciiUpperEqual compares s with the upper-case ASCII word kw, ignoring case.
+// strings.EqualFold is avoided: it pulls the Unicode case tables into the
+// Java build, which cannot compile them.
+func asciiUpperEqual(s, kw string) bool {
+	if len(s) != len(kw) {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		if c != kw[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func isWordByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// isRegexSpace matches the white space the field rule treats as a separator.
+func isRegexSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r'
 }
 
 // sheetRules handles SpreadsheetML: workbook history and sharing, external
@@ -379,7 +473,7 @@ func (p *ooxPlan) sheetRules(root *xmlNode, t *ooxTally) error {
 		case e.is(nsS, "fileSharing"):
 			t.add(true, KindAuthor, "file sharing user name", 1)
 		case e.is(nsS, "f"):
-			if externalRefRE.MatchString(e.textContent()) && err == nil {
+			if hasExternalRef(e.textContent()) && err == nil {
 				err = fmt.Errorf("%w: formula refers to an external workbook", ErrUnsupported)
 			}
 		}
@@ -397,7 +491,7 @@ func (p *ooxPlan) sheetRules(root *xmlNode, t *ooxTally) error {
 			return xmlDrop
 		}
 		if e.is(nsS, "definedName") {
-			if externalRefRE.MatchString(e.textContent()) {
+			if hasExternalRef(e.textContent()) {
 				t.add(true, KindAttachment, "defined name that refers to an external workbook", 1)
 				return xmlDrop
 			}
@@ -471,8 +565,23 @@ func (p *ooxPlan) removedIndex(v string) bool {
 	return p.removedIx[i]
 }
 
-// externalRefRE matches a reference to another workbook, such as [1]Sheet1!A1.
-var externalRefRE = regexp.MustCompile(`\[[0-9]+\]`)
+// hasExternalRef reports whether s holds a reference to another workbook, such
+// as [1]Sheet1!A1: a bracketed index of one or more digits.
+func hasExternalRef(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] != '[' {
+			continue
+		}
+		j := i + 1
+		for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+			j++
+		}
+		if j > i+1 && j < len(s) && s[j] == ']' {
+			return true
+		}
+	}
+	return false
+}
 
 // pptRules handles PresentationML: hidden slides removed from the section list,
 // presentation property extensions, and comment author names.

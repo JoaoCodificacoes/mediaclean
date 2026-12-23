@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"hash/crc32"
 	"path"
-	"regexp"
 	"strings"
 )
 
@@ -806,15 +805,13 @@ func (p *ooxPlan) checkSheetRefs(name string, data []byte) error {
 	if len(p.removedNm) == 0 || !strings.HasSuffix(p.ctOf(name), "+xml") {
 		return nil
 	}
-	for _, m := range sheetRefRE.FindAllSubmatch(data, -1) {
-		if p.removedNm[string(m[1])] {
+	for _, name := range sheetRefNames(data) {
+		if p.removedNm[name] {
 			return fmt.Errorf("%w: a removed hidden sheet is referenced by %s", ErrUnsupported, name)
 		}
 	}
 	return nil
 }
-
-var sheetRefRE = regexp.MustCompile(`'?([^'!<>&"\s]+)'?!`)
 
 // nameOf returns the name attribute of a sheet element.
 func nameOf(s *xmlNode) string {
@@ -884,4 +881,38 @@ func (p *ooxPlan) appPart(name string) ([]byte, error) {
 	}
 	return []byte(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n" +
 		`<Properties xmlns="` + nsExtProps + `" xmlns:vt="` + nsVT + `">` + kept.String() + `</Properties>`), nil
+}
+
+// sheetRefNames returns the names written before each "!" in data, as in
+// Sheet1!A1 or 'Sheet name'!A1. A name is the run of characters before the "!"
+// that are not a quote, "<", ">", "&", a double quote or white space, with one
+// optional quote before the "!" dropped.
+func sheetRefNames(data []byte) []string {
+	var names []string
+	for i, c := range data {
+		if c != '!' {
+			continue
+		}
+		j := i
+		if j > 0 && data[j-1] == '\'' {
+			j--
+		}
+		k := j
+		for k > 0 && !isSheetNameStop(data[k-1]) {
+			k--
+		}
+		if k < j {
+			names = append(names, string(data[k:j]))
+		}
+	}
+	return names
+}
+
+// isSheetNameStop reports whether c ends a sheet name in a formula.
+func isSheetNameStop(c byte) bool {
+	switch c {
+	case '\'', '!', '<', '>', '&', '"', ' ', '\t', '\n', '\r', '\f', '\v':
+		return true
+	}
+	return false
 }
