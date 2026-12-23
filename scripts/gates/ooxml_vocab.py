@@ -112,7 +112,8 @@ def table(elems, attrs, values, hand):
             byElem[(k, local)].append(a)
     for (k, local), c in elems.items():
         if c >= MIN_FILES:
-            rows.append(("observed", k, local, sorted(byElem.get((k, local), []))))
+            names = set(byElem.get((k, local), [])) | set(hand.get((k, local), []))
+            rows.append(("observed", k, local, sorted(names)))
     observed = {(r[1], r[2]) for r in rows}
     for key in sorted(hand):
         if key not in observed:
@@ -173,6 +174,8 @@ def cv(paths, hand_path=None):
         for (k, l, a), c in attrs.items():
             if c >= MIN_FILES:
                 known_a[(k, l)].add(a)
+        for (k, l), names in hand.items():
+            known_a[(k, l)].update(names)
         refused, dropped = 0, collections.Counter()
         unknown_el = collections.Counter()
         for p in test:

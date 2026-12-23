@@ -361,7 +361,7 @@ var ooxVocabRows = [][]string{
 	{"by hand", "S", "outlinePr"},
 	{"observed", "S", "pageMargins", "bottom", "footer", "header", "left", "right", "top"},
 	{"observed", "S", "pageSetUpPr", "autoPageBreaks", "fitToPage"},
-	{"observed", "S", "pageSetup", "copies", "fitToHeight", "horizontalDpi", "orientation", "paperSize", "scale", "verticalDpi"},
+	{"observed", "S", "pageSetup", "copies", "fitToHeight", "horizontalDpi", "orientation", "pageOrder", "paperSize", "scale", "verticalDpi"},
 	{"observed", "S", "pane", "activePane", "state", "topLeftCell", "ySplit"},
 	{"observed", "S", "patternFill", "patternType"},
 	{"observed", "S", "phoneticPr", "fontId", "type"},
