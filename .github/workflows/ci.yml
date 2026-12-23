@@ -48,11 +48,14 @@ jobs:
           go-version-file: go.mod
       - name: fuzz each target briefly
         run: |
+          # A count, not a time: when the time runs out during an execution, Go can
+          # report "context deadline exceeded" as a failure without a failing input.
+          # Minimising is off because it stalls the run; a failing input is still saved.
           for target in FuzzPhoto FuzzGIF FuzzClip; do
-            go test -run='^$' -fuzz="^${target}\$" -fuzztime=30s .
+            go test -run='^$' -fuzz="^${target}\$" -fuzztime=100000x -fuzzminimizetime=0x .
           done
           for target in $(go test ./clean -list '^Fuzz' | grep '^Fuzz'); do
-            go test -run='^$' -fuzz="^${target}\$" -fuzztime=30s ./clean
+            go test -run='^$' -fuzz="^${target}\$" -fuzztime=500000x -fuzzminimizetime=0x ./clean
           done
 
   java:
