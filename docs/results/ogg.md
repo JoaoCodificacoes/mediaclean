@@ -1,97 +1,87 @@
 # Ogg results (family 2 of the v0.6 swarm)
 
-Scope: Ogg files (RFC 3533) whose streams are Vorbis, Opus, Speex or Theora. One label is used,
-`OGG`, for all of them. A file with any other stream (FLAC-in-Ogg, Skeleton, Kate, Dirac and
-others) is refused as unsupported, as is any file that does not parse.
-
-## What is removed and kept
-
-| Item | Decision |
-|---|---|
-| Comment packet (Vorbis `\x03vorbis`, Opus `OpusTags`, Speex comment, Theora `\x81theora`) | Rewritten: same header, vendor string `mediaclean`, no comments. Each comment is reported as removed. |
-| Encoder name (vendor string) | Removed and reported (`encoder_text`) unless it is already `mediaclean`. |
-| Page serial numbers | Replaced with 1, 2, 3, in order of first appearance. The original value is removed. |
-| Page CRC | Recomputed for each page. Input CRCs are checked, so a damaged page is refused. |
-| Granule position, sequence number, flags (BOS, EOS, continued) | Kept unchanged. Page count is unchanged. |
-| Audio, video and setup packets | Copied byte for byte. |
-| Identification and setup headers | Kept (they hold no text). |
-| Opus and Speex header packets, Vorbis setup, Theora setup | Kept and listed as structure. |
-
-Opus `OpusTags` carries cover art in `METADATA_BLOCK_PICTURE`. That is a comment, so it is removed
-with the comment packet. A comment packet that does not fit on one page is refused (see below).
-
-## Refusals and why
-
-| Case | Reason |
-|---|---|
-| FLAC-in-Ogg streams | Not supported in this version (its metadata blocks need their own rewrite). |
-| Comment packet that spans two pages | Re-laying two pages could move audio packets, so it is refused. Real case: an Opus file with a large cover picture in its comments. |
-| `OpusTags` with bytes after the comment list | Refused (`comment packet has extra bytes`): the bytes cannot be shown to be comments or padding. |
-| Page CRC mismatch, truncated page, bytes between pages | Malformed; refused. |
-| Stream that does not start with a beginning-of-stream page, or a serial number reused | Malformed or unsupported; refused. |
-| Theora stream whose first packet is not a 42-byte identification header | The comment packet cannot be found at the expected place; refused as malformed. |
-| Packet continuation without a start | Malformed; refused. |
-| Ogg entry limit (100,000 work units) | Counted per page, once in the read pass. A file over the limit is refused with ErrLimit. |
+Scope: Ogg containers (`OggS` pages) with Vorbis, Opus, Speex, Theora and FLAC streams, and
+chained links. The `clean` package reads the pages, rebuilds each link's header packets and
+re-paginates them, and copies audio pages with only the serial number, sequence number and CRC
+changed. Ogg Skeleton, Ogg Kate and unknown codecs are refused.
 
 ## Counts
 
-Real: 20 files from samples.ffmpeg.org (folders `ogg/`, `archive/`, `A-codecs/`, `avi/`,
-`ffmpeg-bugs/`): 8 pass, 12 refused, 0 fail.
+| Set | Pass | Refused | Fail |
+|---|---|---|---|
+| Real public files (20) | 12 | 8 | 0 |
+| Generated and adversarial files (12) | 12 | 0 | 0 |
 
-| Codec | Real pass | Real refused | Generated pass | Generated refused |
-|---|---|---|---|---|
-| Vorbis | 5 (1sec, coyote, test6, ogg++vorbis++vocal2, sample.VBR) | 0 | 1 | 0 |
-| Theora | 2 (susie-exp, theora-a4_v6-k250-s0_2) | 2 (theora.ogg, theora-a4_v6-k250-s0) | 1 | 0 |
-| Speex | 1 (talk109-q5.spx) | 0 | 1 | 0 |
-| Opus | 0 | 2 (lvilla.opus, fs225-frontend-von-judaea.opus) | 1 | 0 |
-| FLAC-in-Ogg | 0 | 1 (Yesterday.ogg) | 0 | 0 |
-| Multiplexed Theora and Vorbis | 0 | 0 | 1 | 0 |
+Real files were checked with `scripts/gates/matroska_check.py` (ffmpeg framemd5 of every kept
+stream, seek at 0.5 s, decode errors compared with the source, idempotence). The gate reports
+`seek NOT CHECKED` for chained files (see Known limits). Generated files cover Vorbis, Opus, Speex,
+Theora with Vorbis (multiplexed), FLAC in Ogg and the adversarial cases listed below.
 
-Real refusals not listed above: mgs1-sample1.ogg, mgs1-sample2.ogg and fuzzed-srate-crash.ogg (page
-CRC mismatch; the first two are exactly 512 KiB, so they are truncated copies), coyote-avidump.ogg
-(first page not beginning-of-stream), mmw-deadzy.ogg (comment spans two pages),
-packetsize0.ogv (continuation without a start), theora-a4_v6-k250-s0.ogg and
-virginradio-three-consecutive-chains.ogg (page runs past the end of the file).
-Total refused: 12 real, of which 9 are malformed or truncated and 3 are unsupported (Yesterday.ogg, mmw-deadzy.ogg and fs225-frontend-von-judaea.opus).
+## Refusals (real files)
 
-Generated: 5 files made with ffmpeg (libvorbis, libopus, libspeex, libtheora), all pass, with a
-planted canary in the title, artist, encoder and comment fields.
+Every refusal is for a damaged or non-standard file. The coordinator's target was that only damaged
+files are refused, so each reason is listed.
 
-## Content gate
+| File | Reason | Why |
+|---|---|---|
+| coyote-avidump.ogg | page without a beginning-of-stream page | The first page is not BOS. The stream cannot be placed. |
+| fuzzed-srate-crash.ogg | Ogg page checksum does not match | Fuzzed input, CRC wrong. |
+| mgs1-sample1.ogg | Ogg page checksum does not match | Damaged sample (512 KiB, cut and CRC wrong). |
+| mgs1-sample2.ogg | Ogg page checksum does not match | Same as mgs1-sample1. |
+| packetsize0.ogv | page continues a packet that is not there | A page marks a continued packet with no packet before it. |
+| theora-a4_v6-k250-s0.ogg | Ogg page body runs past the file | Truncated. |
+| virginradio-three-consecutive-chains.ogg | Ogg page body runs past the file | Truncated. |
+| theora.ogg | comment packet has the wrong header | Playable in ffmpeg, but the Theora identification header, comment and setup packets share one 5,601-byte packet, which is not the standard layout. The cleaner cannot place the comment packet safely, so the file is refused. Not damage; a layout the cleaner does not handle. |
 
-`scripts/gates/matroska_check.py` (the gate is generic; its name is historical) runs on Ogg:
+## Real files that pass, with what was removed
 
-- canary: the planted canary is gone (generated files only; real files have none, so NOT CHECKED);
-- packets: `ffmpeg -c copy -f framemd5` on each kept stream is identical, excluding the side-data
-  column. ffmpeg puts Vorbis comments into that column as metadata, so it changes when the comments
-  are removed. The packet bytes and sizes are compared;
-- seek: the streams match after seeking to 0.5 s;
-- idempotence: cleaning the output again gives the same bytes;
-- mkvinfo: not applicable (not Matroska).
+- Vorbis comment (vendor string and user comments, cover art in METADATA_BLOCK_PICTURE). The
+  framing bit is kept; zero padding after the framing bit is dropped with a finding.
+- Opus comment (OpusTags). Trailing bytes after the comment list are dropped with a finding; the
+  RFC 7845 binary-flag preservation is not supported.
+- Speex comment, Theora comment (after `\x81theora`).
+- FLAC in Ogg, in both layouts: the mapping packet (`\x7fFLAC`) and the older layout that starts
+  with a bare `fLaC` packet. Blocks go through the same policy as native FLAC: STREAMINFO, SEEKTABLE
+  and CUESHEET kept; PADDING, APPLICATION, VORBIS_COMMENT, PICTURE and unknown blocks dropped.
+- Comment packets that span several pages (embedded cover art) are reassembled and replaced.
+- Trailing bytes after the last page are dropped with a finding only when every link has ended with
+  EOS. Otherwise the file is refused.
+- Chained links (two links with the same serial) are cleaned, each link's headers rebuilt.
 
-## Tests and mutations
+Results per real file are in the table above; the passing set includes Yesterday.ogg (FLAC in Ogg,
+older layout), fs225-frontend-von-judaea.opus (92 MB Opus, cleaned and gated separately with a
+1500 s decode timeout, because the gate's default 120 s is too short).
 
-- Unit tests (`go test ./clean -run Ogg`): canary removed for each codec; pages, granules and
-  sequence numbers unchanged; audio packets identical; serial renumbered; a spanning comment
-  refused; an unrecognised codec refused (both at detection and in the cleaner); idempotence;
-  hostile input (every truncation, 2000 bit flips). The fixture encoder is independent of the
-  cleaner's encoder, with its own bitwise CRC.
-- Fuzz (`go test ./clean -run '^$' -fuzz FuzzOgg -fuzztime 60s`): 706,854 executions, no failure.
-- Mutations (`scripts/gates/mutate.py`, Ogg entries): 6 of 6 caught.
+## Adversarial and generated cases
+
+Each has a unit test (see `clean/ogg_test.go`): planted canary removed in each codec; page
+granules and audio bytes kept; serial numbers renumbered in order of appearance; comment spanning
+pages replaced; unknown codec refused; trailing bytes after EOS dropped; trailing bytes before EOS
+refused; Opus trailing bytes after tags dropped; FLAC-in-Ogg filtered; chained links cleaned;
+Clean(Clean(x)) == Clean(x); hostile input; fuzz target.
+
+## Gate and mutations
+
+- Mutation runner (`scripts/gates/mutate.py`, `MUTATE_ONLY=Ogg`): 6 of 6 CAUGHT. Entries:
+  comment packet kept; serial number kept; trailing bytes not reported; unrecognised codec
+  accepted; granule position zeroed; page checksum not recomputed.
+- Fuzz: `FuzzOgg`, 60 s, 790,301 executions, no failures.
+- `scripts/verify.sh quick` passes.
 
 ## Known limits
 
-- FLAC-in-Ogg, Skeleton, Kate and Dirac are refused.
-- A comment packet over one page is refused, so a file with a large embedded cover image in its
-  comments cannot be cleaned yet.
-- OpusTags with bytes after its comment list are refused rather than guessed at.
-- Serial numbers become 1, 2, 3; this is a fixed value, not random, so it does not identify the file.
-- Vorbis or Opus comments may also be present in other places: ffmpeg's side data was checked, not
-  every codec-specific field.
-
-## Reproduce
-
-```sh
-go build -o mc ./cmd/mediaclean
-python3 -I scripts/gates/matroska_check.py "$PWD/mc" /path/to/ogg/corpus/*
-```
+- **Chained files: seek NOT CHECKED.** ffmpeg seeks inconsistently in chained Ogg files even on the
+  original (its 0.5 s seek skips link 1, while decode from the start does not). The gate reports
+  this as NOT CHECKED with that reason. The packet check still runs.
+- **Zero-duration header packets** of chained links differ from the source in ffmpeg's framemd5 (ffmpeg
+  emits them as zero-duration packets). The gate accepts differences of zero-duration packets for
+  Ogg sources only.
+- **Serial numbers** become 1, 2, 3 in order of appearance. This is a fixed mapping, not the
+  original serial numbers.
+- **Page sequence numbers** are renumbered per new serial.
+- **Decode timeout.** The gate's ffmpeg calls time out at 120 s; files over about 90 MB need a
+  longer timeout (fs225 needed 1500 s).
+- **Layouts not handled:** Theora header packets in one packet (theora.ogg), Ogg Skeleton, Ogg Kate,
+  and any codec not listed above (refused with ErrUnsupported).
+- The cleaner does not read Vorbis or Opus audio, so any metadata inside audio packets (none is
+  defined by these codecs) is kept.
