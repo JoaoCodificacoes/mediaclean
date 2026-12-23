@@ -1,4 +1,4 @@
-# Cleaner plan: v0.2 to v0.6
+# Cleaner plan: v0.2 to v0.8
 
 Goal: `Clean(file)` removes hidden data from every file type the paid cleaners cover, keeps the
 content intact, says what it removed, and refuses what it cannot clean fully.
@@ -43,8 +43,12 @@ fragmented files too, timed-metadata/GPS tracks dropped), MP3 (ID3v1/v2, APE, Ly
 WAV/BWF, AIFF, FLAC. Video/audio stream bytes are copied; encoder text in H.264/H.265 SEI
 messages is reported as Kept unless it can be removed safely.
 
-### v0.3: ZIP family
-ZIP (timestamps, comments, extra fields, contents cleaned recursively), TAR and tar.gz/bz2/xz
+### v0.3: ZIP
+Plain ZIP archives (timestamps, comments, extra fields, contents cleaned recursively). Documents
+that are ZIP packages (Office, OpenDocument, EPUB, iWork) are refused until their own version.
+
+### v0.4: Office and other documents
+Moved out of v0.3 by the owner. TAR and tar.gz/bz2/xz
 (owner names, ids, times), DOCX/DOCM, XLSX/XLSM, PPTX/PPTM/PPSX, ODT/ODS/ODP/ODG, XPS/OXPS, EPUB,
 XML/XSD/XSL and CSS comments, torrent (creator, date, comment; the info dictionary stays
 byte-identical so the info-hash does not change).
@@ -53,7 +57,7 @@ attributes, absolute paths, external template links; relationships and content t
 consistent. Macros are kept unless RemoveHiddenContent, and reported.
 Tracked changes: accept them (drop `w:del`, unwrap `w:ins`), including moves and property changes.
 
-### v0.4: PDF
+### v0.5: PDF
 Always a complete rewrite with only reachable objects; never an incremental update. Remove Info,
 all XMP streams, document ID (replace with a content-derived one), PieceInfo, page thumbnails,
 LastModified, attachments, JavaScript and automatic actions, old revisions, unreferenced objects,
@@ -62,19 +66,19 @@ Annotations/comments, form data and hidden layers follow RemoveHiddenContent. Li
 Encrypted files that need a password are refused.
 pdfcpu (Apache-2.0) may be used as parser/writer if it passes the gates; otherwise write our own.
 
-### v0.5: newer images, other video and audio
+### v0.6: newer images, other video and audio
 HEIC/HEIF, AVIF (`iloc` offsets rewritten, Exif/XMP items really removed, not just unlinked), JPEG XL,
 JPEG 2000, TIFF, WebM/MKV, AVI, WMV/WMA (ASF), OGG/Opus/Speex/OGA, APE, WavPack, Musepack,
 OptimFROG, TAK.
 
-### v0.6: camera RAW and Apple documents
+### v0.7: camera RAW and Apple documents
 DNG, CR2, CR3, NEF, ARW, ORF, RW2, PEF, SRW, RAF: remove GPS, owner, serial numbers, dates, XMP,
 IPTC, and the same data inside embedded previews, without touching sensor data or the tags needed
 to develop it. Maker notes: remove what is known safe, list the rest under Kept.
 Pages, Numbers, Keynote: remove previews, document identifiers, metadata plists, authors in `.iwa`.
 A type that cannot pass the gates is left unsupported and documented, not shipped half-working.
 
-### v0.7: PSD and a Java package (planned, not started)
+### v0.8: PSD and a Java package (planned, not started)
 - **PSD and PSB** in the `clean` package. Allow-list the image resources: remove XMP, IPTC, Exif,
   thumbnails, captions, URLs, file info and history, print and slice names. Keep what displays the
   picture (resolution, the ICC profile under the same colour-profile rules, transparency and layer

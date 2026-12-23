@@ -125,7 +125,7 @@ from real devices is not committed.
 
 MIT. See `LICENSE`.
 
-## Clean package (v0.2.0)
+## Clean package
 
 `clean` removes metadata from everyday files and keeps the picture and sound bytes
 unchanged. It uses only the standard library.
@@ -140,16 +140,16 @@ Command line: `mediaclean [--inspect] [--hidden] [--json] [--include-values] [--
 writes `NAME.cleaned.EXT` next to each input and never overwrites. Exit status: 0 cleaned,
 1 usage or file error, 2 refused.
 
-Supported in v0.2.0: JPEG (including MPO, first picture only), PNG, GIF, WebP, BMP, PNM
+Supported since v0.2.0: JPEG (including MPO, first picture only), PNG, GIF, WebP, BMP, PNM
 (P2 to P7), SVG and SVGZ, MP4, MOV, M4A, M4V, M4B, 3GP, 3G2, F4V, WAV, AIFF and AIFC
 (listed compression types), FLAC, MP3.
 
-Added for v0.3.0 (not yet released): plain ZIP archives. Members of a supported type are
-cleaned; other members are kept and listed. ZIP64, encrypted, multi-disk and damaged archives are
-refused.
+Supported since v0.3.0: plain ZIP archives. Members of a supported type are cleaned; other members
+(including a Word or PDF file inside the archive) are kept as they are and listed under Kept, so
+check the report. ZIP64, encrypted, multi-disk and damaged archives are refused.
 
-Not supported in v0.2.0: raw ADTS AAC, RAR, Office, PDF, HEIF, AVIF, Matroska, camera
+Not supported: raw ADTS AAC, RAR, Office, OpenDocument, EPUB, PDF, HEIF, AVIF, Matroska, camera
 RAW. Each refusal returns a typed error; nothing is passed through unchecked.
 
-What was tested, what was refused and the known limits: `docs/results/v0.2.0.md`.
+What was tested, what was refused and the known limits: `docs/results/`.
 Proof procedure: `.claude/skills/verify-mediaclean/SKILL.md`.

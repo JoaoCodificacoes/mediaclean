@@ -68,6 +68,9 @@ func cleanZIP(j *job, data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if kind := documentPackage(arc.members); kind != "" {
+		return nil, fmt.Errorf("%w: %s document (a ZIP package this version cannot clean)", ErrUnsupported, kind)
+	}
 	if len(arc.comment) > 0 {
 		j.remove(KindComment, "ZIP archive comment", 1)
 	}
@@ -90,6 +93,25 @@ func cleanZIP(j *job, data []byte) ([]byte, error) {
 		out = append(out, o)
 	}
 	return zipWrite(out)
+}
+
+// documentPackage names the document format whose marker member is at the root of
+// the archive, or returns "" for a plain archive. Such a file keeps its author,
+// dates and history in members the plain ZIP cleaner leaves alone, so it must
+// not be reported as cleaned.
+func documentPackage(members []zipMember) string {
+	for _, m := range members {
+		name := strings.ToLower(m.name)
+		switch {
+		case name == "[content_types].xml":
+			return "Office Open XML"
+		case name == "mimetype", name == "meta-inf/container.xml", name == "meta-inf/manifest.xml":
+			return "OpenDocument or EPUB"
+		case name == "index.zip", strings.HasPrefix(name, "index/") && strings.HasSuffix(name, ".iwa"):
+			return "iWork"
+		}
+	}
+	return ""
 }
 
 // zipOut is one member as it will be written: its directory fields and the

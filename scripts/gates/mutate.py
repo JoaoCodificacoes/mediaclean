@@ -124,6 +124,8 @@ MUTATIONS = [
      'if seen[m.name] {', 'if false && seen[m.name] {'),
     ("ZIP path traversal name allowed", "clean/zip.go",
      'if part == ".." {', 'if false && part == ".." {'),
+    ("ZIP Office package cleaned as a plain archive", "clean/zip.go",
+     'case name == "[content_types].xml":', 'case name == "[content_types].xmlx":'),
     ("ZIP encrypted member not refused", "clean/zip.go",
      'if m.flags&1 != 0 {', 'if false && m.flags&1 != 0 {'),
     ("SVG style attributes dropped", "clean/svg.go",
