@@ -478,16 +478,17 @@ func (p *ooxPlan) sheetRules(root *xmlNode, t *ooxTally) error {
 				err = fmt.Errorf("%w: formula refers to an external workbook", ErrUnsupported)
 			}
 		}
-		for _, a := range e.attrs {
-			if a.local == "connectionId" && err == nil {
-				err = fmt.Errorf("%w: a pivot cache or query uses a data connection", ErrUnsupported)
-			}
-		}
 	})
 	if err != nil {
 		return err
 	}
 	editTree(root, func(e *xmlNode) xmlEdit {
+		// A data connection id names an external source. The connection part is
+		// dropped; the cached cell values stay, and a pivot table or table keeps
+		// its last-loaded data but loses its link to refresh from the source.
+		if e.delAttr("", "connectionId") > 0 {
+			t.add(true, KindAttachment, "data connection id removed (cached values kept)", 1)
+		}
 		if e.is(nsS, "fileSharing") {
 			return xmlDrop
 		}

@@ -1031,3 +1031,15 @@ func TestOOXMLParaIDRenumberedConsistently(t *testing.T) {
 		t.Errorf("identifiers not numbered sequentially: %s", doc)
 	}
 }
+
+// TestOOXMLConnectionIDIsRemovedNotRefused: a data connection id names an
+// external source. The id goes and the file cleans; cached values stay.
+func TestOOXMLConnectionIDIsRemovedNotRefused(t *testing.T) {
+	p, ov := xlsxParts()
+	p.put("xl/worksheets/sheet1.xml", xmlDecl+`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData connectionId="CONN7731"><row r="1"><c r="A1"><v>42</v></c></row></sheetData></worksheet>`)
+	res := mustClean(t, p.finish(ov), Options{})
+	sheet := readPkg(t, res.Data)["xl/worksheets/sheet1.xml"]
+	if bytes.Contains(sheet, []byte("CONN7731")) || !bytes.Contains(sheet, []byte("<v>42</v>")) {
+		t.Errorf("connection id not removed or cached value lost: %s", sheet)
+	}
+}
