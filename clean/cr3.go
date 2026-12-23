@@ -1,6 +1,7 @@
 package clean
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -242,7 +243,41 @@ func cr3Run(j *job, data []byte) (*cr3State, error) {
 		return nil, err
 	}
 	s.account()
+	if err := s.sameTIFFHeaders(); err != nil {
+		return nil, err
+	}
 	return s, nil
+}
+
+// sameTIFFHeaders refuses a result that has a TIFF header the input did not have.
+// A new header could be walked by a second pass that the first pass did not walk.
+// A removed header is harmless: a dropped JPEG segment can hold one, and blocks the
+// cleaner walked keep their header bytes.
+func (s *cr3State) sameTIFFHeaders() error {
+	sig := []byte("II*\x00")
+	in := map[int]bool{}
+	for _, i := range allIndexes(s.data, sig) {
+		in[i] = true
+	}
+	for _, i := range allIndexes(s.out, sig) {
+		if !in[i] {
+			return fmt.Errorf("%w: CR3 cleaning would create a TIFF header; refused", ErrMalformed)
+		}
+	}
+	return nil
+}
+
+// allIndexes returns every offset at which sep occurs in b.
+func allIndexes(b, sep []byte) []int {
+	var out []int
+	for at := 0; ; {
+		i := bytes.Index(b[at:], sep)
+		if i < 0 {
+			return out
+		}
+		out = append(out, at+i)
+		at += i + 1
+	}
 }
 
 // topUUID handles a top-level uuid box: the XMP packet and the preview JPEG are
@@ -728,6 +763,13 @@ func (s *cr3State) tiff(b cr3Box, allow map[uint16]cr3Allow, kind Kind, what str
 	}
 	if nextAt != entriesEnd {
 		copy(s.out[nextAt:nextAt+4], s.data[entriesEnd:entriesEnd+4])
+	}
+	// Compaction can move bytes so that they form a TIFF header. The second pass
+	// would then refuse this file, so the first pass refuses it too.
+	for q := max(from, ifdAt-3); q < nextAt+4 && q+4 <= to; q++ {
+		if string(s.out[q:q+4]) == "II*\x00" {
+			return fmt.Errorf("%w: %s compacted IFD would hold a TIFF header; refused", ErrMalformed, what)
+		}
 	}
 	// Old entry slots past the kept ones are not cleared here: they are unclaimed,
 	// so the final accounting zeroes them.

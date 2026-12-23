@@ -106,6 +106,11 @@ func TestCR3KeptCountsMatchEntries(t *testing.T) {
 	if got := findingCount(res.Report.Removed, "CR3 CTMD nested maker-note block entries not on the keep list dropped"); got != 1 {
 		t.Errorf("nested block dropped: got %d, want 1", got)
 	}
+	for _, label := range []string{"CR3 Canon uuid child CNCV payload zeroed", "CR3 Canon uuid child XTRA payload zeroed"} {
+		if got := findingCount(res.Report.Removed, label); got != 1 {
+			t.Errorf("listed %q: got %d, want 1", label, got)
+		}
+	}
 	dropped := map[string]int{
 		"CR3 CMT1 entries not on the keep list dropped":          3,
 		"CR3 CMT2 Exif entries not on the keep list dropped":     3,

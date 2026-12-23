@@ -499,6 +499,8 @@ MUTATIONS = [
      'if start < from || e.size < 0 || start+e.size > to {', 'if false {'),
     ("CR3 table over TIFF header accepted", "clean/cr3.go",
      'if string(s.data[q:q+4]) == "II*\\x00" {', 'if false && string(s.data[q:q+4]) == "II*\\x00" {'),
+    ("CR3 TIFF header change not refused", "clean/cr3.go",
+     'if err := s.sameTIFFHeaders(); err != nil {', 'if err := error(nil); err != nil {'),
     ("CR3 kept count misreported", "clean/cr3.go",
      'fmt.Sprintf("%s entries kept", what), len(keep))', 'fmt.Sprintf("%s entries kept", what), 0*len(keep))'),
 ]
