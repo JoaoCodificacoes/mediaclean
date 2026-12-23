@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -90,13 +91,13 @@ func TestARWKeepsDecodingEntries(t *testing.T) {
 	}
 }
 
-func TestARWSR2KeepsNumericOnly(t *testing.T) {
+func TestARWSR2KeepsKnownOnly(t *testing.T) {
 	data, lay := arwGenerate("DSC-HX95")
 	res := cr2Clean(t, data)
 	off, n := arwSR2Window(t, res.Data, lay)
 	tags := arwSR2Tags(t, res.Data, off, n)
 	if len(tags) != 2 || tags[0] != 0x7310 || tags[1] != 0x7313 {
-		t.Fatalf("SR2 tags after cleaning = %#v, want numeric 0x7310 and 0x7313", tags)
+		t.Fatalf("SR2 tags after cleaning = %#v, want 0x7310 and 0x7313 only", tags)
 	}
 }
 
@@ -191,5 +192,73 @@ func TestARWTileWithoutArrayIsRefused(t *testing.T) {
 	binary.LittleEndian.PutUint16(data[arwEntry(data, lay.raw, 0x0144)+2:], 2) // ASCII
 	if _, err := Clean(t.Context(), data, Options{}); err == nil {
 		t.Fatal("tile array of the wrong type was accepted")
+	}
+}
+
+// TestARWReportMatchesOutput checks that the kept findings state the entries that
+// are really in the output, and that the unknown canary (tag 0x7731 with the value
+// 0x77317731) is gone from both the raw IFD and the SR2 sub-IFD.
+func TestARWReportMatchesOutput(t *testing.T) {
+	data, lay := arwGenerate("DSC-HX95")
+	res := cr2Clean(t, data)
+	raw := int(binary.LittleEndian.Uint32(res.Data[arwEntry(res.Data, lay.ifd0, 0x014a)+8:]))
+	if arwEntry(res.Data, raw, 0x7731) >= 0 {
+		t.Error("raw IFD kept the unknown canary tag 0x7731")
+	}
+	off, n := arwSR2Window(t, res.Data, lay)
+	win := append([]byte(nil), res.Data[off:off+n]...)
+	arwKeystream(win, arwKey)
+	present := int(binary.LittleEndian.Uint16(win))
+	for i := 0; i < present; i++ {
+		if binary.LittleEndian.Uint16(win[2+12*i:]) == 0x7731 {
+			t.Error("SR2 sub-IFD kept the unknown canary tag 0x7731")
+		}
+	}
+	var keptSR2 = -1
+	for _, f := range res.Report.Kept {
+		if strings.Contains(f.Location, "Sony SR2 picture entries kept") {
+			keptSR2 = f.Count
+		}
+	}
+	if keptSR2 < 0 {
+		t.Fatal("no kept finding for the SR2 picture entries")
+	}
+	if keptSR2 != present {
+		t.Errorf("kept finding says %d SR2 entries, output has %d", keptSR2, present)
+	}
+}
+
+// TestARWRawIFDTypeChecked checks that a numeric raw-IFD tag with a text type is
+// dropped: the type check, not only the tag name, decides what is kept.
+func TestARWRawIFDTypeChecked(t *testing.T) {
+	data, lay := arwGenerate("DSC-HX95")
+	p := arwEntry(data, lay.raw, 0x7011)
+	if p < 0 {
+		t.Fatal("fixture has no 0x7011 entry to patch")
+	}
+	binary.LittleEndian.PutUint16(data[p+2:], 2) // ASCII: text, not a number
+	res := cr2Clean(t, data)
+	raw := int(binary.LittleEndian.Uint32(res.Data[arwEntry(res.Data, lay.ifd0, 0x014a)+8:]))
+	if arwEntry(res.Data, raw, 0x7011) >= 0 {
+		t.Fatal("raw IFD kept numeric tag 0x7011 with a text type")
+	}
+}
+
+// TestARWMakerModelIDTypeChecked checks that the model ID is kept only with its
+// numeric type.
+func TestARWMakerModelIDTypeChecked(t *testing.T) {
+	data, lay := arwGenerate("DSC-HX95")
+	exif := int(binary.LittleEndian.Uint32(data[arwEntry(data, lay.ifd0, 0x8769)+8:]))
+	mk := int(binary.LittleEndian.Uint32(data[arwEntry(data, exif, 0x927c)+8:]))
+	p := arwEntry(data, mk, 0xb001)
+	if p < 0 {
+		t.Fatal("fixture has no model ID to patch")
+	}
+	binary.LittleEndian.PutUint16(data[p+2:], 2)
+	res := cr2Clean(t, data)
+	exif2 := int(binary.LittleEndian.Uint32(res.Data[arwEntry(res.Data, lay.ifd0, 0x8769)+8:]))
+	mk2 := int(binary.LittleEndian.Uint32(res.Data[arwEntry(res.Data, exif2, 0x927c)+8:]))
+	if arwEntry(res.Data, mk2, 0xb001) >= 0 {
+		t.Fatal("maker note kept the model ID with a text type")
 	}
 }

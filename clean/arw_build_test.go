@@ -5,6 +5,10 @@ import (
 	"encoding/binary"
 )
 
+// arwCanaryLong is an unknown numeric entry (tag 0x7731) with a recognisable value.
+// It must not survive cleaning in the raw IFD or in the SR2 sub-IFD.
+const arwCanaryLong = 0x77317731
+
 // arwKey is the SR2 key the Sony bodies store in tag 0x7221 (the same in every
 // tested body).
 const arwKey = 1144201745
@@ -51,20 +55,23 @@ func arwGenerate(model string) ([]byte, arwLayout) {
 		cr2Ent(0x0116, 3, 1, 4),
 		cr2Ent(0x0117, 4, 1, 64),
 		cr2Ent(0x7010, 3, 1, 1),
+		cr2Ent(0x7011, 3, 1, 1),
 		cr2Ent(0x7310, 3, 4, uint32(blackOff)),
-		cr2Ent(0x7313, 3, 4, uint32(wbOff)),
+		cr2Ent(0x7313, 8, 4, uint32(wbOff)),
+		cr2Ent(0x7731, 4, 1, arwCanaryLong),
 		cr2Ent(0x7f00, 2, uint32(len(canary)+5), uint32(rawStr)),
 		cr2Ent(0xc61d, 4, 1, 0),
 	}, 0)
 	// SR2 window: a sub-IFD of three entries, then its values, encrypted in place.
 	base := len(w.b)
-	const tableLen = 2 + 3*12 + 4
+	const tableLen = 2 + 4*12 + 4
 	v310 := base + tableLen
 	v313 := v310 + 8
 	vCan := v313 + 8
-	win := binary.LittleEndian.AppendUint16(nil, 3)
+	win := binary.LittleEndian.AppendUint16(nil, 4)
 	win = append(win, cr2Ent(0x7310, 3, 4, uint32(v310))...)
-	win = append(win, cr2Ent(0x7313, 3, 4, uint32(v313))...)
+	win = append(win, cr2Ent(0x7313, 8, 4, uint32(v313))...)
+	win = append(win, cr2Ent(0x7731, 4, 1, arwCanaryLong)...)
 	win = append(win, cr2Ent(0x7900, 2, uint32(len(canary)+5), uint32(vCan))...)
 	win = binary.LittleEndian.AppendUint32(win, 0)
 	win = append(win, shorts(512, 512, 512, 512)...)

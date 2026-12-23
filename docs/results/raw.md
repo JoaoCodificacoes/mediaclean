@@ -137,10 +137,15 @@ What is kept, beyond the LibRaw identity:
 - Raw IFD: image structure, the raw strip or the tiles (0x142 to 0x145), black and white level
   (0x7310, 0x7313), the raw type and format (0x7000, 0x7001, 0x7011, 0x7020), the image size and
   crop (0x7038, 0x74c7, 0x74c8, 0xc61f, 0xc620), the CFA pattern (0x828d, 0x828e), 0x7316 and the
-  lens correction tables 0x7031 to 0x7037. Each is kept only with a numeric type and a small size.
-- SR2 sub-IFD: numeric calibration (SHORT, LONG, SSHORT, SLONG, FLOAT, DOUBLE, at most 4 KB each).
-  ASCII, UNDEFINED and BYTE values are dropped, since they can hold free text.
-- Maker note: only the model ID (0xb001, a SHORT code). Every other maker-note tag is zeroed.
+  lens correction tables 0x7031 to 0x7037 (these describe the lens used). Each is kept only with
+  a numeric type and a small size; the CFA pattern 0x828e may be BYTE with at most 16 bytes.
+- SR2 sub-IFD: only known picture tags with the expected type and count (the table in
+  `clean/arw_sr2.go`, from exiftool's Sony SR2SubIFD names and the twenty gated samples): black
+  level 0x7310, white balance 0x7312 and 0x7313 and presets 0x7820 to 0x782d, colour matrix 0x7800,
+  white level 0x787f, lens corrections 0x797d, 0x7980 and 0x7982 (these describe the lens used).
+  Unknown tags are dropped even when they hold numbers (counters, serials, lens IDs). The 0x7302
+  and 0x7303 tags are not kept: no tested body has them, so their type and count are unknown.
+- Maker note: only the model ID (0xb001, a SHORT code). Every other maker-note tag is zeroed. The model ID is kept only with its SHORT type.
 - IFD0: make, model, orientation, structure and the pointers.
 
 What is dropped: software and dates, the Exif tags except the maker-note pointer, the GPS block,

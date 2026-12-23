@@ -443,6 +443,17 @@ MUTATIONS = [
      'if size, ok := w.frameNew[abs]; ok {\n\t\t\tbinary', 'if size, ok := w.frameNew[abs]; false && ok {\n\t\t\tbinary'),
     ("AVI index offsets not rewritten", "clean/avi.go",
      'binary.LittleEndian.PutUint32(w.out[f.pos+8:], uint32(val))', 'binary.LittleEndian.PutUint32(w.out[f.pos+8:], uint32(old)+uint32(0*val))'),
+    ("ARW SR2 unknown tags kept", "clean/arw_sr2.go",
+     'if arwSR2KnownOK(tag, typ, cnt) {', 'if true || arwSR2KnownOK(tag, typ, cnt) {'),
+    ("ARW raw IFD numeric type check removed", "clean/arw.go",
+     'if arwSubKeep[e.tag] || (arwNumericRaw[e.tag] && arwRawNumericOK(e)) {',
+     'if arwSubKeep[e.tag] || arwNumericRaw[e.tag] {'),
+    ("ARW maker note model ID type check removed", "clean/arw.go",
+     'if arwMakerKeep[e.tag] && arwNumericOK(e) {', 'if arwMakerKeep[e.tag] {'),
+    ("ARW tiles not claimed", "clean/arw.go",
+     '	case arwHasTiles(keep):', '	case false:'),
+    ("ARW SR2 kept count misreported", "clean/arw.go",
+     '0x7982 (these describe the lens used)", kept)', '0x7982 (these describe the lens used)", 0*kept)'),
 ]
 
 def go_test(dst):

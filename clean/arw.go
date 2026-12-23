@@ -163,7 +163,7 @@ func (c *cr2Cleaner) arwPrivate(tp int) error {
 	if err := c.writeTable(tp, nextPos, keep, next); err != nil {
 		return err
 	}
-	dropped, err := c.arwSR2(tp)
+	kept, dropped, err := c.arwSR2(tp)
 	if err != nil {
 		return err
 	}
@@ -172,8 +172,9 @@ func (c *cr2Cleaner) arwPrivate(tp int) error {
 	if err := c.claim(cr2Span{from: int(off), to: int(off) + int(length)}, "SR2 sub-IFD"); err != nil {
 		return err
 	}
-	c.j.remove(KindUserData, fmt.Sprintf("Sony SR2 sub-IFD: %d tags zeroed; only white balance (0x7313) is kept", dropped), dropped)
-	c.j.keep(KindStructure, "Sony SR2 block kept as structure: the sub-IFD offset, its length, its key (tag 0x7221) and a sub-IFD holding only white balance (0x7313)", 1)
+	c.j.remove(KindUserData, fmt.Sprintf("Sony SR2 sub-IFD: %d unknown or mistyped tags zeroed (text, counters, serials, unidentified numbers)", dropped), dropped)
+	c.j.keep(KindUserData, "Sony SR2 picture entries kept: black level 0x7310, white balance 0x7312/0x7313 and presets 0x7820-0x782d, colour matrix 0x7800, white level 0x787f, lens corrections 0x797d/0x7980/0x7982 (these describe the lens used)", kept)
+	c.j.keep(KindStructure, "Sony SR2 block kept as structure: the sub-IFD offset, its length and its key (tag 0x7221)", 1)
 	return nil
 }
 
@@ -231,8 +232,9 @@ func (c *cr2Cleaner) arwRaw(keep0 []cr2Entry) error {
 		return fmt.Errorf("%w: Sony raw IFD has no strips or tiles", ErrMalformed)
 	}
 	if n := len(ents) - len(keep); n > 0 {
-		c.j.remove(KindUserData, fmt.Sprintf("Sony raw IFD: %d tags zeroed", n), n)
+		c.j.remove(KindUserData, fmt.Sprintf("Sony raw IFD: %d unknown or mistyped tags zeroed", n), n)
 	}
+	c.j.keep(KindStructure, fmt.Sprintf("Sony raw IFD kept: %d tags: image structure, strips or tiles, black and white level, raw type and crop, CFA pattern, and lens correction tables 0x7031-0x7037 (these describe the lens used)", len(keep)), len(keep))
 	return c.writeTable(sub, nextPos, keep, 0)
 }
 
