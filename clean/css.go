@@ -2,6 +2,7 @@ package clean
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -23,6 +24,9 @@ func cleanCSS(j *job, data []byte) ([]byte, error) {
 	}
 	env := &cssEnv{allVars: true, standalone: true}
 	out, err := cssSheetChecked(text, env)
+	if errors.Is(err, errCSSDepth) {
+		return nil, fmt.Errorf("%w: CSS nested more than %d levels", ErrLimit, cssMaxDepth)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: CSS is malformed", ErrMalformed)
 	}
@@ -53,7 +57,8 @@ func detectCSS(data []byte) bool {
 		return false
 	}
 	_, err := cssSheet(string(s), &cssEnv{allVars: true})
-	return err == nil && !strings.Contains(string(s), "\x00")
+	// A sheet nested too deeply is still a sheet: cleanCSS refuses it by name.
+	return (err == nil || errors.Is(err, errCSSDepth)) && !strings.Contains(string(s), "\x00")
 }
 
 // startsWithMarkup reports whether the first token, after white space and
