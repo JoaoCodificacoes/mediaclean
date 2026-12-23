@@ -63,6 +63,9 @@ const (
 	FormatTAR     Format = "TAR"
 	FormatXML     Format = "XML"
 	FormatCSS     Format = "CSS"
+	FormatJP2     Format = "JP2"
+	FormatJ2K     Format = "J2K"
+	FormatJXL     Format = "JPEG XL"
 	FormatPDF     Format = "PDF"
 	FormatMKV     Format = "MKV"
 	FormatMKA     Format = "MKA"
@@ -194,6 +197,10 @@ func Clean(ctx context.Context, data []byte, opts Options) (Result, error) {
 	}
 	out, err := runFormat(j, data)
 	if err != nil {
+		return Result{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		// A cleaner that did not notice the deadline must not report success after it.
 		return Result{}, err
 	}
 	res := Result{Data: out, Format: j.format, Report: j.report()}

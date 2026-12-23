@@ -2,6 +2,7 @@ package clean
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -22,13 +23,17 @@ func cleanCSS(j *job, data []byte) ([]byte, error) {
 		return nil, err
 	}
 	env := &cssEnv{allVars: true, standalone: true}
-	out, err := cssSheet(text, env)
+	out, err := cssSheetChecked(text, env)
+	if errors.Is(err, errCSSDepth) {
+		return nil, fmt.Errorf("%w: CSS nested more than %d levels", ErrLimit, cssMaxDepth)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: CSS is malformed", ErrMalformed)
 	}
-	if !strings.Contains(out, "{") {
-		// The output must still read back as a sheet: detection needs a rule block.
-		return nil, fmt.Errorf("%w: CSS has no rule block left after cleaning", ErrUnsupported)
+	if !detectCSS([]byte(out)) {
+		// The output must still read back as a sheet. It does not when no rule is
+		// left, or when dropping the first rules leaves a '<' at the start.
+		return nil, fmt.Errorf("%w: what is left after cleaning is not a style sheet", ErrUnsupported)
 	}
 	for _, d := range env.drops {
 		j.remove(d.kind, "CSS "+d.reason, 1)
@@ -52,7 +57,8 @@ func detectCSS(data []byte) bool {
 		return false
 	}
 	_, err := cssSheet(string(s), &cssEnv{allVars: true})
-	return err == nil && !strings.Contains(string(s), "\x00")
+	// A sheet nested too deeply is still a sheet: cleanCSS refuses it by name.
+	return (err == nil || errors.Is(err, errCSSDepth)) && !strings.Contains(string(s), "\x00")
 }
 
 // startsWithMarkup reports whether the first token, after white space and
