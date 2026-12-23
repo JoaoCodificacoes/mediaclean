@@ -122,7 +122,7 @@ func isTIFF(data []byte) bool {
 		return false
 	}
 	switch string(data[0:4]) {
-	case "IIRO", "IIRS", "IIU\x00": // camera raw magic numbers, refused by cleanTIFF
+	case "IIRO", "IIRS", "MMOR", "IIU\x00": // camera raw magic numbers, refused by cleanTIFF
 		return true
 	}
 	switch string(data[0:2]) {

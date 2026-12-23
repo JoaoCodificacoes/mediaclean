@@ -207,7 +207,7 @@ func newTIFFParser(j *job, data []byte) (*tiffParser, error) {
 	default:
 		return nil, fmt.Errorf("%w: TIFF byte-order mark is not II or MM", ErrMalformed)
 	}
-	if string(data[0:4]) == "IIRO" || string(data[0:4]) == "IIRS" {
+	if m := string(data[0:4]); m == "IIRO" || m == "IIRS" || m == "MMOR" {
 		return nil, fmt.Errorf("%w: Olympus ORF camera raw file", ErrUnsupported)
 	}
 	if string(data[0:4]) == "IIU\x00" {
