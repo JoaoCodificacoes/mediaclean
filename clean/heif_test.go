@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -725,5 +726,16 @@ func TestHEIFEntryLimitCoversExtents(t *testing.T) {
 	_, err := Clean(context.Background(), f.bytes(), Options{MaxEntries: 10})
 	if !errors.Is(err, ErrLimit) {
 		t.Fatalf("err = %v, want ErrLimit", err)
+	}
+}
+
+// TestHEIFMiniHeaderRefusedExplicitly checks that a compact mif3 file is
+// refused for its layout, not reported as a missing moov box.
+func TestHEIFMiniHeaderRefusedExplicitly(t *testing.T) {
+	data := []byte("\x00\x00\x00\x10ftypmif3\x00\x00\x00\x00")
+	data = append(data, []byte("\x00\x00\x00\x08mini")...)
+	_, err := Clean(context.Background(), data, Options{})
+	if !errors.Is(err, ErrUnsupported) || strings.Contains(err.Error(), "moov") {
+		t.Fatalf("err = %v, want ErrUnsupported about the mini header", err)
 	}
 }

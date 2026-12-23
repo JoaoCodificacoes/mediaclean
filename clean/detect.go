@@ -121,7 +121,7 @@ func detectHEIF(data []byte) Format {
 		switch b {
 		case "avif", "avis":
 			return FormatAVIF
-		case "heic", "heix", "hevc", "heim", "heis", "hevm", "hevs", "mif1", "msf1":
+		case "heic", "heix", "hevc", "heim", "heis", "hevm", "hevs", "mif1", "mif2", "mif3", "msf1":
 			heif = true
 		}
 	}
