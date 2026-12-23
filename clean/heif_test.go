@@ -835,3 +835,16 @@ func TestHEIFTrailerNeverCoversExtent(t *testing.T) {
 		t.Fatalf("err = %v, want ErrMalformed", err)
 	}
 }
+
+// TestHEIFTrailerCoveringPictureRefused checks that a broken mdat, whose
+// picture data is still inside the file, is refused rather than dropped as
+// trailing bytes.
+func TestHEIFTrailerCoveringPictureRefused(t *testing.T) {
+	data := richHEIF().bytes()
+	at := bytes.Index(data, []byte("mdat")) - 4
+	binary.BigEndian.PutUint32(data[at:], 0xFFFFFFF0)
+	_, err := Clean(context.Background(), data, Options{})
+	if !errors.Is(err, ErrMalformed) {
+		t.Fatalf("err = %v, want ErrMalformed", err)
+	}
+}
