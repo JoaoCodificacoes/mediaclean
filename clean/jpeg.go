@@ -70,6 +70,7 @@ func cleanJPEGMode(j *job, data []byte, aviFrame bool) ([]byte, error) {
 		if marker == 0xDA {
 			out = appendSegment(out, marker, body)
 			scanEnd := jpegScanEnd(data, segEnd)
+			j.keep(KindStructure, "JPEG picture data (kept as it is; not searched for hidden bytes)", 1)
 			out = append(out, data[segEnd:scanEnd]...)
 			st.sawScan = true
 			pos = scanEnd

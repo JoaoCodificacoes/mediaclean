@@ -8,6 +8,10 @@ import os, re, shutil, subprocess, sys, tempfile
 
 SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 MUTATIONS = [
+    ("PNG IEND body kept", "clean/png.go",
+     'out = appendPNGChunk(out, typ, nil)', 'out = appendPNGChunk(out, typ, body)'),
+    ("PNG chunk of any size kept", "clean/png.go",
+     'if size, fixed := pngChunkSize[typ]; fixed && len(body) != size || len(body) > 768 {', 'if size, fixed := pngChunkSize[typ]; false && fixed && len(body) != size {'),
     ("GIF bytes after the picture kept", "clean/gif.go",
      '\tif used == len(payload) {', '\tif true {'),
     ("GIF data past the last pixel kept", "clean/gif.go",

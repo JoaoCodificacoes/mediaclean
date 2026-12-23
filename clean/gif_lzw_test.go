@@ -57,9 +57,9 @@ func TestGIFLZWEnd(t *testing.T) {
 		{"\x44\x01", 1, 2, true},
 		{"\x44\x01CANARY", 1, 2, true},
 		{"\x04\x00CANARY", 1, 1, true}, // the pixel is complete in the first byte
-		{"\x04", 1, 1, true},       // no end code
-		{"\x04", 9, 0, false},      // too few pixels
-		{"\x3C", 1, 0, false},      // a code that does not exist yet
+		{"\x04", 1, 1, true},           // no end code
+		{"\x04", 9, 0, false},          // too few pixels
+		{"\x3C", 1, 0, false},          // a code that does not exist yet
 	} {
 		used, ok := gifLZWEnd([]byte(c.data), 2, c.pixels)
 		if ok != c.ok || ok && used != c.used {

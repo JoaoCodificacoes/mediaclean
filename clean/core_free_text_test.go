@@ -2,6 +2,8 @@ package clean
 
 import (
 	"bytes"
+	"image"
+	"image/png"
 	"strings"
 	"testing"
 )
@@ -69,5 +71,31 @@ func TestMP3TagAfterACutFrameRemoved(t *testing.T) {
 	res := mustClean(t, append(in, tag...), Options{})
 	if bytes.Contains(res.Data, []byte(canary)) || countKind(res.Report.Removed, KindTags) != 1 {
 		t.Errorf("ID3v1 tag kept: %+v", res.Report)
+	}
+}
+
+func TestPNGChunksHoldNoMoreThanTheStandard(t *testing.T) {
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	base := b.Bytes()
+	end := len(base) - 12
+	for name, chunk := range map[string][]byte{
+		"IEND": nil,
+		"gAMA": appendPNGChunk(nil, "gAMA", []byte("CANARY7731")),
+		"pHYs": appendPNGChunk(nil, "pHYs", []byte("CANARY7731")),
+		"bKGD": appendPNGChunk(nil, "bKGD", append(make([]byte, 800), "CANARY7731"...)),
+	} {
+		in := append(append([]byte{}, base[:end]...), chunk...)
+		var iend []byte
+		if name == "IEND" {
+			iend = []byte("CANARY7731")
+		}
+		in = appendPNGChunk(in, "IEND", iend)
+		res := mustClean(t, in, Options{})
+		if bytes.Contains(res.Data, []byte("CANARY7731")) || len(res.Report.Removed) != 1 {
+			t.Errorf("%s: %+v", name, res.Report)
+		}
 	}
 }
