@@ -29,6 +29,7 @@ jobs:
             go test -run='^$' -fuzz="^${target}\$" -fuzztime=30s .
           done
           go test -run='^$' -fuzz='^FuzzClean$' -fuzztime=30s ./clean
+          go test -run='^$' -fuzz='^FuzzSVGCSS$' -fuzztime=30s ./clean
       - name: gate self-test (bad outputs must fail)
         run: |
           python3 -m venv "$RUNNER_TEMP/gates"
