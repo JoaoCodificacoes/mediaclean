@@ -28,6 +28,8 @@ func detect(data []byte, o Options) (Format, error) {
 		return FormatFLAC, nil
 	case isTIFF(data):
 		return FormatTIFF, nil
+	case bytes.HasPrefix(data, []byte("8BPS\x00\x01")), bytes.HasPrefix(data, []byte("8BPS\x00\x02")):
+		return FormatPSD, nil
 	case isBMP(data):
 		return FormatBMP, nil
 	case isPNM(data):
