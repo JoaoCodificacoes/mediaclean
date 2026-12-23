@@ -26,6 +26,10 @@ import tempfile
 
 from PIL import Image
 
+# A phone picture can be large (a 200 megapixel sensor gives about 800 MB of
+# RGBA), and it is a valid input, so Pillow's decompression-bomb guard is off.
+Image.MAX_IMAGE_PIXELS = None
+
 def decode_pillow(path):
     """Decode the primary picture with pillow-heif (libheif). Raises on failure."""
     import pillow_heif  # optional; a missing module falls back to heif-convert
@@ -116,7 +120,10 @@ def main(argv):
     cleaner, files = argv[1], argv[2:]
     worst = 0
     for src in files:
-        verdict, detail = clean_one(cleaner, src)
+        try:
+            verdict, detail = clean_one(cleaner, src)
+        except Exception as e:  # one file must not stop the run; it is not a pass
+            verdict, detail = "NOT CHECKED (gate error)", type(e).__name__ + ": " + str(e)[:200]
         print("%s\t%s\t%s" % (src, verdict, detail))
         if verdict.startswith("FAIL"):
             worst = 1

@@ -580,6 +580,14 @@ func TestHEIFRefusals(t *testing.T) {
 			},
 			want: ErrMalformed,
 		},
+		"primary is an uncompressed image": {
+			make: func() tFile {
+				f := base()
+				f.items[0].typ = "unci"
+				return f
+			},
+			want: ErrUnsupported,
+		},
 		"primary is not a picture item": {
 			make: func() tFile {
 				f := base()

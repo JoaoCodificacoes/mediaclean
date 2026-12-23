@@ -260,6 +260,9 @@ func planHEIF(m *heifMeta) (map[uint32]bool, error) {
 // item's helper, and a reader shows the item the helper points at.
 func checkPrimary(m *heifMeta) error {
 	it := m.byID[m.primary]
+	if it != nil && it.typ == "unci" {
+		return fmt.Errorf("%w: primary item %d is an uncompressed image (unci), which is not supported", ErrUnsupported, m.primary)
+	}
 	if it == nil || kindOfHEIFItem(it.typ) == heifOther {
 		typ := ""
 		if it != nil {
