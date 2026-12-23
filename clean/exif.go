@@ -87,7 +87,7 @@ func tallyExif(j *job, tiff []byte, where string) (uint16, error) {
 	orient := uint16(0)
 	ifd0 := int(t.bo.Uint32(t.b[4:8]))
 	seen := map[int]bool{}
-	if err := t.walkIFD(j, ifd0, where+" IFD0", KindUserData, seen, &orient); err != nil {
+	if err := t.walkIFD(j, ifd0, where+" IFD0", KindUserData, 0, seen, &orient); err != nil {
 		return 0, err
 	}
 	// IFD1 holds the embedded thumbnail. Its offset follows the IFD0 entries.
@@ -111,10 +111,16 @@ func (t tiffReader) nextIFD(off int) (int, bool) {
 	return int(t.bo.Uint32(t.b[p:])), true
 }
 
+// maxExifDepth bounds sub-IFDs inside sub-IFDs. A camera writes three levels at most.
+const maxExifDepth = 8
+
 // walkIFD tallies the entries of one IFD and recurses into the Exif, GPS and
 // interoperability sub-IFDs. kind is the default kind for entries of this IFD:
-// GPS entries are always GPS data.
-func (t tiffReader) walkIFD(j *job, off int, where string, kind Kind, seen map[int]bool, orient *uint16) error {
+// GPS entries are always GPS data. depth is how many sub-IFDs were entered.
+func (t tiffReader) walkIFD(j *job, off int, where string, kind Kind, depth int, seen map[int]bool, orient *uint16) error {
+	if depth > maxExifDepth {
+		return fmt.Errorf("%w: Exif sub-IFDs nested more than %d levels", ErrLimit, maxExifDepth)
+	}
 	if seen[off] {
 		return nil // a loop in the offsets; the entries were already counted
 	}
@@ -152,7 +158,7 @@ func (t tiffReader) walkIFD(j *job, off int, where string, kind Kind, seen map[i
 			if tag == tagGPSIFD {
 				subKind = KindGPS
 			}
-			if err := t.walkIFD(j, sub, where+" sub-IFD", subKind, seen, nil); err != nil {
+			if err := t.walkIFD(j, sub, where+" sub-IFD", subKind, depth+1, seen, nil); err != nil {
 				return err
 			}
 			continue
