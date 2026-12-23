@@ -3,7 +3,6 @@ package clean
 import (
 	"net/url"
 	"path"
-	"regexp"
 	"strings"
 )
 
@@ -293,52 +292,139 @@ func xmlNamespacePolicy(j *job, part string, root *xnode) {
 	})
 }
 
-// cssURL matches url(...) with quoted, unquoted or empty targets.
-var cssURL = regexp.MustCompile(`(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"']*))\s*\)`)
-
-// cssImport matches an @import rule with its target.
-var cssImport = regexp.MustCompile(`(?i)@import\s+(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^\s;)]+))[^;]*;`)
-
 // cssLinkPolicy removes @import rules and replaces url() values whose targets
 // are not allowed by the link policy. It returns the new text and the number of
-// changes. The input must already have its comments removed.
+// changes. The input must already have its comments removed. The CSS is scanned
+// by hand: the regexp package pulls in the large unicode tables, which the Java
+// build cannot compile.
 func cssLinkPolicy(j *job, part string, css []byte, lr linkRules) ([]byte, int) {
+	var out []byte
 	n := 0
-	target := func(m []string) string {
-		for _, s := range m[1:] {
-			if s != "" {
-				return s
+	for i := 0; i < len(css); {
+		if end, target, ok := cssImportAt(css, i); ok {
+			if _, allowed := linkAllowed(target, lr.dir, lr.pkg); !allowed {
+				n++
+				j.remove(KindProvenance, part+": CSS @import of a local or external file removed", 1)
+				i = end
+				continue
+			}
+		} else if end, target, ok := cssURLAt(css, i); ok {
+			if _, allowed := linkAllowed(target, lr.dir, lr.pkg); !allowed {
+				n++
+				j.remove(KindProvenance, part+": CSS url() of a local or external file replaced", 1)
+				out = append(out, "url()"...)
+				i = end
+				continue
 			}
 		}
-		return ""
+		out = append(out, css[i])
+		i++
 	}
-	out := cssImport.ReplaceAllFunc(css, func(b []byte) []byte {
-		sub := cssImport.FindSubmatch(b)
-		strs := make([]string, len(sub))
-		for i, s := range sub {
-			strs[i] = string(s)
-		}
-		if _, ok := linkAllowed(target(strs), lr.dir, lr.pkg); ok {
-			return b
-		}
-		n++
-		j.remove(KindProvenance, part+": CSS @import of a local or external file removed", 1)
-		return nil
-	})
-	out = cssURL.ReplaceAllFunc(out, func(b []byte) []byte {
-		sub := cssURL.FindSubmatch(b)
-		strs := make([]string, len(sub))
-		for i, s := range sub {
-			strs[i] = string(s)
-		}
-		if _, ok := linkAllowed(target(strs), lr.dir, lr.pkg); ok {
-			return b
-		}
-		n++
-		j.remove(KindProvenance, part+": CSS url() of a local or external file replaced", 1)
-		return []byte("url()")
-	})
 	return out, n
+}
+
+// cssImportAt matches "@import" (any case), whitespace, an optional "url(", a
+// quoted or bare target, and everything up to the next ';'. It returns the index
+// after that ';' and the target.
+func cssImportAt(css []byte, i int) (int, string, bool) {
+	if !hasFoldPrefix(css[i:], "@import") {
+		return 0, "", false
+	}
+	p := i + len("@import")
+	q := skipCSSSpace(css, p)
+	if q == p {
+		return 0, "", false
+	}
+	p = q
+	if hasFoldPrefix(css[p:], "url(") {
+		p = skipCSSSpace(css, p+len("url("))
+	}
+	target, p, ok := cssTargetAt(css, p, true)
+	if !ok {
+		return 0, "", false
+	}
+	semi := indexByteFrom(css, p, ';')
+	if semi < 0 {
+		return 0, "", false
+	}
+	return semi + 1, target, true
+}
+
+// cssURLAt matches url(target) (any case), with optional whitespace inside the
+// parentheses, and returns the index after ')' and the target.
+func cssURLAt(css []byte, i int) (int, string, bool) {
+	if !hasFoldPrefix(css[i:], "url(") {
+		return 0, "", false
+	}
+	p := skipCSSSpace(css, i+len("url("))
+	target, p, ok := cssTargetAt(css, p, false)
+	if !ok {
+		return 0, "", false
+	}
+	p = skipCSSSpace(css, p)
+	if p >= len(css) || css[p] != ')' {
+		return 0, "", false
+	}
+	return p + 1, strings.TrimSpace(target), true
+}
+
+// cssTargetAt reads a quoted target at p, or a bare one. A bare target stops at
+// white space, ';' or ')' for an @import, and at ')' or a quote for url().
+func cssTargetAt(css []byte, p int, isImport bool) (string, int, bool) {
+	if p < len(css) && (css[p] == '"' || css[p] == '\'') {
+		q := indexByteFrom(css, p+1, css[p])
+		if q < 0 {
+			return "", 0, false
+		}
+		return string(css[p+1 : q]), q + 1, true
+	}
+	e := p
+	for e < len(css) && css[e] != ')' && css[e] != '"' && css[e] != '\'' {
+		if isImport && (isCSSSpace(css[e]) || css[e] == ';') {
+			break
+		}
+		e++
+	}
+	if e == p && isImport {
+		return "", 0, false
+	}
+	return string(css[p:e]), e, true
+}
+
+// hasFoldPrefix reports whether b starts with the ASCII string s, ignoring case.
+func hasFoldPrefix(b []byte, s string) bool {
+	if len(b) < len(s) {
+		return false
+	}
+	for k := 0; k < len(s); k++ {
+		c := b[k]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != s[k] {
+			return false
+		}
+	}
+	return true
+}
+
+// skipCSSSpace returns the index of the first byte at or after p that is not
+// white space.
+func skipCSSSpace(css []byte, p int) int {
+	for p < len(css) && isCSSSpace(css[p]) {
+		p++
+	}
+	return p
+}
+
+// indexByteFrom returns the index of c in b at or after from, or -1.
+func indexByteFrom(b []byte, from int, c byte) int {
+	for k := from; k < len(b); k++ {
+		if b[k] == c {
+			return k
+		}
+	}
+	return -1
 }
 
 // usedText returns the attribute values and text of the tree, joined, so that

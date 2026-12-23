@@ -172,3 +172,40 @@ func TestODFUnreferencedPictureAndKeptDisplayName(t *testing.T) {
 		t.Errorf("style display name not listed as kept")
 	}
 }
+
+// The OPF guide and the NCX page map hold links and text too. A local guide
+// reference and a local page-map target are removed; the text of a guide title
+// is kept, as the title of a guide reference is kept elsewhere.
+func TestEPUBGuideAndPageMapLinksCleaned(t *testing.T) {
+	files, order := epubTestFiles(t)
+	opf := string(files["OEBPS/content.opf"])
+	const guideAt = "</package>"
+	if !strings.Contains(opf, guideAt) {
+		t.Fatal("fixture OPF has no package end")
+	}
+	opf = strings.Replace(opf, guideAt,
+		`<guide><reference type="text" title="Start" href="file:///home/`+canary+`-guide"/>`+
+			`<reference type="toc" title="Contents" href="text/chap1.xhtml"/></guide>`+guideAt, 1)
+	files["OEBPS/content.opf"] = []byte(opf)
+
+	ncx := string(files["OEBPS/toc.ncx"])
+	const navEnd = "</ncx>"
+	if !strings.Contains(ncx, navEnd) {
+		t.Fatal("fixture NCX has no root end")
+	}
+	ncx = strings.Replace(ncx, navEnd,
+		`<pageMap><pageTarget type="normal" value="1"><navLabel><text>1</text></navLabel>`+
+			`<content src="file:///home/`+canary+`-page"/></pageTarget></pageMap>`+navEnd, 1)
+	files["OEBPS/toc.ncx"] = []byte(ncx)
+
+	members := unzipAll(t, mustClean(t, epubPackage(t, files, order), Options{}).Data)
+	for _, name := range []string{"OEBPS/content.opf", "OEBPS/toc.ncx"} {
+		out := string(members[name])
+		if strings.Contains(out, canary+"-guide") || strings.Contains(out, canary+"-page") {
+			t.Errorf("%s still holds a local link: %s", name, out)
+		}
+	}
+	if !strings.Contains(string(members["OEBPS/content.opf"]), "text/chap1.xhtml") {
+		t.Errorf("a relative guide reference was lost")
+	}
+}

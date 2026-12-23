@@ -146,6 +146,7 @@ func cleanEPUBPass(j *job, data []byte, id string) ([]byte, error) {
 	xmlNamespacePolicy(j, opfPath, opf)
 	epubRenameManifestIDs(j, opfPath, pkg)
 	epubCleanOPF(j, opfPath, pkg, ident, id)
+	xmlLinkPolicy(j, opfPath, opf, linkRules{dir: path.Dir(opfPath), pkg: ctx.names})
 	opfOut := serializeXML(opf)
 
 	kept := map[string]bool{"mimetype": true, "META-INF/container.xml": true, opfPath: true}
@@ -253,6 +254,7 @@ func epubContentOut(j *job, m zipMember, mt string, obfuscated bool, oldKey, new
 			return zipOut{}, fmt.Errorf("%s: %w", name, err)
 		}
 		epubCleanNCX(j, name, root, ctx.id)
+		xmlLinkPolicy(j, name, root, linkRules{dir: path.Dir(name), pkg: ctx.names})
 		return zipOutFor(m, serializeXML(root))
 	case mt == "image/svg+xml":
 		plain, err := epubInflate(j, m)
@@ -276,12 +278,22 @@ func epubContentOut(j *job, m zipMember, mt string, obfuscated bool, oldKey, new
 		}
 		mergeMemberReport(j, name, sub.report())
 		return zipOutFor(m, cleaned)
+	case epubIsScriptType(mt):
+		plain, err := epubInflate(j, m)
+		if err != nil {
+			return zipOut{}, err
+		}
+		cleaned, n := stripJSComments(plain)
+		if n > 0 {
+			j.remove(KindComment, name+": comments removed from a script", n)
+		}
+		return zipOutFor(m, cleaned)
 	case epubIsKeptText(mt):
 		plain, err := epubInflate(j, m)
 		if err != nil {
 			return zipOut{}, err
 		}
-		j.keep(KindScript, "script or caption kept without cleaning: "+name, 1)
+		j.keep(KindScript, "caption kept without cleaning: "+name, 1)
 		return zipOutFor(m, plain)
 	case epubIsFontType(mt):
 		j.keep(KindStructure, "font kept, name table not cleaned: "+name, 1)
@@ -612,6 +624,7 @@ func cleanEPUBXML(j *job, name string, plain []byte, mt string, ctx *epubCtx) ([
 	xmlNamespacePolicy(j, name, root)
 	lr := linkRules{dir: path.Dir(name), pkg: ctx.names}
 	xmlLinkPolicy(j, name, root, lr)
+	epubCleanScripts(j, name, root)
 	epubCleanStyles(j, name, root, lr)
 	if doc := root.docElement(); doc != nil && (doc.local == "html" && (doc.ns == nsXHTML || doc.ns == "")) {
 		epubCleanHead(j, name, doc)
@@ -781,15 +794,21 @@ func epubIsXMLType(mt string) bool {
 	return strings.HasSuffix(mt, "+xml") || strings.HasPrefix(mt, "application/x-epub-")
 }
 
-// epubIsKeptText reports whether a media type is script or caption text. Such
-// members are kept byte for byte and listed under Kept, because they are code
-// or captions, not structure this cleaner can rewrite.
-func epubIsKeptText(mt string) bool {
+// epubIsScriptType reports whether a media type is JavaScript. Such members have
+// their comments removed by the lexer in stripJSComments.
+func epubIsScriptType(mt string) bool {
 	switch mt {
-	case "text/javascript", "application/javascript", "application/ecmascript", "text/vtt":
+	case "text/javascript", "application/javascript", "application/ecmascript":
 		return true
 	}
 	return false
+}
+
+// epubIsKeptText reports whether a media type is caption text. Captions are kept
+// byte for byte and listed under Kept, because they are not structure this
+// cleaner rewrites.
+func epubIsKeptText(mt string) bool {
+	return mt == "text/vtt"
 }
 
 // epubParseMember inflates a member and parses it as XML.
