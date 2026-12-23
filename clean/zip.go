@@ -72,11 +72,13 @@ func cleanZIP(j *job, data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if isOOXMLPackage(arc.members) {
-		return cleanOOXML(j, data, arc)
-	}
+	// XPS packages also carry [Content_Types].xml, so the document refusal is
+	// checked first. Office packages are not in documentPackage.
 	if kind := documentPackage(arc.members); kind != "" {
 		return nil, fmt.Errorf("%w: %s document (a ZIP package this version cannot clean)", ErrUnsupported, kind)
+	}
+	if isOOXMLPackage(arc.members) {
+		return cleanOOXML(j, data, arc)
 	}
 	if len(arc.comment) > 0 {
 		j.remove(KindComment, "ZIP archive comment", 1)
