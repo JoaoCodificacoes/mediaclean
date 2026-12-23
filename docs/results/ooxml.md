@@ -143,13 +143,136 @@ That keeps a label the author typed in the output.
 Blocked: fetching the ECMA-376 transitional XSDs from PyPI was denied by the
 auto-mode permission check, so no allow-list tables are generated yet.
 
+## Vocabulary check
+
+The numbers in the earlier sections (real files, refusals, content gate)
+predate this change. The numbers below are current.
+
+`scripts/gates/ooxml_vocab.py` learns the element and attribute names of the
+four main namespaces from the real files on disk (312 files), keeping names
+seen in at least two files, and writes `clean/ooxml_vocab_table.go`. Names
+from the standard are added in `scripts/gates/ooxml_vocab_hand.tsv`; each
+row there is marked "by hand" in the table. No schema is downloaded.
+
+Rules at clean time (`clean/ooxml_vocab.go`):
+
+- An element of a main namespace that the table does not list refuses the
+  file and names the element. The check runs after the removal rules.
+- An attribute of a main-namespace element that the table does not list is
+  kept when its value is a number or a flag, and dropped and reported (name
+  only) otherwise.
+
+### Five-part proof
+
+Learn on four fifths of the 312 files, test on the fifth, five times. The
+held-out files are refused or lose an attribute as follows (`cv` command):
+
+| part | files | refused (unknown element) | attribute names dropped |
+|---|---|---|---|
+| 1 | 63 | 13 | 57 |
+| 2 | 63 | 11 | 20 |
+| 3 | 62 | 9 | 27 |
+| 4 | 62 | 8 | 198 |
+| 5 | 62 | 5 | 185 |
+| total | 312 | 46 (15%) | |
+
+Most refused names are real standard elements that the other four fifths
+show at most once: `W:del`, `W:delText`, `W:rtlGutter`, `W:hyphenationZone`,
+`W:printerSettings`, `W:entryMacro`. Most dropped attributes are real string
+attributes with a value outside the learned set: `W:wBefore@type`,
+`W:shd@themeFillShade`, `S:fgColor@rgb`, `S:dataValidation@error`.
+
+Caveat: the hand list was extended after gate refusals on the same corpus, so
+the proof is slightly optimistic. Hand additions are real standard names, but
+they were chosen partly by looking at refusals, so the content gate is not an
+independent test of the table.
+
+### Content gate with the vocabulary check (commit 2eb6dbb)
+
+| set | files | PASS | REFUSED | FAIL |
+|---|---|---|---|---|
+| govdocs DOCX | 163 | 141 | 22 | 0 |
+| govdocs XLSX | 37 | 29 | 8 | 0 |
+| python-docx | 45 | 43 | 2 | 0 |
+| python-pptx | 67 | 61 | 6 | 0 |
+
+Refusal reasons in the gate: an unlisted main-namespace element (DOCX 12,
+XLSX 4, python-pptx 4, python-docx 1); an OLE object part or legacy OLE file
+(DOCX 6, XLSX 3); an EMF with a comment that carries data; a WMF with an escape
+record; a picture or linked picture that refers to relations; a file with no
+known signature; a query table; an unknown relationship type
+(`extendedProperties`, python-pptx). The remaining refusals are the same
+categories, one file each. Before the vocabulary check the same sets refused 15, 10, 1 and 3
+files, so the table adds refusals on real files. This is the main cost of the
+approach.
+
+Attribute loss found by the gate: `pageSetup/@pageOrder` changed the printed
+page order and was restored by hand. Other drops are not visible in the gate
+and are counted above.
+
+### Generic planting test
+
+`TestOOXMLPlanted*` plants an unknown attribute on every element of the
+table's namespaces (and a child element in the main namespace) in one document
+per type (DOCX, XLSX, PPTX). The canary must not survive; the file may be
+refused. Elements outside the table's namespaces are logged and not planted.
+
+### Checks on commit 2eb6dbb
+
+- `cd java && mvn -B -q verify`: exit 0, no errors.
+- `FuzzOOXML`, three 60-second runs, fresh cache each, GOMAXPROCS=2: 335,713;
+  335,114; 314,735 executions, no failure.
+- Content gate: four sets as in the table above, zero FAIL.
+
+## Fields, identifiers and metafiles
+
+- Field instructions are read across runs in document order (begin, separate,
+  end; nesting is a stack). A local or network target is replaced by a space in
+  every fragment; the result runs stay. Simple fields (`fldSimple/@instr`) use
+  the same decision. Tests: a local path split over runs, a local INCLUDETEXT
+  in a simple field, and the page-number regression from 505495.docx.
+- `paraId` and `durableId` are renumbered sequentially over all parts in
+  sorted part order and document order (`buildIDMaps`), so comment links keep
+  working. `textId` is removed.
+- Data connection ids (`connectionId`) are removed and cached values are kept.
+  Query tables and legacy files stay refused.
+- EMF: the header description is cleared; EMF+ comments are kept; an empty
+  comment is dropped; any other comment with data refuses the file (a GDIC
+  comment in a real deck holds the drawing that shows its text). A bitmap
+  record holding a JPEG or PNG stream refuses the file.
+- WMF: an escape record refuses the file. Dropping one changed the rendered
+  text in the gate.
+
+## Free text
+
+The table marks 96 attributes whose observed values are mostly non-numeric
+text. The values of each were sampled from the real files. Structural ones
+stay: cell and range references, style and font names, XML mapping schema
+names and paths, numbering and bookmark names. Author content is handled by
+the existing rules: picture and shape names (`cNvPr`, `docPr`) are replaced,
+field instructions, form field text, tags and macros, defined name comments
+and descriptions and code names are removed or neutralised; revision authors,
+dates and identifiers are removed; alt text is kept and listed. This is a
+sample review, not a per-attribute decision record; a complete reviewed list
+is not done.
+
 ## Known limits
 
-- Known-namespace elements and unqualified attributes are kept without a
-  per-item finding. The reason is that the spreadsheet schema uses unqualified
-  attributes everywhere, and the cleaner does not model every element of the
-  known schemas. Unknown namespaces and namespace-less elements are dropped
-  and listed; unknown namespaced attributes are dropped and listed.
+- Elements of the four main namespaces (WordprocessingML, SpreadsheetML,
+  PresentationML, DrawingML) that the vocabulary table does not list refuse the
+  file. The table is learned from the real files, so standard names that the
+  corpus shows only once or never are refused too (see "Vocabulary check").
+- Attributes of main-namespace elements that the table does not list are
+  dropped unless their value is a number or a flag. This drops real string
+  attributes too (see the proof numbers).
+- Elements and attributes outside the four main namespaces (drawing
+  containers, VML, compatibility markup) are not covered by the table. An
+  unqualified attribute on them is kept, so a planted canary there survives.
+  Extending the table to those namespaces would drop meaningful attributes
+  (for example VML style and mc:Choice Requires), so it was not done.
+- Free-text attributes are listed in the generated table (96 entries). Most
+  are structural (cell references, style names, font names, schema names);
+  the review is recorded in "Free text" below.
 - Macros are kept and not analysed.
 - Fonts are kept and listed. Alt text is kept and listed.
 - Bookmarks are renamed by a hash. Field references are rewritten to match.
@@ -167,9 +290,17 @@ auto-mode permission check, so no allow-list tables are generated yet.
 
 ## Not done
 
+- A vocabulary from the standard schemas. The schema download was denied; the
+  table comes from the real files and hand names, and this is why the
+  refusals above happen. A schema-derived table would need a source the owner
+  approves.
+- Refusal rate: 15% of held-out files are refused for unlisted names. Either
+  accept that, or move to a schema table, or relax the element rule to keep
+  unknown main-namespace elements and list them. That choice is for the owner.
+- Tracked changes (`W:del`) and other common markup are refused until listed.
+- Elements outside the four main namespaces are not covered (see Known limits).
 - LibreOffice core test files and XLSX from producers other than govdocs.
 - mat2 comparison.
-- Real PPTX from the govdocs set.
 
 ## Reproduce
 
