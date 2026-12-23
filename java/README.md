@@ -12,7 +12,8 @@ Measurements, sizing and the byte-identity gates are in
 
 - Java 17 or later. Tested on 17 and 21.
 - Nothing else at run time. The jar carries the cleaner as compiled bytecode.
-- To build from the repository you also need Go 1.26 or later: Maven runs `go build`
+- To build from the repository you also need Go 1.27.5 or later (1.26
+  gives every instance 37 MB of initial memory instead of 3.5 MB): Maven runs `go build`
   for the WebAssembly module, and Chicory compiles it to bytecode.
 
 ## Dependency

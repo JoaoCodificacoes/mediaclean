@@ -293,6 +293,28 @@ func cssSplitTop(s string, sep byte) []string {
 	return append(out, s[from:])
 }
 
+// cssHasBareBrace reports a { or } outside strings and escapes.
+func cssHasBareBrace(s string) bool {
+	for i := 0; i < len(s); {
+		switch s[i] {
+		case '\\':
+			i += 2
+			continue
+		case '"', '\'':
+			end, err := cssStringEnd(s, i)
+			if err != nil {
+				return true
+			}
+			i = end
+			continue
+		case '{', '}':
+			return true
+		}
+		i++
+	}
+	return false
+}
+
 // cssOneDeclaration checks one "name: value" piece. It returns the piece as
 // written, or the reason it is dropped.
 func cssOneDeclaration(piece string, env *cssEnv) (string, *cssDrop) {
@@ -300,16 +322,21 @@ func cssOneDeclaration(piece string, env *cssEnv) (string, *cssDrop) {
 	if err != nil {
 		return "", &cssDrop{KindUnknownBlock, "malformed declaration (no colon)"}
 	}
+	if cssHasBareBrace(piece) {
+		// In the output the brace would close the block early, and the text
+		// after it would not be a declaration that was checked here.
+		return "", &cssDrop{KindUnknownBlock, "malformed declaration (brace in a name or value)"}
+	}
 	name := strings.TrimSpace(piece[:colon])
 	value := strings.TrimSpace(piece[colon+1:])
 	dn := strings.ToLower(strings.TrimSpace(cssDecode(name)))
 	if dn == "" || value == "" {
 		return "", &cssDrop{KindUnknownBlock, "malformed declaration (empty name or value)"}
 	}
-	if oddTrailingBackslash(value) {
-		// The writer puts a brace after the value; a backslash before it would
-		// escape that brace.
-		return "", &cssDrop{KindUnknownBlock, "malformed declaration (value ends in an escape)"}
+	if oddTrailingBackslash(name) || oddTrailingBackslash(value) {
+		// The writer puts a colon after the name and a brace after the value; a
+		// backslash before either would escape it.
+		return "", &cssDrop{KindUnknownBlock, "malformed declaration (name or value ends in an escape)"}
 	}
 	if strings.HasPrefix(dn, "--") {
 		if !cssValueLocal(value) {
@@ -381,7 +408,11 @@ func cssRules(s string, b *strings.Builder, env *cssEnv) error {
 			return err
 		}
 		sel := strings.TrimSpace(s[i:open])
-		if d := env.selectorDrop(sel); d != nil {
+		if oddTrailingBackslash(sel) {
+			// Trimming took the space the backslash escaped; it would now escape
+			// the opening brace.
+			env.add(cssDrop{KindUnknownBlock, "CSS rule whose selector ends in an escape"})
+		} else if d := env.selectorDrop(sel); d != nil {
 			env.add(*d)
 		} else {
 			decls, err := cssDeclarations(s[open+1:end], env)
@@ -422,6 +453,10 @@ func cssAtRule(s string, i int, b *strings.Builder, env *cssEnv) (int, error) {
 	}
 	prelude := strings.TrimSpace(s[i:stop])
 	body := s[stop+1 : end]
+	if oddTrailingBackslash(prelude) {
+		env.add(cssDrop{KindUnknownBlock, "CSS at-rule whose prelude ends in an escape"})
+		return end + 1, nil
+	}
 	switch name {
 	case "media", "supports", "document", "-moz-document", "keyframes", "-webkit-keyframes", "-moz-keyframes", "-o-keyframes":
 		if !cssValueLocal(prelude) {

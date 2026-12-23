@@ -1,0 +1,24 @@
+package clean
+
+import (
+	"strings"
+	"testing"
+)
+
+// TestSVGCSSBraceInValueDropped: a bare brace in a value would close the block
+// early in the output, so what follows it would no longer be a declaration the
+// filter has checked. Braces in strings and escapes are ordinary characters.
+func TestSVGCSSBraceInValueDropped(t *testing.T) {
+	for _, in := range []string{
+		`0{{;fill:}}`, `a{{;fill:red}CANARY{x:y}}`, `a{{;--v:}CANARY{}}`, `a{{;--v}CANARY:1}}`,
+	} {
+		out, err := cssSheet(in, &cssEnv{allVars: true})
+		if err == nil && (strings.Contains(out, "CANARY") || strings.Count(out, "{") != strings.Count(out, "}")) {
+			t.Errorf("%q kept as %q", in, out)
+		}
+	}
+	const ok = `a{font-family:"x}y"}`
+	if out, err := cssSheet(ok, &cssEnv{allVars: true}); err != nil || out != ok {
+		t.Errorf("%q became %q, %v", ok, out, err)
+	}
+}
