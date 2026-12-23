@@ -257,14 +257,20 @@ Hashes are of the files as downloaded. The licence column is what the source pac
 | PyPI sdist pyexcel-ods3 0.6.1 | 53740fc9bc6e91e43cdc0ee4f557bb3b252d8493d34f2c11d26a93c53cfebc2e | not recorded | New BSD (LICENSE in the sdist) |
 | OASIS ODF 1.2 RELAX NG schema (`v1.2/os`) | not recorded | 450728 | OASIS copyright notice in the file; used only to generate the name table |
 
-## Run results
+## Run results (final commit)
 
-- Mutations: `scripts/gates/mutate.py`, 146 mutations after the merge with main (this family's
-  entries, including the script comment and guide link mutations, and the entries main added for the
-  other families). Run on the committed state; the summary is the last
-  line of the run log. Results are filled in below once the run completes.
-- Fuzz: FuzzODFXML, FuzzODF and FuzzEPUB, 60 seconds each, GOMAXPROCS=2. Results are filled in below
-  once the runs complete.
+- Content gates: ODF 32 PASS, 0 FAIL, 0 NOT CHECKED. EPUB 48 PASS, 0 FAIL; `idpf-WCAG.epub` refused.
+  The EPUB gate removed 32 local or external links in total, as the link policy intends.
+- Script gate (`scripts/gates/epub_scripts.py`): 40 scripts in the 48 cleaned books, all still parse;
+  none failed to parse before cleaning either.
+- Mutations (`scripts/gates/mutate.py`): 145 mutations, 145 CAUGHT, 0 SURVIVED, 0 NOT APPLIED,
+  0 BUILD BROKEN. The list has this family's entries and the entries main added for the other
+  families. The run found three real gaps this round, each now covered by a test: EPUB script
+  comments, an undefined ODF element, and five patterns that no longer matched after refactors.
+- Java build: `cd java && mvn -B verify`: BUILD SUCCESS, 36 tests, 0 failures.
+- Go tests: `go test ./...` passes.
+- Fuzz (60 seconds each, GOMAXPROCS=2): FuzzODFXML, FuzzODF and FuzzEPUB, all exit 0, no failing
+  inputs written under `testdata`.
 
 ## Known limits and what is not done
 
