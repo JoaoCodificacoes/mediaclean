@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"math/rand"
 	"strings"
 	"testing"
 )
@@ -225,6 +226,11 @@ func TestPSDVersionFlagKept(t *testing.T) {
 	if !ok || len(kept) != 17 || kept[4] != 1 {
 		t.Fatalf("version info rebuilt as %x (ok=%v)", kept, ok)
 	}
+	// A second clean finds the names already empty and removes nothing.
+	again := mustClean(t, res.Data, Options{})
+	if n := len(again.Report.Removed); n != 0 {
+		t.Fatalf("second clean removes %d items: %+v", n, again.Report.Removed)
+	}
 }
 
 // TestPSDTrailingAfterMergedReported appends bytes after the merged image. They
@@ -296,5 +302,30 @@ func TestPSDAdjustmentParametersKept(t *testing.T) {
 	}
 	if countKind(res.Report.Removed, KindUnknownBlock) != 0 {
 		t.Fatalf("adjustment block reported as unknown: %+v", res.Report.Removed)
+	}
+}
+
+// TestPSDBitFlipsNoPanic flips single bits at seeded positions. Every call must
+// return a result or a typed error, and a result must clean again to itself.
+func TestPSDBitFlipsNoPanic(t *testing.T) {
+	rng := rand.New(rand.NewSource(7731))
+	for _, big := range []bool{false, true} {
+		base := psdCanaryFile(big)
+		for i := 0; i < 1500; i++ {
+			data := append([]byte(nil), base...)
+			pos := rng.Intn(len(data))
+			data[pos] ^= 1 << uint(rng.Intn(8))
+			res, err := Clean(context.Background(), data, Options{})
+			if err != nil {
+				if !errors.Is(err, ErrUnsupported) && !errors.Is(err, ErrMalformed) && !errors.Is(err, ErrLimit) {
+					t.Fatalf("flip at %d: untyped error %v", pos, err)
+				}
+				continue
+			}
+			again, err := Clean(context.Background(), res.Data, Options{})
+			if err != nil || !bytes.Equal(again.Data, res.Data) {
+				t.Fatalf("flip at %d: result does not clean to itself (%v)", pos, err)
+			}
+		}
 	}
 }

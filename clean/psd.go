@@ -314,7 +314,9 @@ func psdResource(j *job, id uint16, data []byte, where string) ([]byte, error) {
 			j.remove(KindSoftware, where+" version information that cannot be parsed", 1)
 			return nil, nil
 		}
-		j.remove(KindSoftware, where+" writer and reader names", 1)
+		if len(kept) != len(data) {
+			j.remove(KindSoftware, where+" writer and reader names", 1)
+		}
 		j.keep(KindStructure, where+" version number and merged-data flag", 1)
 		return kept, nil
 	case id == 1058 || id == 1059:
