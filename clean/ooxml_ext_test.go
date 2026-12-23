@@ -141,3 +141,13 @@ func TestOOXMLActiveContentRefused(t *testing.T) {
 		}
 	}
 }
+
+// A legacy drawing reference with a relationship id that is not rIdN keeps its
+// r:id, so the hidden comment stays hidden.
+func TestOOXMLRelationshipIDNameKept(t *testing.T) {
+	for _, v := range []string{"anysvml", "comments", "rId1", "R_x-1.2"} {
+		if ok, _ := ooxAttrAllowed(&xmlNode{local: "legacyDrawing"}, xmlAttr{space: nsRel, local: "id", value: v}, nil); !ok {
+			t.Errorf("r:id %q dropped", v)
+		}
+	}
+}

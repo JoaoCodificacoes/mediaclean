@@ -69,6 +69,11 @@ func ooxAttrAllowed(e *xmlNode, a xmlAttr, declared map[string]bool) (bool, stri
 	if !ooxAttributeListed(a.local) {
 		return false, "attribute name not in the OOXML name lists"
 	}
+	// A relationship reference is any XML name: the package may use ids such as
+	// "anysvml". checkRelRefs confirms that the output keeps the target.
+	if a.space == nsRel && ooxXMLNameOK(a.value) {
+		return true, ""
+	}
 	switch ooxReview(e.local, a.local) {
 	case "removed":
 		return false, "reviewed: removed"
@@ -84,4 +89,23 @@ func ooxAttrAllowed(e *xmlNode, a xmlAttr, declared map[string]bool) (bool, stri
 		return true, ""
 	}
 	return false, "value not in the grammar"
+}
+
+// ooxXMLNameOK reports whether s is an XML name: a letter or underscore, then
+// letters, digits, '-', '.' or '_'.
+func ooxXMLNameOK(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_'
+		if i == 0 && !letter {
+			return false
+		}
+		if !letter && !(c >= '0' && c <= '9' || c == '-' || c == '.') {
+			return false
+		}
+	}
+	return true
 }
