@@ -1,0 +1,14 @@
+MediaClean Java package: third-party notices
+
+Shipped in the jar (runtime): none. The package has no runtime dependencies.
+
+Used to build and test (not shipped):
+- JUnit 5 (org.junit.jupiter), Eclipse Public License 2.0.
+
+Shipped in the service container (java/container/Dockerfile), not in the jar:
+- golang.org/x/image v0.42.0, BSD-3-Clause. Its LICENSE is copied to
+  /licenses/golang-x-image-LICENSE in the image.
+- Go standard library, BSD-3-Clause.
+
+Measured in the spike only (java/spike, not shipped):
+- Chicory 1.7.5 (com.dylibso.chicory), Apache License 2.0.
