@@ -54,10 +54,6 @@ var psdKeepGlobalKeys = keySet([]string{
 // carry an embedded copy of a file, so they are removed and reported.
 var psdLinkedKeys = keySet([]string{"lnkD", "lnk2", "lnk3", "lnkE"})
 
-// psdRefusedKeys are smart objects and placed layers. Their embedded documents
-// would need the same clean, applied recursively, so the file is refused.
-var psdRefusedKeys = keySet([]string{"SoLd", "PlLd", "SoLE", "CgEd"})
-
 // psdBigKeys are the tagged blocks whose length is 8 bytes in a PSB file. The
 // list is the one the reference reader (psd-tools) uses for PSB.
 var psdBigKeys = keySet([]string{
@@ -416,8 +412,12 @@ func cleanPSDLayerMask(j *job, body []byte, h psdHeader) ([]byte, error) {
 			return nil, err
 		}
 		pos = after
-		if err := psdCheckBlockKey(j, key, "document"); err != nil {
-			return nil, err
+		if psdSmartKeys[key] {
+			if err := psdCheckSmart(j, key, blk, "document"); err != nil {
+				return nil, err
+			}
+			out = appendPSDBlock(out, key, blk, h, true)
+			continue
 		}
 		if psdLinkedKeys[key] && psdIsEmbedded(blk) {
 			cleaned, err := psdCleanLinked(j, blk, "document "+key)
@@ -488,14 +488,6 @@ func appendPSDBlock(out []byte, key string, data []byte, h psdHeader, global boo
 		}
 	}
 	return out
-}
-
-// psdCheckBlockKey refuses smart objects and placed layers.
-func psdCheckBlockKey(j *job, key, where string) error {
-	if psdRefusedKeys[key] {
-		return fmt.Errorf("%w: smart object or placed layer (%s block %s) is not cleaned in this version", ErrUnsupported, where, key)
-	}
-	return nil
 }
 
 // psdDropBlock reports a removed tagged block.
@@ -639,8 +631,12 @@ func cleanPSDLayerExtra(j *job, extra []byte, h psdHeader, layer int) ([]byte, e
 			return nil, err
 		}
 		pos = after
-		if err := psdCheckBlockKey(j, key, fmt.Sprintf("layer %d", layer)); err != nil {
-			return nil, err
+		if psdSmartKeys[key] {
+			if err := psdCheckSmart(j, key, blk, fmt.Sprintf("layer %d", layer)); err != nil {
+				return nil, err
+			}
+			out = appendPSDBlock(out, key, blk, h, false)
+			continue
 		}
 		if psdLinkedKeys[key] && psdIsEmbedded(blk) {
 			cleaned, err := psdCleanLinked(j, blk, fmt.Sprintf("layer %d %s", layer, key))
