@@ -56,3 +56,16 @@ func TestOOXMLAlternateContentFallbackUsed(t *testing.T) {
 		t.Error("fallback content was not kept")
 	}
 }
+
+// The extended-properties relationship written without the hyphen is a known
+// type, not a refusal.
+func TestRelSuffixExtendedPropertiesSpellings(t *testing.T) {
+	for _, typ := range []string{
+		"http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties",
+		"http://schemas.openxmlformats.org/officeDocument/2006/relationships/extendedProperties",
+	} {
+		if got := relSuffix(typ); got != "extended-properties" {
+			t.Errorf("relSuffix(%q) = %q", typ, got)
+		}
+	}
+}

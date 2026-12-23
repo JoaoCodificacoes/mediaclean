@@ -384,7 +384,14 @@ func resolveTarget(src, target string) string {
 
 // relSuffix returns the last segment of a relationship type URI.
 func relSuffix(typ string) string {
-	return typ[strings.LastIndex(typ, "/")+1:]
+	s := typ[strings.LastIndex(typ, "/")+1:]
+	// Some producers write extendedProperties without the hyphen; the strict
+	// and transitional schemas use the hyphenated name. Compare without case
+	// and hyphens, then return the known name.
+	if strings.EqualFold(strings.ReplaceAll(s, "-", ""), "extendedproperties") {
+		return "extended-properties"
+	}
+	return s
 }
 
 // ctOf returns the content type of a kept part, with the macro-free type for

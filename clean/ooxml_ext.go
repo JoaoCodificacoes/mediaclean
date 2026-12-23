@@ -80,17 +80,39 @@ func ooxHasUnknown(n *xmlNode) bool {
 
 // extensionStep drops ignorable markup that the tables do not list.
 func extensionStep(root *xmlNode, t *ooxTally) error {
-	editTree(root, func(e *xmlNode) xmlEdit {
-		return ooxExtEdit(e, t)
-	})
+	ooxExtWalk(root, t)
 	return nil
+}
+
+// ooxExtWalk visits the children of n. An ext element is an extension only
+// inside an extLst: in DrawingML a:ext is also a shape size under a:xfrm.
+func ooxExtWalk(n *xmlNode, t *ooxTally) {
+	var out []*xmlNode
+	for _, k := range n.kids {
+		if k.kind != xmlElem {
+			out = append(out, k)
+			continue
+		}
+		inExtList := n.local == "extLst" && ooxKnownNS[n.space]
+		switch ooxExtEdit(k, inExtList, t) {
+		case xmlDrop:
+			continue
+		case xmlUnwrap:
+			ooxExtWalk(k, t)
+			out = append(out, k.kids...)
+		default:
+			ooxExtWalk(k, t)
+			out = append(out, k)
+		}
+	}
+	n.kids = out
 }
 
 // ooxExtEdit decides one element. It replaces an AlternateContent whose Choice
 // has unknown markup with its Fallback, drops an ext whose uri is not kept or
 // that holds unknown markup, and drops an unknown element of an extension
 // namespace.
-func ooxExtEdit(e *xmlNode, t *ooxTally) xmlEdit {
+func ooxExtEdit(e *xmlNode, inExtList bool, t *ooxTally) xmlEdit {
 	if e.space == nsMCExt && e.local == "AlternateContent" {
 		var choice, fallback *xmlNode
 		for _, k := range e.kids {
@@ -118,7 +140,7 @@ func ooxExtEdit(e *xmlNode, t *ooxTally) xmlEdit {
 		e.kids = fallback.kids
 		return xmlUnwrap
 	}
-	if e.local == "ext" && ooxKnownNS[e.space] {
+	if inExtList && e.local == "ext" {
 		uri, _ := e.attr("", "uri")
 		if !ooxExt().keep[uri] || ooxHasUnknown(e) {
 			t.add(true, KindUnknownBlock, "extension dropped (not kept by the table): "+uri, 1)
