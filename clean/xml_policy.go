@@ -66,8 +66,8 @@ func linkAllowed(v string, dir string, pkg map[string]bool) (string, bool) {
 	if v == "" || strings.HasPrefix(v, "#") {
 		return "", true
 	}
-	if i := strings.IndexByte(v, ':'); i >= 0 && !strings.ContainsAny(v[:i], "/") {
-		switch strings.ToLower(v[:i]) {
+	if scheme, ok := urlScheme(v); ok {
+		switch scheme {
 		case "http", "https", "mailto":
 			return "", true
 		}
@@ -89,6 +89,31 @@ func linkAllowed(v string, dir string, pkg map[string]bool) (string, bool) {
 		return "", false
 	}
 	return full, true
+}
+
+// urlScheme returns the scheme of a URL reference, lower-cased, when it has one.
+// A scheme is a letter followed by letters, digits, '+', '-' or '.', and it must
+// end in a ':' that comes before any '/', '?' or '#'. A colon after those, as in
+// "page.xhtml#xywh=percent:0,0,100,43", is not a scheme.
+func urlScheme(v string) (string, bool) {
+	end := len(v)
+	if i := strings.IndexAny(v, "/?#"); i >= 0 {
+		end = i
+	}
+	i := strings.IndexByte(v[:end], ':')
+	if i <= 0 {
+		return "", false
+	}
+	for k := 0; k < i; k++ {
+		c := v[k]
+		letter := ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
+		digit := '0' <= c && c <= '9'
+		sign := c == '+' || c == '-' || c == '.'
+		if k == 0 && !letter || k > 0 && !(letter || digit || sign) {
+			return "", false
+		}
+	}
+	return strings.ToLower(v[:i]), true
 }
 
 // linkRules is the link policy of one part: the directory the part lies in,

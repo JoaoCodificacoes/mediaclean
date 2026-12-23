@@ -144,6 +144,7 @@ func cleanEPUBPass(j *job, data []byte, id string) ([]byte, error) {
 
 	commonXMLClean(j, opfPath, opf)
 	xmlNamespacePolicy(j, opfPath, opf)
+	xmlVocabPolicy(j, opfPath, opf, vocabOPF)
 	epubRenameManifestIDs(j, opfPath, pkg)
 	epubCleanOPF(j, opfPath, pkg, ident, id)
 	xmlLinkPolicy(j, opfPath, opf, linkRules{dir: path.Dir(opfPath), pkg: ctx.names})
@@ -254,6 +255,7 @@ func epubContentOut(j *job, m zipMember, mt string, obfuscated bool, oldKey, new
 			return zipOut{}, fmt.Errorf("%s: %w", name, err)
 		}
 		epubCleanNCX(j, name, root, ctx.id)
+		xmlVocabPolicy(j, name, root, vocabNCX)
 		xmlLinkPolicy(j, name, root, linkRules{dir: path.Dir(name), pkg: ctx.names})
 		return zipOutFor(m, serializeXML(root))
 	case mt == "image/svg+xml":
@@ -261,7 +263,12 @@ func epubContentOut(j *job, m zipMember, mt string, obfuscated bool, oldKey, new
 		if err != nil {
 			return zipOut{}, err
 		}
+		j.localRef = func(v string) bool {
+			full, ok := linkAllowed(v, path.Dir(name), ctx.names)
+			return ok && full != ""
+		}
 		cleaned, sub, err := cleanEmbedded(j, plain)
+		j.localRef = nil
 		if err != nil {
 			return zipOut{}, fmt.Errorf("%w: SVG %q cannot be cleaned: %v", ErrUnsupported, name, err)
 		}
@@ -622,6 +629,9 @@ func cleanEPUBXML(j *job, name string, plain []byte, mt string, ctx *epubCtx) ([
 		return false
 	})
 	xmlNamespacePolicy(j, name, root)
+	if doc := root.docElement(); doc != nil && doc.ns == nsXHTML {
+		xmlVocabPolicy(j, name, root, vocabXHTML)
+	}
 	lr := linkRules{dir: path.Dir(name), pkg: ctx.names}
 	xmlLinkPolicy(j, name, root, lr)
 	epubCleanScripts(j, name, root)

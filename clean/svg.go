@@ -484,6 +484,10 @@ func (w *svgWriter) reference(value, what string) (string, bool, error) {
 	switch classifyReference(v) {
 	case refLocal:
 		return v, true, nil
+	case refExternal:
+		if w.j.localRef != nil && w.j.localRef(v) {
+			return v, true, nil
+		}
 	case refRaster:
 		out, err := w.cleanEmbeddedImage(v)
 		if err != nil {

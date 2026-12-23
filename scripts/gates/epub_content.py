@@ -80,8 +80,10 @@ def link_allowed(href, dirname, members):
     v = href.strip()
     if v == "" or v.startswith("#"):
         return True
-    if ":" in v and "/" not in v.split(":", 1)[0]:
-        return v.split(":", 1)[0].lower() in ("http", "https", "mailto")
+    m = re.match(r"([A-Za-z][A-Za-z0-9+.\-]*):", v)
+    end = min([k for k in (v.find("/"), v.find("?"), v.find("#")) if k >= 0] + [len(v)])
+    if m and m.end() - 1 < end:
+        return m.group(1).lower() in ("http", "https", "mailto")
     if v.startswith("/") or "\\" in v:
         return False
     p = re.split(r"[?#]", v, maxsplit=1)[0]

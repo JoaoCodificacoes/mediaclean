@@ -403,9 +403,7 @@ func cleanODFPart(j *job, name string, plain []byte, ctx *odfCtx) ([]byte, error
 		return nil, fmt.Errorf("%w: %s has no root element", ErrMalformed, name)
 	}
 	if path.Base(name) == "content.xml" || path.Base(name) == "styles.xml" {
-		if field, ok := odfMetaField(doc); ok {
-			return nil, fmt.Errorf("%w: %s shows a document property in a field (text:%s); cleaning would change what the document shows", ErrUnsupported, name, field)
-		}
+		fixMetaFields(j, name, doc)
 	}
 	commonXMLClean(j, name, root)
 	xmlNamespacePolicy(j, name, root)
@@ -436,15 +434,28 @@ var odfMetaFields = map[string]bool{
 	"author-name": true, "author-initials": true, "user-defined": true, "template-name": true,
 }
 
-// odfMetaField returns the first metadata field used in the tree, if any.
-func odfMetaField(doc *xnode) (string, bool) {
-	var found string
+// fixMetaFields makes each document-property field show the text it holds, as
+// a fixed field (text:fixed="true"). The text of the field is what the document
+// shows, so the page looks the same after the metadata it used to read is
+// removed. A date or time field's stored value (text:date-value, text:time-value)
+// is a copy of the metadata, so it is removed too.
+func fixMetaFields(j *job, part string, doc *xnode) {
+	n := 0
 	doc.eachElem(func(e *xnode) {
-		if found == "" && e.ns == nsText && odfMetaFields[e.local] {
-			found = e.local
+		if e.ns != nsText || !odfMetaFields[e.local] {
+			return
 		}
+		n++
+		e.dropAttrs(func(a xattr) bool {
+			return a.ns == nsText && (a.local == "date-value" || a.local == "time-value")
+		}, func(a xattr) {
+			j.remove(KindAuthor, part+": stored "+a.local+" of a document-property field", 1)
+		})
+		e.setAttrValue(nsText, "fixed", "true")
 	})
-	return found, found != ""
+	if n > 0 {
+		j.keep(KindUserData, part+": document-property fields kept as their shown text (text:fixed)", n)
+	}
 }
 
 // dropRSIDs removes revision-session identifiers from every element.

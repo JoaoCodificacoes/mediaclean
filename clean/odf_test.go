@@ -377,14 +377,22 @@ func TestODFMimetypeRules(t *testing.T) {
 }
 
 // A header or footer that shows a document property (here the modification
-// date) reads its value from the metadata that cleaning removes. The document
-// would look different, so it is refused.
-func TestODFMetadataFieldRefused(t *testing.T) {
+// date) reads its value from the metadata that cleaning removes. The field is
+// kept as a fixed field, so it shows the text it holds, and the stored date
+// value (a copy of the metadata) is removed.
+func TestODFMetadataFieldFixed(t *testing.T) {
 	files, order := odfTestFiles(t, odtMIME)
-	files["styles.xml"] = []byte(`<?xml version="1.0"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:master-styles><style:master-page xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"><style:footer><text:p><text:modification-date style:data-style-name="N75"/></text:p></style:footer></style:master-page></office:master-styles></office:document-styles>`)
-	_, err := Clean(context.Background(), odfPackage(t, files, order, false), Options{})
-	if !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("err = %v, want ErrUnsupported", err)
+	files["styles.xml"] = []byte(`<?xml version="1.0"?><office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"><office:master-styles><style:master-page><style:footer><text:p><text:modification-date style:data-style-name="N75" text:date-value="2022-03-04" text:fixed="false">04.03.2022</text:modification-date></text:p></style:footer></style:master-page></office:master-styles></office:document-styles>`)
+	res, err := Clean(context.Background(), odfPackage(t, files, order, false), Options{})
+	if err != nil {
+		t.Fatalf("clean: %v", err)
+	}
+	out := string(unzipAll(t, res.Data)["styles.xml"])
+	if !strings.Contains(out, `text:fixed="true"`) || !strings.Contains(out, "04.03.2022") {
+		t.Errorf("field not kept as its shown text: %s", out)
+	}
+	if strings.Contains(out, "date-value") || strings.Contains(out, "2022-03-04") {
+		t.Errorf("stored date value kept")
 	}
 }
 

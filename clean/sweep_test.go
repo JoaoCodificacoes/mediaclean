@@ -11,10 +11,11 @@ const sweepMarker = "INJ7731"
 
 // injectMarkup adds an unknown namespace declaration, an unknown attribute, a
 // data-* attribute, an unknown element with text, a comment and a processing
-// instruction to an XML document. The root and the first three element starts
-// that follow it get the markup, so it sits at several depths. The XML
-// declaration, DOCTYPE and existing comments and processing instructions are
-// left in place.
+// instruction to an XML document. Every element start tag gets the attributes,
+// and every element that is not self-closing gets the element, comment and
+// processing instruction as its first child, so the markup sits at every depth.
+// The XML declaration, DOCTYPE and existing comments and processing
+// instructions are left in place.
 func injectMarkup(t testing.TB, data []byte) []byte {
 	t.Helper()
 	s := string(data)
@@ -23,7 +24,6 @@ func injectMarkup(t testing.TB, data []byte) []byte {
 		`<foo:deep><foo:deeper foo:b="` + sweepMarker + `-b">` + sweepMarker + `-t</foo:deeper></foo:deep></foo:inj>`
 	attrs := ` xmlns:foo="urn:foo" foo:z="` + sweepMarker + `-z" data-q="` + sweepMarker + `-q"`
 	var b strings.Builder
-	starts := 0
 	i := 0
 	for i < len(s) {
 		lt := strings.IndexByte(s[i:], '<')
@@ -47,22 +47,18 @@ func injectMarkup(t testing.TB, data []byte) []byte {
 		gt += lt
 		selfClosing := s[gt-1] == '/'
 		head := s[lt : gt+1]
-		if starts < 3 && !selfClosing {
-			starts++
-			// The name ends at the first space, slash or '>'.
-			end := strings.IndexAny(head[1:], " \t\r\n/>")
-			name := head[:end+1]
-			ins := ` foo:z="` + sweepMarker + `-z" data-q="` + sweepMarker + `-q"`
-			if starts == 1 {
-				ins = attrs
-			}
-			b.WriteString(s[i:lt])
-			b.WriteString(name)
-			b.WriteString(ins)
-			b.WriteString(head[end+1:])
+		// The name ends at the first space, slash or '>'.
+		end := strings.IndexAny(head[1:], " \t\r\n/>")
+		if end < 0 {
+			break
+		}
+		name := head[:end+1]
+		b.WriteString(s[i:lt])
+		b.WriteString(name)
+		b.WriteString(attrs)
+		b.WriteString(head[end+1:])
+		if !selfClosing {
 			b.WriteString(payload)
-		} else {
-			b.WriteString(s[i : gt+1])
 		}
 		i = gt + 1
 	}

@@ -267,3 +267,29 @@ func TestODFAnnotationInitialsAndUndefinedElement(t *testing.T) {
 		t.Errorf("undefined element not reported")
 	}
 }
+
+// A colon after a fragment or query is not a scheme: the link to a media
+// fragment stays. Real schemes stay refused unless http, https or mailto.
+func TestLinkAllowedFragmentColon(t *testing.T) {
+	pkg := map[string]bool{"OEBPS/p01.xhtml": true, "OEBPS/a/b.xhtml": true}
+	cases := []struct {
+		v    string
+		want bool
+	}{
+		{"p01.xhtml#xywh=percent:0,0,100,43", true},
+		{"p01.xhtml?x=a:b", true},
+		{"a/b.xhtml#frag:x", true},
+		{"file:///x.xhtml", false},
+		{"javascript:alert(1)", false},
+		{"data:text/plain,x", false},
+		{"C:/x.xhtml", false},
+		{"https://example.invalid/a#b:c", true},
+		{"mailto:someone@example.invalid", true},
+		{"p01.xhtml", true},
+	}
+	for _, c := range cases {
+		if _, ok := linkAllowed(c.v, "OEBPS", pkg); ok != c.want {
+			t.Errorf("linkAllowed(%q) = %v, want %v", c.v, ok, c.want)
+		}
+	}
+}
