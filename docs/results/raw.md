@@ -121,6 +121,27 @@ data). The cause was not traced; compressed NEFs may read their curve from the m
 Encrypted maker notes: the older bodies are not encrypted here. The newer High Efficiency
 files are not decodable by this LibRaw, so their encryption could not be checked.
 
+## Other makers: decisions (refused)
+
+Each maker below was tried on one real sample (raw.pixls.us, the CC0 index; per-file
+licence not separately checked; samples not committed). None is cleaned. The current
+cleaner refuses each one, and the reason is the one shown.
+
+| Maker and format | Sample (SHA-256 prefix) | Current result and reason |
+|---|---|---|
+| Canon CR3 | `Canon EOS M200 _MG_2233.CR3` (0585a468) | refused by ftyp brand `crx`. Before this, it was cleaned as MP4: the Canon uuid box (CMT1-4, THMB) was removed and LibRaw changed camera white balance, colour matrix and render. A CR3 cleaner must keep the Canon metadata; not done. |
+| Sony ARW | `DSC-HX95 DSC00018.ARW` (bdb84386) | refused: sensor (CFA) raw file. The maker note is not analysed, so no private decoding key is known; not cleaned. |
+| Panasonic RW2 | `DMC-GH4 P1010607.RW2` (3764eb2f) | refused: Panasonic RW2 raw file (magic IIU). Not analysed. |
+| Olympus ORF | `E-10 P7198607.ORF` (2bfdade7) | refused: Olympus ORF raw file. The big-endian header MMOR was missed before and is now recognised. Not analysed. |
+| Pentax PEF | `K-5 II s _JAK3781.PEF` (e579e736) | refused: sensor (CFA) raw file. The reason was the JPEG strip before; the camera check now comes first. Not analysed. |
+| Fujifilm RAF | `X100 DSCF1676.RAF` (1f4aea4f) | refused: Fujifilm RAF raw file (magic FUJIFILMCCD-RAW). It had no detector before. Not analysed. |
+| Nikon NRW | `Coolpix P7000 RAW_NIKON_P7000.NRW` (09165ec1) | refused: sensor (CFA) raw file. The NEF reason is assumed, not tested: Nikon's serial number and shutter count are the white-balance key on the D200 and D2Xs (see the NEF section). |
+
+Reasons in one line each: Nikon NEF is refused because its serial number and shutter count
+decode the white balance; NRW is refused on that assumption. Canon CR3 is refused because removing its Canon metadata box
+changes the decoded image. The others are refused because they have not been analysed,
+so no safe set of kept fields is known. No raw maker has been cleaned except DNG and CR2.
+
 ## Limits
 
 - TIFF strip and tile compressed slack: a documented limit, not done.
