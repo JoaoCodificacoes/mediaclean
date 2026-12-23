@@ -50,7 +50,7 @@ func detect(data []byte, o Options) (Format, error) {
 	case len(data) >= 2 && data[0] == 0x1F && data[1] == 0x8B:
 		return detectGzip(data, o)
 	case len(data) >= 12 && string(data[4:8]) == "ftyp" && string(data[8:12]) == "crx ":
-		return "", fmt.Errorf("%w: Canon CR3 raw file is not cleaned: its Canon metadata box (CMT1-4, THMB) holds the white balance and maker-note data, and removing it changes the decoded image", ErrUnsupported)
+		return FormatCR3, nil
 	case isHEIFBrand(data):
 		return detectHEIF(data), nil
 	case isISOBMFF(data):

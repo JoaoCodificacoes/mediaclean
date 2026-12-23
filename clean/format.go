@@ -64,6 +64,8 @@ func runFormat(j *job, data []byte) ([]byte, error) {
 		return cleanPSD(j, data)
 	case FormatHEIC, FormatAVIF:
 		return cleanHEIF(j, data)
+	case FormatCR3:
+		return cleanCR3(j, data)
 	}
 	return nil, fmt.Errorf("%w: no cleaner for %q", ErrUnsupported, j.format)
 }
