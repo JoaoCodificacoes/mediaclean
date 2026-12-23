@@ -82,11 +82,11 @@ func TestCSSHTTPURLsKeptAndListed(t *testing.T) {
 // URL schemes. The rules around them stay.
 func TestCSSLocalPathsRemoved(t *testing.T) {
 	res := mustCSS(t, `.a { background: url(file:///home/CANARY7731.png); }
-.b { background: url(C:/Users/CANARY7731.png); }
+.b { background: url(C:/CANARY7731/x.png); }
 .c { background: url(\\\\server\\CANARY7731.png); }
 .d { background: url(//example.com/CANARY7731.png); }
 .e { background: url(~/CANARY7731.png); }
-.f { background: url(/home/user/CANARY7731.png); }
+.f { background: url(/home/CANARY7731-u/x.png); }
 .g { background: url(ftp://example.com/CANARY7731.png); }
 .h { color: green; }
 `)
