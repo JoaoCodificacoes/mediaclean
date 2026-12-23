@@ -64,6 +64,9 @@ type xmlWriter struct {
 	rootGone bool // the root element is a metadata element and was removed
 	rootDone bool
 	vocab    map[string]int // unknown vocabulary -> names kept
+	// undeclared is set when a name uses a prefix that no open element declares.
+	// Such a name cannot be written with its prefix, so the document is refused.
+	undeclared bool
 }
 
 // cleanXML rewrites an XML document. The allow-list keeps the XML structure and
@@ -99,6 +102,9 @@ func cleanXML(j *job, data []byte) ([]byte, error) {
 	}
 	if w.rootGone {
 		return nil, fmt.Errorf("%w: the root element is a metadata element; nothing would be left", ErrUnsupported)
+	}
+	if w.undeclared {
+		return nil, fmt.Errorf("%w: XML uses a namespace prefix that no element declares", ErrMalformed)
 	}
 	w.reportVocab()
 	return w.out.Bytes(), nil
@@ -338,6 +344,7 @@ func (w *xmlWriter) qname(n xml.Name, scope map[string]string, element bool) str
 			return p + ":" + n.Local
 		}
 	}
+	w.undeclared = true
 	return n.Local
 }
 

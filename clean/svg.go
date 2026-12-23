@@ -109,14 +109,17 @@ type svgMark struct {
 // svgWriter holds the state of one SVG rewrite: the decoder, the output, the
 // namespace prefixes in scope and how deep the walk is.
 type svgWriter struct {
-	j      *job
-	dec    *xml.Decoder
-	out    bytes.Buffer
-	ns     []map[string]string // prefix to URL per open element
-	skip   int                 // depth inside a removed subtree; 0 when writing
-	depth  int
-	sawSVG bool
-	marks  []svgMark // one per written open element
+	j   *job
+	dec *xml.Decoder
+	out bytes.Buffer
+	// undeclared is set when a name uses a prefix that no open element declares
+	// (see xmlWriter.undeclared).
+	undeclared bool
+	ns         []map[string]string // prefix to URL per open element
+	skip       int                 // depth inside a removed subtree; 0 when writing
+	depth      int
+	sawSVG     bool
+	marks      []svgMark // one per written open element
 	// allVars and vars say which custom properties the CSS filter may keep
 	// (see cleanSVG).
 	allVars bool
@@ -160,6 +163,9 @@ func (w *svgWriter) run(data []byte) ([]byte, error) {
 	}
 	if !w.sawSVG {
 		return nil, fmt.Errorf("%w: SVG has no svg root element", ErrUnsupported)
+	}
+	if w.undeclared {
+		return nil, fmt.Errorf("%w: SVG uses a namespace prefix that no element declares", ErrMalformed)
 	}
 	return w.out.Bytes(), nil
 }
@@ -617,5 +623,6 @@ func (w *svgWriter) qname(n xml.Name) string {
 			}
 		}
 	}
+	w.undeclared = true
 	return n.Local
 }

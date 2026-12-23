@@ -368,6 +368,8 @@ MUTATIONS = [
      '\tdata = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})\n\tif enc, bad', '\tif enc, bad'),
     ("DOCTYPE internal subset accepted", "clean/xml.go",
      'if strings.Contains(s, "[") {', 'if false && strings.Contains(s, "[") {'),
+    ("XML undeclared prefix written bare", "clean/xml.go",
+     '\tw.undeclared = true\n\treturn n.Local', '\treturn n.Local'),
 ]
 
 def go_test(dst):

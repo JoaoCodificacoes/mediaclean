@@ -218,3 +218,18 @@ func TestSVGInternalSubsetRefused(t *testing.T) {
 		t.Fatalf("err = %v, want ErrUnsupported", err)
 	}
 }
+
+// TestUndeclaredPrefixRefused checks a name with a prefix no element declares is
+// refused, in XML and in SVG. Written without its prefix, the name would be an
+// invalid name (a digit first) or a different attribute.
+func TestUndeclaredPrefixRefused(t *testing.T) {
+	for _, in := range []string{
+		`<r A:0=""></r>`,
+		`<r A:x="1"/>`,
+	} {
+		_, err := Clean(context.Background(), []byte(in), Options{})
+		if !errors.Is(err, ErrMalformed) {
+			t.Fatalf("%q: err = %v, want ErrMalformed", in, err)
+		}
+	}
+}
