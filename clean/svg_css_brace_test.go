@@ -1,6 +1,8 @@
 package clean
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -36,5 +38,31 @@ func TestCSSPropertyNameMustBeAnIdentifier(t *testing.T) {
 		if err != nil || got != want {
 			t.Errorf("%q -> %q, %v; want %q", in, got, err, want)
 		}
+	}
+}
+
+// Dropping the first rule can leave text at the start that no longer reads as a
+// style sheet. Such a sheet is refused, never returned.
+func TestCSSOutputMustStillBeCSS(t *testing.T) {
+	for _, in := range []string{"a{}<b{color:red}", "/*x*/a{}\n<svg{color:red}"} {
+		res, err := Clean(context.Background(), []byte(in), Options{})
+		if err == nil {
+			t.Errorf("%q: accepted as %s: %q", in, res.Format, res.Data)
+		} else if !errors.Is(err, ErrUnsupported) {
+			t.Errorf("%q: %v", in, err)
+		}
+	}
+}
+
+// A vertical tab is not white space in CSS. Trimming it turned a selector into
+// an at-rule that the filter had not judged as one.
+func TestCSSTrimsOnlyCSSWhiteSpace(t *testing.T) {
+	const in = "\v@font-face{color:red}"
+	out, err := cssSheet(in, &cssEnv{allVars: true, standalone: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.HasPrefix(out, "@") {
+		t.Fatalf("%q became the at-rule %q", in, out)
 	}
 }

@@ -322,7 +322,7 @@ func (w *svgWriter) end(t xml.EndElement) error {
 // dropped as a whole; nothing of it goes through unfiltered.
 func (w *svgWriter) writeStyleSheet(css []byte) {
 	env := w.newCSSEnv()
-	sheet, err := cssSheet(string(css), env)
+	sheet, err := cssSheetChecked(string(css), env)
 	if err != nil {
 		w.j.remove(KindUnknownBlock, "SVG style element is malformed CSS (dropped)", 1)
 		return

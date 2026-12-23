@@ -246,7 +246,7 @@ func cssDeclarations(block string, env *cssEnv) ([]string, error) {
 		env.add(cssDrop{KindComment, "CSS comment"})
 	}
 	for _, piece := range cssSplitTop(s, ';') {
-		piece = strings.TrimSpace(piece)
+		piece = cssTrim(piece)
 		if piece == "" {
 			continue
 		}
@@ -352,9 +352,9 @@ func cssOneDeclaration(piece string, env *cssEnv) (string, *cssDrop) {
 		// after it would not be a declaration that was checked here.
 		return "", &cssDrop{KindUnknownBlock, "malformed declaration (brace in a name or value)"}
 	}
-	name := strings.TrimSpace(piece[:colon])
-	value := strings.TrimSpace(piece[colon+1:])
-	dn := strings.ToLower(strings.TrimSpace(cssDecode(name)))
+	name := cssTrim(piece[:colon])
+	value := cssTrim(piece[colon+1:])
+	dn := strings.ToLower(cssTrim(cssDecode(name)))
 	if dn == "" || value == "" {
 		return "", &cssDrop{KindUnknownBlock, "malformed declaration (empty name or value)"}
 	}
@@ -370,7 +370,7 @@ func cssOneDeclaration(piece string, env *cssEnv) (string, *cssDrop) {
 		if !env.valueOK(value) {
 			return "", &cssDrop{KindProvenance, "CSS custom property with an external reference"}
 		}
-		if !env.varKept(strings.TrimSpace(cssDecode(name))) {
+		if !env.varKept(cssTrim(cssDecode(name))) {
 			// Its name and value are text the picture never shows: no var() in
 			// the output reads it.
 			return "", &cssDrop{KindUnknownBlock, "CSS custom property not used by any var() in the output"}
@@ -435,7 +435,7 @@ func cssRules(s string, b *strings.Builder, env *cssEnv) error {
 		if err != nil {
 			return err
 		}
-		sel := strings.TrimSpace(s[i:open])
+		sel := cssTrim(s[i:open])
 		if oddTrailingBackslash(sel) {
 			// Trimming took the space the backslash escaped; it would now escape
 			// the opening brace.
@@ -463,20 +463,20 @@ func cssAtRule(s string, i int, b *strings.Builder, env *cssEnv) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	name := asciiLower(strings.TrimSpace(s[i+1 : stop]))
+	name := asciiLower(cssTrim(s[i+1 : stop]))
 	if k := strings.IndexAny(name, " \t\r\n("); k >= 0 {
 		name = name[:k]
 	}
 	if s[stop] == ';' {
 		if name == "import" && env.standalone && env.importOK(s[i:stop]) {
 			// A standalone sheet keeps an import of a relative or web file as written.
-			b.WriteString(strings.TrimSpace(s[i:stop]) + ";")
+			b.WriteString(cssTrim(s[i:stop]) + ";")
 		} else if name == "import" {
 			env.add(cssDrop{KindProvenance, "CSS @import (an external file)"})
-		} else if env.standalone && name != "" && env.valueOK(strings.TrimSpace(s[i:stop])) {
+		} else if env.standalone && name != "" && env.valueOK(cssTrim(s[i:stop])) {
 			// A standalone sheet keeps an at-rule it does not know (@charset,
 			// @namespace, a build directive such as @tailwind) as written.
-			b.WriteString(strings.TrimSpace(s[i:stop]) + ";")
+			b.WriteString(cssTrim(s[i:stop]) + ";")
 			env.keep("CSS at-rule @" + name + " kept as written")
 		} else {
 			env.add(cssDrop{KindUnknownBlock, "CSS at-rule @" + name})
@@ -487,7 +487,7 @@ func cssAtRule(s string, i int, b *strings.Builder, env *cssEnv) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	prelude := strings.TrimSpace(s[i:stop])
+	prelude := cssTrim(s[i:stop])
 	body := s[stop+1 : end]
 	if oddTrailingBackslash(prelude) {
 		env.add(cssDrop{KindUnknownBlock, "CSS at-rule whose prelude ends in an escape"})
@@ -544,6 +544,30 @@ func oddTrailingBackslash(s string) bool {
 		n++
 	}
 	return n%2 == 1
+}
+
+// cssTrim removes the characters CSS counts as white space from both ends.
+// strings.TrimSpace also removes a vertical tab and Unicode spaces, which are
+// part of a name in CSS: "\v@font-face" is a selector, "@font-face" is a rule.
+func cssTrim(s string) string { return strings.Trim(s, " \t\n\r\f") }
+
+// errCSSUnstable is returned when the filtered sheet does not read back as itself.
+var errCSSUnstable = errors.New("the filtered CSS reads differently the second time")
+
+// cssSheetChecked filters a sheet and then filters the result again. The second
+// pass must change nothing: if it would, the first pass and a browser may read
+// the output differently, and the filter cannot vouch for it.
+func cssSheetChecked(text string, env *cssEnv) (string, error) {
+	out, err := cssSheet(text, env)
+	if err != nil {
+		return "", err
+	}
+	second := &cssEnv{allVars: env.allVars, vars: env.vars, standalone: env.standalone}
+	again, err := cssSheet(out, second)
+	if err != nil || again != out || len(second.drops) > 0 {
+		return "", errCSSUnstable
+	}
+	return out, nil
 }
 
 func isCSSSpace(c byte) bool {
