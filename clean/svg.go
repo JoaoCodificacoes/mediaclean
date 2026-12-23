@@ -176,8 +176,13 @@ func (w *svgWriter) token(tok xml.Token) error {
 			return nil
 		}
 		if w.skip == 0 {
-			w.noteStyleText(t)
-			xml.EscapeText(&w.out, t)
+			// Text of a style element is written when the element closes, after
+			// its CSS is filtered; other text is written as it comes.
+			if w.inStyle() {
+				w.noteStyleText(t)
+			} else {
+				xml.EscapeText(&w.out, t)
+			}
 		}
 	case xml.Comment:
 		if w.skip == 0 {
@@ -191,6 +196,11 @@ func (w *svgWriter) token(tok xml.Token) error {
 		}
 	}
 	return nil
+}
+
+// inStyle reports whether the innermost open element is a style element.
+func (w *svgWriter) inStyle() bool {
+	return len(w.marks) > 0 && w.marks[len(w.marks)-1].style
 }
 
 // noteStyleText collects the text of the innermost open style element, so its
@@ -263,16 +273,35 @@ func (w *svgWriter) end(t xml.EndElement) error {
 	}
 	mark := w.marks[len(w.marks)-1]
 	w.marks = w.marks[:len(w.marks)-1]
-	if mark.style && !cssTextIsLocal(mark.css) {
-		// The whole style element goes: its CSS names an external resource.
-		w.out.Truncate(mark.pos)
-		w.j.remove(KindProvenance, "SVG style element with an external reference", 1)
-		return nil
+	if mark.style {
+		w.writeStyleSheet(mark.css)
 	}
 	w.out.WriteString("</")
 	w.out.WriteString(w.qname(t.Name))
 	w.out.WriteString(">")
 	return nil
+}
+
+// writeStyleSheet writes the filtered text of a style element. Malformed CSS is
+// dropped as a whole; nothing of it goes through unfiltered.
+func (w *svgWriter) writeStyleSheet(css []byte) {
+	sheet, drops, err := cssSheet(string(css))
+	if err != nil {
+		w.j.remove(KindUnknownBlock, "SVG style element is malformed CSS (dropped)", 1)
+		return
+	}
+	w.reportCSSDrops(drops, "style element")
+	if strings.TrimSpace(sheet) != "" {
+		w.j.keep(KindStructure, "SVG style rules kept (drawing properties)", 1)
+		xml.EscapeText(&w.out, []byte(sheet))
+	}
+}
+
+// reportCSSDrops records each dropped piece of CSS with its reason.
+func (w *svgWriter) reportCSSDrops(drops []cssDrop, where string) {
+	for _, d := range drops {
+		w.j.remove(d.kind, "SVG "+where+": "+d.reason, 1)
+	}
 }
 
 // removedElement decides whether an element and its subtree are dropped.
@@ -382,6 +411,21 @@ func (w *svgWriter) plainAttribute(local, value string) (string, bool, error) {
 	case strings.HasPrefix(lower, "aria-") || lower == "role":
 		w.j.keep(KindStructure, "aria and role attributes (accessibility, kept as written)", 1)
 		return value, true, nil
+	case lower == "style":
+		decls, drops, err := cssDeclarations(value)
+		if err != nil {
+			w.j.remove(KindUnknownBlock, "SVG style attribute is malformed CSS (dropped)", 1)
+			return "", false, nil
+		}
+		w.reportCSSDrops(drops, "style attribute")
+		if len(decls) == 0 {
+			return "", false, nil
+		}
+		w.j.keep(KindStructure, "SVG style declarations kept (drawing properties)", 1)
+		return strings.Join(decls, ";"), true, nil
+	case lower == "class":
+		w.j.keep(KindStructure, "class attribute (names are kept as written, not renamed, see Known limits)", 1)
+		return value, true, nil
 	case lower == "id":
 		w.j.keep(KindStructure, "id attributes (fragment references; not renamed, see Known limits)", 1)
 		return value, true, nil
@@ -389,10 +433,6 @@ func (w *svgWriter) plainAttribute(local, value string) (string, bool, error) {
 		return w.reference(value, "href")
 	case !svgAttributeAllowed[local]:
 		w.j.remove(KindUnknownBlock, "SVG attribute "+local+" is not in the allow-list", 1)
-		return "", false, nil
-	}
-	if lower == "style" && strings.Contains(value, "@import") {
-		w.j.remove(KindProvenance, "SVG style attribute with an external reference", 1)
 		return "", false, nil
 	}
 	if cssValueIsLocal(value) {

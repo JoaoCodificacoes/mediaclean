@@ -1,0 +1,445 @@
+package clean
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+)
+
+// CSS in SVG is content: a style attribute or a style element can name external
+// files, and an editor can leave its own properties in it. The filter here works
+// declaration by declaration and rule by rule, so one bad piece costs only
+// itself. It does not parse the whole of CSS: a construct it cannot read is
+// dropped and reported, never copied through.
+
+// errCSSMalformed means the text has broken structure (an unterminated comment,
+// string or block). Its caller drops the whole text, not one declaration.
+var errCSSMalformed = errors.New("malformed CSS")
+
+// cssDrop is one piece of CSS that was removed, with the reason.
+type cssDrop struct {
+	kind   Kind
+	reason string
+}
+
+// svgCSSProperty lists the CSS properties that draw or lay out a picture. Other
+// properties (cursor, behavior, -moz-binding, ...) are dropped and reported.
+var svgCSSProperty = map[string]bool{
+	"fill": true, "fill-opacity": true, "fill-rule": true, "stroke": true,
+	"stroke-width": true, "stroke-opacity": true, "stroke-dasharray": true,
+	"stroke-dashoffset": true, "stroke-linecap": true, "stroke-linejoin": true,
+	"stroke-miterlimit": true, "color": true, "opacity": true, "display": true,
+	"visibility": true, "overflow": true, "clip": true, "clip-path": true,
+	"clip-rule": true, "mask": true, "mask-type": true, "filter": true,
+	"flood-color": true, "flood-opacity": true, "lighting-color": true,
+	"stop-color": true, "stop-opacity": true, "color-interpolation": true,
+	"color-interpolation-filters": true, "color-rendering": true,
+	"shape-rendering": true, "image-rendering": true, "paint-order": true,
+	"vector-effect": true, "marker": true, "marker-start": true, "marker-mid": true,
+	"marker-end": true, "font": true, "font-family": true, "font-size": true,
+	"font-size-adjust": true, "font-stretch": true, "font-style": true,
+	"font-variant": true, "font-weight": true, "font-kerning": true,
+	"letter-spacing": true, "word-spacing": true, "text-anchor": true,
+	"text-decoration": true, "text-rendering": true, "text-align": true,
+	"text-transform": true, "text-indent": true, "white-space": true,
+	"dominant-baseline": true, "alignment-baseline": true, "baseline-shift": true,
+	"writing-mode": true, "direction": true, "unicode-bidi": true,
+	"glyph-orientation-vertical": true, "transform": true, "transform-origin": true,
+	"transform-box": true, "transform-style": true, "isolation": true,
+	"mix-blend-mode": true, "offset": true, "x": true, "y": true, "width": true,
+	"height": true, "cx": true, "cy": true, "r": true, "rx": true, "ry": true,
+	"d": true, "x1": true, "x2": true, "y1": true, "y2": true,
+	"animation": true, "animation-name": true, "animation-duration": true,
+	"animation-timing-function": true, "animation-delay": true,
+	"animation-iteration-count": true, "animation-direction": true,
+	"animation-fill-mode": true, "animation-play-state": true, "transition": true,
+	"transition-property": true, "transition-duration": true,
+	"transition-timing-function": true, "transition-delay": true,
+}
+
+// cssStripComments removes comments outside strings. A comment inside a token
+// (ur/**/l() is removed without a space, so the result spells url( and is checked
+// as one. The number of comments removed is returned.
+func cssStripComments(s string) (string, int, error) {
+	var b strings.Builder
+	n := 0
+	for i := 0; i < len(s); {
+		c := s[i]
+		switch {
+		case c == '\\' && i+1 < len(s):
+			b.WriteString(s[i : i+2])
+			i += 2
+		case c == '"' || c == '\'':
+			end, err := cssStringEnd(s, i)
+			if err != nil {
+				return "", 0, err
+			}
+			b.WriteString(s[i:end])
+			i = end
+		case c == '/' && i+1 < len(s) && s[i+1] == '*':
+			k := strings.Index(s[i+2:], "*/")
+			if k < 0 {
+				return "", 0, errCSSMalformed
+			}
+			n++
+			i += 2 + k + 2
+		default:
+			b.WriteByte(c)
+			i++
+		}
+	}
+	return b.String(), n, nil
+}
+
+// cssStringEnd returns the index just past the string that starts at i. A newline
+// or the end of the text before the closing quote is malformed.
+func cssStringEnd(s string, i int) (int, error) {
+	q := s[i]
+	for j := i + 1; j < len(s); j++ {
+		switch s[j] {
+		case '\\':
+			j++
+		case '\n', '\r', '\f':
+			return 0, errCSSMalformed
+		case q:
+			return j + 1, nil
+		}
+	}
+	return 0, errCSSMalformed
+}
+
+// cssFindTop returns the index of the first byte of set outside strings and
+// parentheses, starting at from. A closing brace at the top level before one of
+// set, or the end of the text, is malformed.
+func cssFindTop(s string, from int, set string) (int, error) {
+	depth := 0
+	for i := from; i < len(s); {
+		c := s[i]
+		switch {
+		case c == '\\':
+			i += 2
+			continue
+		case c == '"' || c == '\'':
+			end, err := cssStringEnd(s, i)
+			if err != nil {
+				return 0, err
+			}
+			i = end
+			continue
+		case c == '(' || c == '[':
+			depth++
+		case c == ')' || c == ']':
+			if depth > 0 {
+				depth--
+			}
+		case depth == 0 && strings.IndexByte(set, c) >= 0:
+			return i, nil
+		case depth == 0 && c == '}':
+			return 0, errCSSMalformed
+		}
+		i++
+	}
+	return 0, errCSSMalformed
+}
+
+// cssBlockEnd returns the index of the brace that closes the block opened at
+// open (s[open] is '{').
+func cssBlockEnd(s string, open int) (int, error) {
+	depth := 0
+	for i := open; i < len(s); {
+		c := s[i]
+		switch {
+		case c == '\\':
+			i += 2
+			continue
+		case c == '"' || c == '\'':
+			end, err := cssStringEnd(s, i)
+			if err != nil {
+				return 0, err
+			}
+			i = end
+			continue
+		case c == '{':
+			depth++
+		case c == '}':
+			depth--
+			if depth == 0 {
+				return i, nil
+			}
+		}
+		i++
+	}
+	return 0, errCSSMalformed
+}
+
+// cssDecode resolves CSS escapes so that a check sees the characters a browser
+// would see: \75 becomes u, \\ becomes \, and a hex escape takes one optional
+// space after it.
+func cssDecode(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' || i+1 >= len(s) {
+			b.WriteByte(s[i])
+			continue
+		}
+		i++
+		j := i
+		for j < len(s) && j-i < 6 && isHexDigit(s[j]) {
+			j++
+		}
+		if j > i {
+			v, _ := strconv.ParseUint(s[i:j], 16, 32)
+			if v == 0 || v > 0x10FFFF {
+				v = 0xFFFD
+			}
+			b.WriteRune(rune(v))
+			if j < len(s) && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n') {
+				j++
+			}
+			i = j - 1
+			continue
+		}
+		if s[i] == '\n' {
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func isHexDigit(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+// cssValueLocal reports whether a CSS value (or selector or at-rule prelude)
+// names only this document. Escapes are resolved first, so \75rl( is a url.
+func cssValueLocal(v string) bool {
+	d := cssDecode(v)
+	if hasExternalScheme(d) || strings.Contains(asciiLower(d), "@import") {
+		return false
+	}
+	if strings.Contains(asciiLower(d), "expression(") {
+		return false
+	}
+	for _, t := range urlTargets(d) {
+		if classifyReference(t) != refLocal {
+			return false
+		}
+	}
+	return true
+}
+
+// cssDeclarations filters a declaration list (a style attribute, or the body of
+// a rule). It strips comments first, then checks each declaration. It returns the
+// kept declarations as written and what was dropped. An unterminated string or
+// comment is malformed for the whole list.
+func cssDeclarations(block string) ([]string, []cssDrop, error) {
+	s, comments, err := cssStripComments(block)
+	if err != nil {
+		return nil, nil, err
+	}
+	var kept []string
+	var drops []cssDrop
+	for i := 0; i < comments; i++ {
+		drops = append(drops, cssDrop{KindComment, "CSS comment"})
+	}
+	for _, piece := range cssSplitTop(s, ';') {
+		piece = strings.TrimSpace(piece)
+		if piece == "" {
+			continue
+		}
+		decl, drop := cssOneDeclaration(piece)
+		if drop != nil {
+			drops = append(drops, *drop)
+			continue
+		}
+		kept = append(kept, decl)
+	}
+	return kept, drops, nil
+}
+
+// cssSplitTop splits s at each sep outside strings, escapes and parentheses. The
+// text must already be checked by cssStripComments, so strings are closed.
+func cssSplitTop(s string, sep byte) []string {
+	var out []string
+	depth, from := 0, 0
+	for i := 0; i < len(s); {
+		c := s[i]
+		switch {
+		case c == '\\':
+			i += 2
+			continue
+		case c == '"' || c == '\'':
+			end, err := cssStringEnd(s, i)
+			if err != nil {
+				return []string{s}
+			}
+			i = end
+			continue
+		case c == '(' || c == '[':
+			depth++
+		case c == ')' || c == ']':
+			if depth > 0 {
+				depth--
+			}
+		case depth == 0 && c == sep:
+			out = append(out, s[from:i])
+			from = i + 1
+		}
+		i++
+	}
+	return append(out, s[from:])
+}
+
+// cssOneDeclaration checks one "name: value" piece. It returns the piece as
+// written, or the reason it is dropped.
+func cssOneDeclaration(piece string) (string, *cssDrop) {
+	colon, err := cssFindTop(piece, 0, ":")
+	if err != nil {
+		return "", &cssDrop{KindUnknownBlock, "malformed declaration (no colon)"}
+	}
+	name := strings.TrimSpace(piece[:colon])
+	value := strings.TrimSpace(piece[colon+1:])
+	dn := strings.ToLower(strings.TrimSpace(cssDecode(name)))
+	if dn == "" || value == "" {
+		return "", &cssDrop{KindUnknownBlock, "malformed declaration (empty name or value)"}
+	}
+	if strings.HasPrefix(dn, "--") {
+		if !cssValueLocal(value) {
+			return "", &cssDrop{KindProvenance, "CSS custom property with an external reference"}
+		}
+		return name + ":" + value, nil
+	}
+	if strings.HasPrefix(dn, "-") {
+		return "", &cssDrop{KindStructure, "vendor or editor CSS property " + dn}
+	}
+	if !svgCSSProperty[dn] {
+		return "", &cssDrop{KindUnknownBlock, "CSS property " + dn + " is not in the allow-list"}
+	}
+	if !cssValueLocal(value) {
+		return "", &cssDrop{KindProvenance, "CSS property " + dn + " with an external reference"}
+	}
+	return name + ":" + value, nil
+}
+
+// cssSheet filters a stylesheet (the text of a style element). The result is
+// the kept rules; drops says what was removed. An error means the text is
+// malformed as a whole and nothing of it may be used.
+func cssSheet(text string) (string, []cssDrop, error) {
+	s, comments, err := cssStripComments(text)
+	if err != nil {
+		return "", nil, err
+	}
+	var drops []cssDrop
+	for i := 0; i < comments; i++ {
+		drops = append(drops, cssDrop{KindComment, "CSS comment"})
+	}
+	var b strings.Builder
+	if err := cssRules(s, &b, &drops); err != nil {
+		return "", nil, err
+	}
+	return b.String(), drops, nil
+}
+
+// cssRules writes the kept rules of s into b, and records drops.
+func cssRules(s string, b *strings.Builder, drops *[]cssDrop) error {
+	for i := 0; ; {
+		for i < len(s) && isCSSSpace(s[i]) {
+			i++
+		}
+		if i >= len(s) {
+			return nil
+		}
+		if s[i] == '@' {
+			next, err := cssAtRule(s, i, b, drops)
+			if err != nil {
+				return err
+			}
+			i = next
+			continue
+		}
+		open, err := cssFindTop(s, i, "{")
+		if err != nil {
+			return err
+		}
+		end, err := cssBlockEnd(s, open)
+		if err != nil {
+			return err
+		}
+		sel := strings.TrimSpace(s[i:open])
+		if !cssValueLocal(sel) {
+			*drops = append(*drops, cssDrop{KindProvenance, "CSS rule with an external reference"})
+		} else {
+			decls, dr, err := cssDeclarations(s[open+1 : end])
+			if err != nil {
+				return err
+			}
+			*drops = append(*drops, dr...)
+			if len(decls) > 0 {
+				b.WriteString(sel + "{" + strings.Join(decls, ";") + "}")
+			}
+		}
+		i = end + 1
+	}
+}
+
+// cssAtRule handles the at-rule that starts at i and returns the index after it.
+// Rules inside @media, @supports and @keyframes are kept; declarations inside
+// @font-face and similar are filtered; any other at-rule is dropped.
+func cssAtRule(s string, i int, b *strings.Builder, drops *[]cssDrop) (int, error) {
+	stop, err := cssFindTop(s, i, "{;")
+	if err != nil {
+		return 0, err
+	}
+	name := asciiLower(strings.TrimSpace(s[i+1 : stop]))
+	if k := strings.IndexAny(name, " \t\r\n("); k >= 0 {
+		name = name[:k]
+	}
+	if s[stop] == ';' {
+		if name == "import" {
+			*drops = append(*drops, cssDrop{KindProvenance, "CSS @import (an external file)"})
+		} else {
+			*drops = append(*drops, cssDrop{KindUnknownBlock, "CSS at-rule @" + name})
+		}
+		return stop + 1, nil
+	}
+	end, err := cssBlockEnd(s, stop)
+	if err != nil {
+		return 0, err
+	}
+	prelude := strings.TrimSpace(s[i:stop])
+	body := s[stop+1 : end]
+	switch name {
+	case "media", "supports", "document", "-moz-document", "keyframes", "-webkit-keyframes", "-moz-keyframes", "-o-keyframes":
+		if !cssValueLocal(prelude) {
+			*drops = append(*drops, cssDrop{KindProvenance, "CSS @" + name + " with an external reference"})
+			return end + 1, nil
+		}
+		var inner strings.Builder
+		if err := cssRules(body, &inner, drops); err != nil {
+			return 0, err
+		}
+		if inner.Len() > 0 {
+			b.WriteString(prelude + "{" + inner.String() + "}")
+		}
+	case "font-face", "page", "viewport", "counter-style", "font-feature-values":
+		decls, dr, err := cssDeclarations(body)
+		if err != nil {
+			return 0, err
+		}
+		*drops = append(*drops, dr...)
+		if len(decls) > 0 {
+			b.WriteString(prelude + "{" + strings.Join(decls, ";") + "}")
+		}
+	default:
+		*drops = append(*drops, cssDrop{KindUnknownBlock, "CSS at-rule @" + name})
+	}
+	return end + 1, nil
+}
+
+func isCSSSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'
+}

@@ -59,8 +59,9 @@ func TestSVGRemovesExternalCSSButKeepsFragments(t *testing.T) {
 	if !bytes.Contains(res.Data, []byte(`xlink:href="#g"`)) {
 		t.Fatal("local xlink fragment was removed")
 	}
-	if bytes.Contains(res.Data, []byte("<style")) {
-		t.Fatal("style element with an external import was kept")
+	// An external @import costs only its own statement: the good rule stays.
+	if !bytes.Contains(res.Data, []byte(".a{fill:red}")) {
+		t.Fatal("good rule lost with the external import")
 	}
 }
 
