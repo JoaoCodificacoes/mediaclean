@@ -120,3 +120,124 @@ Seeds: the canary torrent, a source-tagged torrent, a torrent with trailing byte
   tested.
 - Strictness: a torrent whose dictionary keys are not sorted (some old producers) is refused, not
   repaired.
+
+## TAR (v7, ustar, GNU, PAX, old GNU sparse)
+
+### What is removed, kept and refused
+
+| Item | Result | Why |
+|---|---|---|
+| uid, gid, uname, gname | removed; written empty or zero (KindDevice) | identify the person who made the archive |
+| mtime, GNU atime and ctime | removed; written zero (KindDates) | time of making |
+| device major and minor numbers | written zero (KindDevice) | not needed for regular content |
+| PAX records other than path, linkpath, size | removed, one finding per record class (mtime, uid, comment, xattr, vendor keys) | comments, attributes and times |
+| global PAX header (g) | every record removed (KindUnknownBlock) | global records apply to every member |
+| GNU volume label (V) | removed | label text |
+| bytes after the two end-of-archive blocks | removed (KindTrailing) when not all zero | not part of the archive |
+| header checksum, block padding, blocking factor | rewritten: standard checksum, zero padding, record size 10240 | neutral, deterministic output |
+| regular file, file of a known format | cleaned as a file of its own (shared `cleanMember`, label "TAR member") | nested cleaning |
+| regular file of an unknown format | kept byte for byte, listed under Kept | nothing is dropped silently |
+| old GNU sparse (S) | written as a full-size regular file with the same content (holes are zeros) | the output uses one simple form |
+| hard and symbolic links | kept, listed under Kept | targets checked (below) |
+| contiguous (7) | written as regular (0), listed | type alias |
+
+Refused (typed error, never passed on):
+- an absolute name, a drive letter, a backslash, or any `..` part (ErrMalformed);
+- a symbolic link target that is empty, absolute, or leaves the archive after joining with the
+  link's own directory (ErrMalformed);
+- a hard link whose target is not an earlier regular member of the archive (ErrMalformed);
+- a member that would be written through a symbolic link earlier in the archive (ErrMalformed);
+- two entries with one name whose type or content differ (ErrMalformed). Identical duplicates
+  are kept, in order, and both are written;
+- a checksum that does not match, a number with a bad digit or a negative value, a truncated
+  entry, a missing block padding, a single zero block, or a non-zero block after the first zero
+  block (ErrMalformed);
+- two name sources for one entry (two long-name headers, a long name and a PAX path, two PAX
+  paths): the readers disagree on which applies (ErrMalformed);
+- a GNU header whose time field holds text: an old pre-1.8 Go writer put a name prefix there and
+  readers disagree (ErrMalformed);
+- PAX sparse (GNU.sparse.* records) (ErrUnsupported);
+- multi-volume (M), old GNU names (N) and dump directories (D) (ErrUnsupported);
+- a global PAX header that sets a path, a linkpath or a size (ErrUnsupported);
+- an entry type this package does not know (ErrUnsupported);
+- a device, FIFO, directory or link that carries data (ErrMalformed);
+- a sparse file whose full size exceeds the decompressed-data limit (ErrLimit).
+Bzip2 (.tar.bz2) and xz (.tar.xz) are refused with ErrUnsupported: the standard library reads
+bzip2 but cannot write it, and has no xz; a cleaned output could not be written.
+
+**Limit:** a file that is already in ustar form with no member or PAX record to remove is
+rewritten anyway, and reported as "TAR header and block padding (rewritten)". The second clean
+of the output removes nothing.
+
+**Choice:** a PAX size record is used for a member over 8 GiB; a name that does not split into the
+ustar prefix and name fields gets a PAX path record. The ustar fields then hold a truncated name.
+
+**Choice:** a header with the ustar magic and a bad checksum is refused as malformed; a v7 header
+(no magic) with a bad checksum is refused as "no known signature" (unsupported). The v7 case cannot be
+told apart from data that is not a TAR file.
+
+### Gates
+
+- **Independent readers:** `scripts/gates/tar.py` reads the source and the output with Python's
+  `tarfile` (which handles GNU, PAX and sparse members) and runs `tar -tf` on the output.
+  It compares every member's name, type, mode, size, link target and content; a content change
+  is allowed only when the cleaner reports `member NAME:`. It checks that owners, times and device
+  numbers are zero and that no PAX record other than path, linkpath and size is present. It checks
+  that the length is a multiple of 10240 and that the file ends with two zero blocks.
+- **Self-test** (run by `scripts/verify.sh gates`): a clean output passes; an owner left in, an
+  unreported content change and a length that is not a record are caught.
+- **Unit tests** (`clean/tar_test.go`): inputs are written with `archive/tar`, outputs are read with
+  `archive/tar`, so expected names and bytes do not come from this package's parser. Canaries
+  (CANARY7731) are planted in uname, gname, a PAX xattr and comment, and a member's PNG tEXt chunk;
+  they are gone. Refusal tests cover each refusal above. Sparse expansion, long names, symlinks
+  that stay inside the archive, trailing bytes, identical duplicates, idempotence and detection
+  are tested.
+- **Fuzzing** (`FuzzTAR`, `clean/fuzz_tar_test.go`): 60 s, `GOMAXPROCS=2`, 264,154 executions, no
+  failure. The execution rate fell to zero for several seconds at a time during the run; one slow
+  input may exist. It was not identified, so it is not explained here.
+
+### Corpus
+
+| Source | Files | Pass | Refused | Not checked | Notes |
+|---|---|---|---|---|---|
+| Go `archive/tar/testdata` (real: GNU, PAX, star, v7, bsdtar-style, Go pre-1.8 writer, sparse and truncated files) | 42 `.tar` (3 decoded from `.base64`); plus 2 `.tar.bz2`, refused by design and not run through the gate | 23 | 18 | 1 | refusals below |
+| Generated with GNU tar (gnu, posix, ustar, v7, oldgnu formats, old GNU sparse, long names, symlink, hard link, owner options) and Python `tarfile` (ustar, gnu, pax) | 11 | 11 | 0 | 0 | the ustar and v7 writers skip the 120-character name, as their format requires |
+
+Real refusals and why:
+- `gnu-multi-hdrs`, `pax-multi-hdrs`: two name sources for one entry (Go's reader takes the last,
+  Python's `tarfile` the first).
+- `invalid-go17`: GNU header with a name prefix in the time field (Go reads it, Python `tarfile` reads
+  the prefix, we refuse).
+- `issue10968`, `issue12435`, `neg-size`: no valid checksum and no magic (not TAR, or damaged v7).
+- `issue11169`: checksum field with a digit after its NUL (Go also refuses this file, ErrHeader).
+- `gnu-incremental`: dump directory (type D).
+- `gnu-sparse-big`: old GNU sparse file whose full size exceeds the 64 MiB decompressed limit.
+- `hdr-only`: a directory header with data.
+- `pax-bad-hdr-file`: a PAX record with a bad length.
+- `pax-global-records`: a global PAX header that sets a path.
+- `pax-nil-sparse-data`, `pax-nil-sparse-hole`, `pax-sparse-big`, `sparse-formats`: PAX sparse.
+- `writer-big`, `writer-big-long`: an entry whose size runs past the end of the file.
+Not checked: `pax-path-hdr` (Python `tarfile` cannot read the source: empty header). The cleaner
+produced an archive; the gate could not compare it.
+
+Real files are in a local scratch directory, not committed. They come from the Go source tree
+(`/usr/local/go1.27.5/src/archive/tar/testdata`, read-only use).
+
+### Mutations (TAR entries in `scripts/gates/mutate.py`)
+
+All 11 caught: mtime written, device number kept, trailing bytes not reported, checksum not checked,
+parent traversal allowed, absolute name allowed, escaping symbolic link allowed, disagreeing
+duplicates allowed, member through a symbolic link allowed, regular member not cleaned, sparse map
+order not checked. The sparse order check was first caught by no test; `TestTARSparseOverlapRefused`
+was added for it.
+
+### Known limits (TAR)
+
+- Names and link targets are content: they are kept as written, except that PAX records and long
+  names are rewritten into the output's own form.
+- Member content of unknown types is kept byte for byte (listed under Kept).
+- A sparse file is written at its full size, so a very large sparse file is refused by the
+  decompressed-data limit instead of being kept sparse.
+- The directory, device and FIFO entries are written with no data; a directory header with data is
+  refused.
+- Multi-volume archives, old GNU names, dump directories, PAX sparse and bzip2/xz are refused.

@@ -42,6 +42,12 @@ func detect(data []byte, o Options) (Format, error) {
 		return FormatSVG, nil
 	case detectTorrent(data):
 		return FormatTorrent, nil
+	case detectTAR(data):
+		return FormatTAR, nil
+	case bytes.HasPrefix(data, []byte("BZh")) && len(data) > 3 && isDigit(data[3]):
+		return "", fmt.Errorf("%w: bzip2 (.bz2, .tar.bz2) is not supported: the standard library cannot write it", ErrUnsupported)
+	case bytes.HasPrefix(data, []byte("\xFD7zXZ\x00")):
+		return "", fmt.Errorf("%w: xz (.xz, .tar.xz) is not supported: the standard library cannot write it", ErrUnsupported)
 	}
 	if f, ok := detectAudioFrame(data); ok {
 		return f, nil

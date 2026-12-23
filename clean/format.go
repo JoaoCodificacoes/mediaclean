@@ -38,6 +38,8 @@ func runFormat(j *job, data []byte) ([]byte, error) {
 		return cleanZIP(j, data)
 	case FormatTorrent:
 		return cleanTorrent(j, data)
+	case FormatTAR:
+		return cleanTAR(j, data)
 	}
 	return nil, fmt.Errorf("%w: no cleaner for %q", ErrUnsupported, j.format)
 }
