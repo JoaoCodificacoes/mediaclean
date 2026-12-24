@@ -1102,3 +1102,20 @@ func TestOOXMLPlantedUnknownsPptx(t *testing.T) {
 
 // testJob is a job with the default limits, for tests of one parser.
 func testJob() *job { return newJob(context.Background(), Options{}.withDefaults(), "") }
+
+// TestIDMapsReadOnlyPartsWithIDs: a part without identifiers is not parsed for them. A
+// large table of strings would be read once more than needed.
+func TestIDMapsReadOnlyPartsWithIDs(t *testing.T) {
+	pkg := &ooxPackage{parts: map[string]*ooxPart{
+		"a.xml": {data: []byte(`<a>` + strings.Repeat("text", 1000) + `</a>`)},
+		"b.xml": {data: []byte(`<b xmlns:w14="` + nsW14 + `" w14:paraId="0A0B0C0D"/>`)},
+	}}
+	j := testJob()
+	ids, err := buildIDMaps(j, pkg, 100)
+	if err != nil || ids.paraID["0A0B0C0D"] != "00000001" {
+		t.Fatalf("ids %v, err %v", ids, err)
+	}
+	if j.shared.reused > 200 {
+		t.Errorf("read %d bytes, want only the part with an identifier", j.shared.reused)
+	}
+}

@@ -1,6 +1,7 @@
 package clean
 
 import (
+	"bytes"
 	"fmt"
 	"sort"
 	"strconv"
@@ -295,7 +296,13 @@ func buildIDMaps(j *job, pkg *ooxPackage, maxNodes int) (*idMaps, error) {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		root, _, err := parseXMLSafe(j, pkg.parts[name].data, maxNodes)
+		// Most parts have no identifier, and parsing a large one takes seconds. An
+		// attribute name is always written in full, so a search for it is enough.
+		data := pkg.parts[name].data
+		if !bytes.Contains(data, []byte("paraId")) && !bytes.Contains(data, []byte("durableId")) {
+			continue
+		}
+		root, _, err := parseXMLSafe(j, data, maxNodes)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
