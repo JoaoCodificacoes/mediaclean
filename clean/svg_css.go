@@ -381,6 +381,10 @@ func cssOneDeclaration(piece string, env *cssEnv) (string, *cssDrop) {
 		}
 		return name + ":" + value, nil
 	}
+	if dn == "behavior" || dn == "-ms-behavior" || dn == "-moz-binding" {
+		// These old properties attach a script file to an element.
+		return "", &cssDrop{KindScript, "CSS property " + dn + " (it runs a script)"}
+	}
 	if strings.HasPrefix(dn, "-") && !env.standalone {
 		return "", &cssDrop{KindStructure, "vendor or editor CSS property " + dn}
 	}
