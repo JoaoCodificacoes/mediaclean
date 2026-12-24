@@ -5,8 +5,10 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"maps"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // metadataVocab maps the namespace URLs of metadata vocabularies to the kind of
@@ -57,9 +59,9 @@ type xmlWriter struct {
 	j        *job
 	dec      *xml.Decoder
 	out      bytes.Buffer
-	scopes   []map[string]string // prefix -> namespace URL, one per open element
-	names    []string            // written name of each open element ("" when dropped)
-	cut      int                 // open elements inside a removed subtree (their content is dropped)
+	scopes   []*xmlScope // one per open element
+	names    []string    // written name of each open element ("" when dropped)
+	cut      int         // open elements inside a removed subtree (their content is dropped)
 	sawRoot  bool
 	rootGone bool // the root element is a metadata element and was removed
 	rootDone bool
@@ -80,8 +82,11 @@ func cleanXML(j *job, data []byte) ([]byte, error) {
 	if enc, bad := xmlEncodingProblem(skipBOMSpace(data)); bad {
 		return nil, fmt.Errorf("%w: XML encoding %q is not UTF-8", ErrUnsupported, enc)
 	}
-	w := &xmlWriter{j: j, dec: xml.NewDecoder(bytes.NewReader(data)), vocab: map[string]int{}}
-	w.dec.Strict = true
+	dec, err := newXMLDecoder(j, data)
+	if err != nil {
+		return nil, err
+	}
+	w := &xmlWriter{j: j, dec: dec, vocab: map[string]int{}}
 	for {
 		if err := j.tick(); err != nil {
 			return nil, err
@@ -90,8 +95,14 @@ func cleanXML(j *job, data []byte) ([]byte, error) {
 		if err == io.EOF {
 			break
 		}
+		if stop := j.stopped(); err != nil && stop != nil {
+			return nil, stop
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%w: XML is not well-formed", ErrMalformed)
+		}
+		if err := j.countNode(tok); err != nil {
+			return nil, err
 		}
 		if err := w.token(tok); err != nil {
 			return nil, err
@@ -140,7 +151,7 @@ func (w *xmlWriter) token(tok xml.Token) error {
 			return nil
 		}
 		if w.cut == 0 {
-			xml.EscapeText(&w.out, t)
+			w.j.xmlText(&w.out, t)
 		}
 	case xml.Comment:
 		if w.cut == 0 {
@@ -225,18 +236,13 @@ func (w *xmlWriter) start(t xml.StartElement) error {
 	if len(w.scopes)+1 > w.j.opts.MaxDepth {
 		return fmt.Errorf("%w: XML nested more than %d levels", ErrLimit, w.j.opts.MaxDepth)
 	}
-	scope := map[string]string{}
+	var scope *xmlScope
 	if n := len(w.scopes); n > 0 {
-		for k, v := range w.scopes[n-1] {
-			scope[k] = v
-		}
+		scope = w.scopes[n-1]
 	}
-	for _, a := range t.Attr {
-		if a.Name.Space == "xmlns" {
-			scope[a.Name.Local] = a.Value
-		} else if a.Name.Space == "" && a.Name.Local == "xmlns" {
-			scope[""] = a.Value
-		}
+	scope, err := scope.with(w.j, t.Attr)
+	if err != nil {
+		return err
 	}
 	w.scopes = append(w.scopes, scope)
 	if len(w.scopes) == 1 {
@@ -332,7 +338,7 @@ func xmlScriptAttr(a xml.Attr) bool {
 }
 
 // writeAttr writes one attribute with its value escaped.
-func (w *xmlWriter) writeAttr(a xml.Attr, scope map[string]string) {
+func (w *xmlWriter) writeAttr(a xml.Attr, scope *xmlScope) {
 	w.out.WriteString(" " + w.qname(a.Name, scope, false) + `="`)
 	xml.EscapeText(&w.out, []byte(a.Value))
 	w.out.WriteString(`"`)
@@ -364,8 +370,8 @@ func (w *xmlWriter) end() {
 
 // qname writes a name with a prefix that the element's scope binds to its
 // namespace URL. Elements may use the default namespace; attributes may not.
-// The prefixes are tried in sorted order, so the output is deterministic.
-func (w *xmlWriter) qname(n xml.Name, scope map[string]string, element bool) string {
+// The first one in sorted order is used, so the output is deterministic.
+func (w *xmlWriter) qname(n xml.Name, scope *xmlScope, element bool) string {
 	switch {
 	case n.Space == "":
 		return n.Local
@@ -374,30 +380,159 @@ func (w *xmlWriter) qname(n xml.Name, scope map[string]string, element bool) str
 	case n.Space == xmlNamespace:
 		return "xml:" + n.Local
 	}
-	if element && scope[""] == n.Space {
+	if element && scope.uri("") == n.Space {
 		return n.Local
 	}
-	prefixes := make([]string, 0, len(scope))
-	for p := range scope {
-		if p != "" {
-			prefixes = append(prefixes, p)
-		}
-	}
-	sort.Strings(prefixes)
-	for _, p := range prefixes {
-		if scope[p] == n.Space {
-			return p + ":" + n.Local
-		}
+	if p, ok := scope.prefix[n.Space]; ok {
+		return p + ":" + n.Local
 	}
 	w.undeclared = true
 	return n.Local
+}
+
+// xmlText writes text escaped for XML. It writes in parts, so that a long text stops when
+// the context is done; Clean then returns the error of the context.
+func (j *job) xmlText(w *bytes.Buffer, text []byte) {
+	const part = 1 << 20
+	for len(text) > part && j.ctx.Err() == nil {
+		n := part
+		for n > part-utf8.UTFMax && !utf8.RuneStart(text[n]) {
+			n--
+		}
+		_ = xml.EscapeText(w, text[:n])
+		text = text[n:]
+	}
+	if len(text) <= part {
+		_ = xml.EscapeText(w, text)
+	}
+}
+
+// maxTagAttrs is the most attributes one start tag may have. Real tags have a few
+// dozen. The standard decoder reads a whole tag into memory before it returns it, at
+// many times the size it has in the file.
+const maxTagAttrs = 100000
+
+// newXMLDecoder starts a pass over a document, which is charged to the call. It refuses
+// a start tag with more than maxTagAttrs attributes.
+func newXMLDecoder(j *job, data []byte) (*xml.Decoder, error) {
+	if err := j.reuse(int64(len(data))); err != nil {
+		return nil, err
+	}
+	if xmlTagTooLong(data, maxTagAttrs) {
+		return nil, fmt.Errorf("%w: XML element with more than %d attributes", ErrLimit, maxTagAttrs)
+	}
+	// The decoder reads a long text to its end before it returns, so its reader stops
+	// when the context is done.
+	dec := xml.NewDecoder(ctxReader{j.ctx, bytes.NewReader(data)})
+	dec.Strict = true
+	return dec, nil
+}
+
+// xmlTagTooLong reports whether a tag of the document has more than limit quoted values.
+func xmlTagTooLong(data []byte, limit int) bool {
+	for {
+		i := bytes.IndexByte(data, '<')
+		if i < 0 {
+			return false
+		}
+		data = data[i:]
+		end := ""
+		switch {
+		case bytes.HasPrefix(data, []byte("<!--")):
+			end = "-->"
+		case bytes.HasPrefix(data, []byte("<![CDATA[")):
+			end = "]]>"
+		}
+		if end != "" {
+			if i = bytes.Index(data, []byte(end)); i < 0 {
+				return false
+			}
+			data = data[i:]
+			continue
+		}
+		values := 0
+		for data = data[1:]; ; values++ {
+			if values > limit {
+				return true
+			}
+			i = bytes.IndexAny(data, `"'>`)
+			if i < 0 {
+				return false
+			}
+			quote := data[i]
+			data = data[i+1:]
+			if quote == '>' {
+				break
+			}
+			if i = bytes.IndexByte(data, quote); i < 0 {
+				return false
+			}
+			data = data[i+1:]
+		}
+	}
+}
+
+// xmlScope is the namespace prefixes in scope of an element. An element that declares
+// none uses the scope of its parent, so prefixes cost nothing on the elements in them.
+type xmlScope struct {
+	uris   map[string]string // prefix to URI; "" is the default namespace
+	prefix map[string]string // URI to its first prefix in sorted order, without ""
+}
+
+// uri returns the namespace of a prefix, or "".
+func (s *xmlScope) uri(prefix string) string {
+	if s == nil {
+		return ""
+	}
+	return s.uris[prefix]
+}
+
+// scopeEntrySize is about what one prefix takes in the maps of a scope.
+const scopeEntrySize = 64
+
+// with returns the scope of an element with these attributes inside s, which is nil for
+// the root. A new scope copies the old one, which is charged to the call: thousands of
+// prefixes copied for thousands of elements take minutes.
+func (s *xmlScope) with(j *job, attrs []xml.Attr) (*xmlScope, error) {
+	next := s
+	for _, a := range attrs {
+		if a.Name.Space != "xmlns" && (a.Name.Space != "" || a.Name.Local != "xmlns") {
+			continue
+		}
+		if next == s {
+			next = &xmlScope{uris: map[string]string{}}
+			if s != nil {
+				if err := j.reuse(int64(len(s.uris)) * scopeEntrySize); err != nil {
+					return nil, err
+				}
+				maps.Copy(next.uris, s.uris)
+			}
+		}
+		if a.Name.Space == "xmlns" {
+			next.uris[a.Name.Local] = a.Value
+		} else {
+			next.uris[""] = a.Value
+		}
+	}
+	if next == nil {
+		return &xmlScope{}, nil
+	}
+	if next != s {
+		next.prefix = make(map[string]string, len(next.uris))
+		for p, uri := range next.uris {
+			if old, ok := next.prefix[uri]; p != "" && (!ok || p < old) {
+				next.prefix[uri] = p
+			}
+		}
+	}
+	return next, nil
 }
 
 // detectXML reports whether data is a well-formed XML document: after an optional
 // BOM and white space it starts with '<', and the whole document decodes with the
 // strict standard parser. Documents already known as SVG are checked first by
 // the caller.
-func detectXML(data []byte) bool {
+func detectXML(j *job, data []byte) bool {
 	s := skipBOMSpace(data)
 	if len(s) == 0 || s[0] != '<' {
 		return false
@@ -407,11 +542,17 @@ func detectXML(data []byte) bool {
 		// cleaner refuses it with a reason, rather than as an unknown format.
 		return true
 	}
-	dec := xml.NewDecoder(bytes.NewReader(s))
+	if xmlTagTooLong(s, maxTagAttrs) {
+		return false
+	}
+	dec := xml.NewDecoder(ctxReader{j.ctx, bytes.NewReader(s)})
 	dec.Strict = true
 	seen := false
 	for {
 		tok, err := dec.Token()
+		if j.countNode(tok) != nil {
+			return false // detect returns the limit
+		}
 		if err == io.EOF {
 			return seen
 		}

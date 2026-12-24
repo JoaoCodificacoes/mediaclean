@@ -626,7 +626,7 @@ func TestPDFBudgetIsAggregate(t *testing.T) {
 func TestPDFContentTokens(t *testing.T) {
 	in := []byte("% head\n1 0 0 1 0 0 cm % tail\n(a % not a comment) Tj\n<</ActualText (x)>> BDC EMC\n" +
 		"BI /W 2 /H 1 /BPC 8 /CS /G ID\n% binary-looking % data\nEI\n/F1 12 Tf")
-	out, st, err := pdfStripContent(in)
+	out, st, err := pdfStripContent(context.Background(), in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -650,19 +650,18 @@ func TestPDFContentTokens(t *testing.T) {
 
 // TestPDFFilters checks the decoders against known answers.
 func TestPDFFilters(t *testing.T) {
-	j := newJob(context.Background(), Options{}.withDefaults(), FormatPDF)
-	if got, err := pdfASCII85([]byte("87cURD]i,\"Ebo80~>")); err != nil || string(got) != "Hello World!" {
+	if got, err := pdfASCII85([]byte("87cURD]i,\"Ebo80~>"), 100); err != nil || string(got) != "Hello World!" {
 		t.Fatalf("ASCII85 = %q, %v", got, err)
 	}
 	if got, err := pdfASCIIHex([]byte("48 65 6c6C6f>")); err != nil || string(got) != "Hello" {
 		t.Fatalf("ASCIIHex = %q, %v", got, err)
 	}
-	if got, err := pdfRunLength([]byte{2, 'a', 'b', 'c', 253, 'x', 128}); err != nil || string(got) != "abcxxxx" {
-		t.Fatalf("RunLength = %q, %v", got, err)
+	if got := pdfRunLength([]byte{2, 'a', 'b', 'c', 253, 'x', 128}, 100); string(got) != "abcxxxx" {
+		t.Fatalf("RunLength = %q", got)
 	}
 	// LZW of "-----A---B" from the PDF specification example.
 	lzw := []byte{0x80, 0x0B, 0x60, 0x50, 0x22, 0x0C, 0x0C, 0x85, 0x01}
-	if got, err := pdfLZW(j, lzw, 1); err != nil || string(got) != "-----A---B" {
+	if got, err := pdfLZW(lzw, 1, 100); err != nil || string(got) != "-----A---B" {
 		t.Fatalf("LZW = %q, %v", got, err)
 	}
 	// PNG Up predictor: rows [1 2] and [1 2] with filter 2 on the second.

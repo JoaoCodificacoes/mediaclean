@@ -159,7 +159,7 @@ func (s *cr3State) dinf(b cr3Box) error {
 	if err := s.claim(b.start, b.childStart); err != nil {
 		return err
 	}
-	kids, err := cr3Parse(s.data, b.childStart, b.end)
+	kids, err := cr3Parse(s.j, s.data, b.childStart, b.end)
 	if err != nil {
 		return err
 	}
@@ -222,7 +222,7 @@ func (s *cr3State) craw(e cr3Box) error {
 	if err := s.claim(e.start, e.start+90); err != nil {
 		return err
 	}
-	kids, err := cr3Parse(s.data, e.start+90, e.end)
+	kids, err := cr3Parse(s.j, s.data, e.start+90, e.end)
 	if err != nil {
 		return err
 	}

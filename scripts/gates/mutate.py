@@ -66,7 +66,7 @@ MUTATIONS = [
     ("ISO undescribed-media bound removed", "clean/iso.go",
      'const maxMediaGap = 64', 'const maxMediaGap = 1 << 40'),
     ("planPayload containment check removed", "clean/iso_layout.go",
-     'if !insideOne(mdats, c) {', 'if false && !insideOne(mdats, c) {'),
+     'if _, ok := spanWith(mdats, c); !ok {', 'if _, ok := spanWith(mdats, c); false && !ok {'),
     ("ICC device manufacturer tag kept", "clean/icc.go",
      '"dmnd": "device manufacturer description",', ''),
     ("AIFC compression not checked", "clean/aiff.go",
@@ -135,7 +135,7 @@ MUTATIONS = [
     ("CSS trimmed with Go white space", "clean/svg_css.go",
      'return strings.Trim(s, " \\t\\n\\r\\f")', 'return strings.TrimSpace(s)'),
     ("SVG embedded PNG not cleaned", "clean/svg.go",
-     'res, err := Clean(w.j.ctx, raw, w.j.opts)', 'res, err := Result{Data: raw, Format: svgRasterMIME[mime]}, error(nil)'),
+     'out, sub, err = cleanEmbedded(w.j, raw)', 'out, sub = raw, w.j.trial()'),
     ("SVG uncleanable embedded image kept", "clean/svg.go",
      'return "", fmt.Errorf("%w: embedded image cannot be cleaned: %v", ErrUnsupported, err)',
      'return v, nil; _ = err'),
@@ -438,7 +438,7 @@ MUTATIONS = [
     ("CSS property name not checked", "clean/svg_css.go",
      'if !cssIdent(name) || !cssValueLocal(name) {', 'if false && (!cssIdent(name) || !cssValueLocal(name)) {'),
     ("CSS empty output not refused", "clean/css.go",
-     'if !detectCSS([]byte(out)) {', 'if false && !detectCSS([]byte(out)) {'),
+     'if !detectCSS(j, []byte(out)) {', 'if false && !detectCSS(j, []byte(out)) {'),
     ("XPS part names not refused", "clean/zip.go",
      'if strings.HasSuffix(name, ".fdseq") || strings.HasSuffix(name, ".fdoc") || strings.HasSuffix(name, ".fpage") {',
      'if false && (strings.HasSuffix(name, ".fdseq") || strings.HasSuffix(name, ".fdoc") || strings.HasSuffix(name, ".fpage")) {'),
@@ -860,8 +860,8 @@ MUTATIONS = [
     ("CSS namespace with a URL kept", "clean/css_refs.go",
      'strings.ContainsAny(d, "\\"\':")', 'false'),
     ("EPUB style attribute not filtered", "clean/epub.go",
-     '\tenv := &cssEnv{allVars: true, standalone: true, pkg: lr}\n\tdecls, err := cssDeclarations(cleaned, env)',
-     '\tenv := &cssEnv{allVars: true, standalone: true, pkg: nil}\n\tdecls, err := cssDeclarations(cleaned, env)'),
+     '\tenv := &cssEnv{count: j.countCSS, allVars: true, standalone: true, pkg: lr}\n\tdecls, err := cssDeclarations(cleaned, env)',
+     '\tenv := &cssEnv{count: j.countCSS, allVars: true, standalone: true, pkg: nil}\n\tdecls, err := cssDeclarations(cleaned, env)'),
 ]
 
 def go_test(dst):

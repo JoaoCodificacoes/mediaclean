@@ -80,14 +80,21 @@ func pdfDecodeStream(j *job, d *pdfDict, raw []byte) ([]byte, error) {
 
 // pdfDecodeStep applies one filter.
 func pdfDecodeStep(j *job, s pdfFilterStep, in []byte) ([]byte, error) {
+	if j.shared.limit != nil {
+		return nil, j.shared.limit
+	}
+	// Each decoder stops one step past what the call may still decompress, and the
+	// charge below then refuses the file.
+	left := j.opts.MaxDecompressedBytes - j.shared.decompressed
 	var out []byte
 	var err error
 	switch s.name {
 	case "FlateDecode", "Fl":
-		out, err = pdfInflate(j, in)
-		if err == nil {
-			out, err = pdfPredict(s.parms, out)
+		out, err = pdfInflate(j, in) // charges what it reads
+		if err != nil {
+			return nil, err
 		}
+		return pdfPredict(s.parms, out)
 	case "LZWDecode", "LZW":
 		early := 1
 		if s.parms != nil {
@@ -95,16 +102,16 @@ func pdfDecodeStep(j *job, s pdfFilterStep, in []byte) ([]byte, error) {
 				early = pdfClamp(v)
 			}
 		}
-		out, err = pdfLZW(j, in, early)
-		if err == nil {
+		out, err = pdfLZW(in, early, left)
+		if err == nil && int64(len(out)) <= left {
 			out, err = pdfPredict(s.parms, out)
 		}
 	case "ASCII85Decode", "A85":
-		out, err = pdfASCII85(in)
+		out, err = pdfASCII85(in, left)
 	case "ASCIIHexDecode", "AHx":
 		out, err = pdfASCIIHex(in)
 	case "RunLengthDecode", "RL":
-		out, err = pdfRunLength(in)
+		out = pdfRunLength(in, left)
 	case "Crypt":
 		out = in
 	default:
@@ -121,9 +128,8 @@ func pdfDecodeStep(j *job, s pdfFilterStep, in []byte) ([]byte, error) {
 
 // pdfInflate inflates zlib data. A stream cut short (or with a damaged
 // checksum after complete data) keeps what was read: many producers write
-// such files and their viewers show them.
+// such files and their viewers show them. The bytes read are charged to the job.
 func pdfInflate(j *job, in []byte) ([]byte, error) {
-	limit := j.opts.MaxDecompressedBytes
 	zr, err := zlib.NewReader(bytes.NewReader(in))
 	var r io.Reader
 	if err != nil {
@@ -132,9 +138,9 @@ func pdfInflate(j *job, in []byte) ([]byte, error) {
 	} else {
 		r = zr
 	}
-	out, err := io.ReadAll(io.LimitReader(r, limit+1))
-	if int64(len(out)) > limit {
-		return nil, fmt.Errorf("%w: decompressed data exceeds %d bytes", ErrLimit, limit)
+	out, err := j.readDecompressed(r)
+	if err := j.stopped(); err != nil {
+		return nil, err
 	}
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !isFlateChecksum(err) {
 		if len(out) == 0 {
@@ -281,8 +287,9 @@ func abs(v int) int {
 	return v
 }
 
-// pdfLZW decodes LZW with 9 to 12 bit codes. early is the EarlyChange value.
-func pdfLZW(j *job, in []byte, early int) ([]byte, error) {
+// pdfLZW decodes LZW with 9 to 12 bit codes. early is the EarlyChange value. It stops
+// when the output is longer than limit.
+func pdfLZW(in []byte, early int, limit int64) ([]byte, error) {
 	type entry struct {
 		prefix int
 		b      byte
@@ -298,7 +305,6 @@ func pdfLZW(j *job, in []byte, early int) ([]byte, error) {
 	nbits := 0
 	pos := 0
 	prev := -1
-	limit := j.opts.MaxDecompressedBytes
 	for {
 		for nbits < width {
 			if pos >= len(in) {
@@ -354,17 +360,18 @@ func pdfLZW(j *job, in []byte, early int) ([]byte, error) {
 			width++
 		}
 		if int64(len(out)) > limit {
-			return nil, fmt.Errorf("%w: decompressed data exceeds %d bytes", ErrLimit, limit)
+			return out, nil
 		}
 	}
 }
 
-// pdfASCII85 decodes ASCII base-85 up to the ~> end marker.
-func pdfASCII85(in []byte) ([]byte, error) {
+// pdfASCII85 decodes ASCII base-85 up to the ~> end marker. It stops when the output is
+// longer than limit: one "z" stands for four bytes.
+func pdfASCII85(in []byte, limit int64) ([]byte, error) {
 	var out []byte
 	var group [5]byte
 	n := 0
-	for i := 0; i < len(in); i++ {
+	for i := 0; i < len(in) && int64(len(out)) <= limit; i++ {
 		c := in[i]
 		switch {
 		case pdfWhite(c):
@@ -431,25 +438,26 @@ func pdfASCIIHex(in []byte) ([]byte, error) {
 	return out, nil
 }
 
-// pdfRunLength decodes RunLength data up to the 128 end marker.
-func pdfRunLength(in []byte) ([]byte, error) {
+// pdfRunLength decodes RunLength data up to the 128 end marker. It stops when the
+// output is longer than limit: two bytes can stand for 128.
+func pdfRunLength(in []byte, limit int64) []byte {
 	var out []byte
-	for i := 0; i < len(in); {
+	for i := 0; i < len(in) && int64(len(out)) <= limit; {
 		n := in[i]
 		i++
 		switch {
 		case n == 128:
-			return out, nil
+			return out
 		case n < 128:
 			end := i + int(n) + 1
 			if end > len(in) {
-				return out, nil
+				return out
 			}
 			out = append(out, in[i:end]...)
 			i = end
 		default:
 			if i >= len(in) {
-				return out, nil
+				return out
 			}
 			for k := 0; k < 257-int(n); k++ {
 				out = append(out, in[i])
@@ -457,15 +465,19 @@ func pdfRunLength(in []byte) ([]byte, error) {
 			i++
 		}
 	}
-	return out, nil
+	return out
 }
 
 // pdfFlate compresses data with zlib at the best level. Go's compressor is
 // deterministic, so the same input always gives the same bytes.
-func pdfFlate(data []byte) []byte {
+func pdfFlate(j *job, data []byte) ([]byte, error) {
 	var buf bytes.Buffer
-	zw, _ := zlib.NewWriterLevel(&buf, zlib.BestCompression)
-	_, _ = zw.Write(data)
-	_ = zw.Close()
-	return buf.Bytes()
+	zw, err := zlib.NewWriterLevel(&buf, zlib.BestCompression)
+	if err != nil {
+		return nil, err
+	}
+	if err := j.compress(zw, data); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }

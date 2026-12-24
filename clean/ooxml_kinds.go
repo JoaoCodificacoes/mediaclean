@@ -203,13 +203,13 @@ func ooxSystemColorOK(s string) bool {
 
 // buildTableStyleIDs collects the table style ids that the tableStyles parts of
 // the package define. A table style reference may name one of them.
-func buildTableStyleIDs(pkg *ooxPackage, maxNodes int) (map[string]bool, error) {
+func buildTableStyleIDs(j *job, pkg *ooxPackage, maxNodes int) (map[string]bool, error) {
 	out := map[string]bool{}
 	for name, part := range pkg.parts {
 		if !strings.HasSuffix(name, "tableStyles.xml") {
 			continue
 		}
-		root, _, err := parseXMLSafe(part.data, maxNodes)
+		root, _, err := parseXMLSafe(j, part.data, maxNodes)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}

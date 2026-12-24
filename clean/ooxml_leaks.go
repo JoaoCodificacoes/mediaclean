@@ -1,6 +1,7 @@
 package clean
 
 import (
+	"bytes"
 	"fmt"
 	"sort"
 	"strconv"
@@ -202,12 +203,24 @@ func judgeInstruction(text string) (string, string) {
 	if len(fields) == 0 {
 		return "", ""
 	}
-	switch strings.ToUpper(fields[0]) {
+	// Word also reads a keyword that a quote or a switch follows without a space.
+	name := fields[0]
+	if i := strings.IndexAny(name, "\"\\"); i > 0 {
+		name = name[:i]
+	}
+	switch strings.ToUpper(name) {
 	case "FILENAME":
 		if hasSwitch(fields, "\\p") {
 			return " FILENAME " + removeSwitch(fields[1:], "\\p"), "FILENAME field path switch removed (result kept)"
 		}
-	case "INCLUDETEXT", "INCLUDEPICTURE", "INCLUDE", "LINK", "DDE", "DDEAUTO", "HYPERLINK", "EMBED", "IMPORT":
+	case "INCLUDETEXT", "INCLUDEPICTURE", "INCLUDE", "LINK", "DDE", "DDEAUTO", "EMBED", "IMPORT", "DATABASE", "RD":
+		// These load their target when the document opens or is updated. The target can
+		// follow a switch or be the result of a field inside this one, so it is not looked at.
+		if strings.TrimSpace(text) == name {
+			return "", ""
+		}
+		return " ", "field that loads a local, network or web target removed (result kept)"
+	case "HYPERLINK":
 		if len(fields) < 2 {
 			return "", ""
 		}
@@ -215,10 +228,8 @@ func judgeInstruction(text string) (string, string) {
 		if target == "" || strings.HasPrefix(target, "\\") && len(target) == 2 || strings.HasPrefix(target, "\\l") {
 			return "", "" // an internal bookmark jump names no file
 		}
-		// A HYPERLINK field only goes to its address when clicked. Every other
-		// field here loads its target when the document opens, so a web target
-		// is removed too (it would contact a server).
-		if isWebTarget(target) && strings.ToUpper(fields[0]) == "HYPERLINK" {
+		// A HYPERLINK field only goes to its address when clicked.
+		if isWebTarget(target) {
 			return "", ""
 		}
 		return " ", "field that loads a local, network or web target removed (result kept)"
@@ -235,7 +246,7 @@ func setFragments(frags []*xmlNode, text string) {
 		if i == 0 {
 			n.kids[0].text = text
 		} else {
-			n.kids[0].text = ""
+			n.kids = nil
 		}
 	}
 }
@@ -275,7 +286,7 @@ type idMaps struct {
 // buildIDMaps numbers every paraId and durableId in the package from 1, in
 // sorted part order and then document order. A value seen again keeps its
 // number, so a second clean renumbers nothing new.
-func buildIDMaps(pkg *ooxPackage, maxNodes int) (*idMaps, error) {
+func buildIDMaps(j *job, pkg *ooxPackage, maxNodes int) (*idMaps, error) {
 	ids := &idMaps{paraID: map[string]string{}, durableID: map[string]string{}}
 	names := make([]string, 0, len(pkg.parts))
 	for name := range pkg.parts {
@@ -285,7 +296,13 @@ func buildIDMaps(pkg *ooxPackage, maxNodes int) (*idMaps, error) {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		root, _, err := parseXMLSafe(pkg.parts[name].data, maxNodes)
+		// Most parts have no identifier, and parsing a large one takes seconds. An
+		// attribute name is always written in full, so a search for it is enough.
+		data := pkg.parts[name].data
+		if !bytes.Contains(data, []byte("paraId")) && !bytes.Contains(data, []byte("durableId")) {
+			continue
+		}
+		root, _, err := parseXMLSafe(j, data, maxNodes)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}

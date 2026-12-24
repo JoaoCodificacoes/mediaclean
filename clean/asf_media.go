@@ -255,6 +255,9 @@ func jpegZeroInPlace(j *job, p []byte) error {
 		case m == 0xDA:
 			i = jpegSkipScan(p, i+l)
 			continue
+		case m == 0xE0 && l > 2+jfifFields+2 && bytes.HasPrefix(p[i+2:], []byte("JFIF\x00")):
+			zeroBytes(p[i+2+jfifFields : i+l])
+			j.remove(KindThumbnail, "ASF Motion JPEG JFIF thumbnail (zeroed in place)", 1)
 		case m == 0xFE:
 			zeroBytes(p[i+2 : i+l])
 			j.remove(KindComment, "ASF Motion JPEG comment (zeroed in place)", 1)

@@ -21,6 +21,7 @@ run_quick() {
   test -z "$(gofmt -l .)" || { gofmt -l .; echo "gofmt: files need formatting"; exit 1; }
   go vet ./...
   go test -race -count=1 ./...
+  go test -count=1 -run '^TestAttacks$' ./clean
   run_gates
 }
 

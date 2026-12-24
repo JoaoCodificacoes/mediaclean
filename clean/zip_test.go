@@ -338,3 +338,38 @@ func hasKind(list []Finding, k Kind) bool {
 	_, ok := findKind(list, k)
 	return ok
 }
+
+// TestDeflateLevelOfManySmallParts checks that a normal archive gets the level that was
+// asked for, and that only small parts after the first slowParts get the fastest one.
+func TestDeflateLevelOfManySmallParts(t *testing.T) {
+	want := func(level int, plain []byte) []byte {
+		var b bytes.Buffer
+		w, err := flate.NewWriter(&b, level)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write(plain)
+		_ = w.Close()
+		return b.Bytes()
+	}
+	small := bytes.Repeat([]byte("abcdefg hijk abcd efghi "), 100)
+	large := bytes.Repeat(small, 3)
+	if bytes.Equal(want(flate.BestSpeed, small), want(flate.BestCompression, small)) {
+		t.Fatal("the levels give the same bytes, so this test checks nothing")
+	}
+	j := newJob(context.Background(), Options{}.withDefaults(), FormatZIP)
+	for _, c := range []struct {
+		packed int
+		plain  []byte
+		level  int
+	}{
+		{0, small, flate.BestCompression}, {slowParts - 1, small, flate.BestCompression},
+		{slowParts, small, flate.BestSpeed}, {slowParts, large, flate.BestCompression},
+	} {
+		j.shared.packed = c.packed
+		got, err := j.deflate(flate.BestCompression, c.plain)
+		if err != nil || !bytes.Equal(got, want(c.level, c.plain)) {
+			t.Errorf("part %d of %d bytes: not level %d (%v)", c.packed+1, len(c.plain), c.level, err)
+		}
+	}
+}

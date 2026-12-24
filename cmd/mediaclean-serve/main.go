@@ -13,11 +13,14 @@
 // Query parameters: hidden, values, drop_profile (1 or true), timeout_ms, and
 // the limits max_input, max_decompressed, max_entries, max_depth, max_pixels.
 // A client can lower a limit or the timeout, never raise it above the service
-// value. The service never writes files and never logs request bodies.
+// value. A file waits for a slot after its body has arrived. A request gets 503 when no slot
+// is free in time, or when the bodies in memory exceed -max-concurrent times -max-bytes.
+// The service never writes files and never logs request bodies.
 package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"io"
 	"log"
@@ -26,6 +29,7 @@ import (
 	"os/signal"
 	"runtime"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -38,6 +42,8 @@ type server struct {
 	timeout time.Duration
 	slots   chan struct{}
 	base    clean.Options
+	// held is the bytes of bodies and answers in memory now.
+	held atomic.Int64
 }
 
 func main() {
@@ -116,36 +122,82 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request, inspect bool) {
 	ctx, cancel := context.WithTimeout(r.Context(), s.budget(r))
 	defer cancel()
 
-	select {
-	case s.slots <- struct{}{}:
-		defer func() { <-s.slots }()
-	case <-ctx.Done():
-		http.Error(w, "busy", http.StatusServiceUnavailable)
-		return
-	}
-
-	// The slot is held while the body arrives, so the body must arrive within the
-	// request's time.
+	// The body must arrive within the request's time, or its bytes stay in memory.
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = http.NewResponseController(w).SetReadDeadline(deadline)
 	}
 	opts := s.options(r)
-	data, tooLarge, err := readBody(r, opts.MaxInputBytes)
-	if err != nil {
+	body := &countedBody{r: r.Body, s: s}
+	defer body.release()
+	data, tooLarge, err := readBody(body, opts.MaxInputBytes)
+	switch {
+	case errors.Is(err, errBusy):
+		http.Error(w, "busy", http.StatusServiceUnavailable)
+		return
+	case err != nil:
 		http.Error(w, "read failed", http.StatusBadRequest)
 		return
-	}
-	if tooLarge {
+	case tooLarge:
 		s.write(w, wire.Error(errLimit("input is larger than the service limit")))
 		return
 	}
-
-	res, err := safeClean(ctx, data, opts)
-	if err != nil {
-		s.write(w, wire.Error(err))
+	rec, ok := s.process(ctx, data, opts, inspect)
+	if !ok {
+		http.Error(w, "busy", http.StatusServiceUnavailable)
 		return
 	}
-	s.write(w, wire.Result(res, !inspect))
+	// From here the answer is in memory, until the client has read it, and not the body.
+	body.release()
+	body.add(int64(len(rec)))
+	s.write(w, rec)
+}
+
+// process cleans one file and returns its record. It returns false when no slot is free
+// before ctx is done. The slot is held only here: a client that sends or reads slowly must
+// not keep others waiting.
+func (s *server) process(ctx context.Context, data []byte, opts clean.Options, inspect bool) ([]byte, bool) {
+	select {
+	case s.slots <- struct{}{}:
+		defer func() { <-s.slots }()
+	case <-ctx.Done():
+		return nil, false
+	}
+	res, err := safeClean(ctx, data, opts)
+	if err != nil {
+		return wire.Error(err), true
+	}
+	return wire.Result(res, !inspect), true
+}
+
+// errBusy is returned while a body is read when the service holds too much already.
+var errBusy = errors.New("too many bytes in memory")
+
+// countedBody is a request body whose bytes are counted in server.held from the moment
+// they arrive. The limit is one body of the largest size for each slot. The declared
+// length is not used, so a client that only announces a large body takes nothing.
+type countedBody struct {
+	r io.Reader
+	s *server
+	n int64
+}
+
+func (b *countedBody) add(n int64) int64 {
+	b.n += n
+	return b.s.held.Add(n)
+}
+
+func (b *countedBody) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	if b.add(int64(n)) > int64(cap(b.s.slots))*b.s.base.MaxInputBytes {
+		return n, errBusy
+	}
+	return n, err
+}
+
+// release takes the bytes of this request out of the count.
+func (b *countedBody) release() {
+	b.s.held.Add(-b.n)
+	b.n = 0
 }
 
 // write sends a record. The status line follows the record's status, so a
@@ -226,8 +278,8 @@ func flag1(v string) bool { return v == "1" || v == "true" }
 
 // readBody reads at most limit bytes. A body over the limit is reported, not
 // read to the end.
-func readBody(r *http.Request, limit int64) ([]byte, bool, error) {
-	data, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+func readBody(r io.Reader, limit int64) ([]byte, bool, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil {
 		return nil, false, err
 	}

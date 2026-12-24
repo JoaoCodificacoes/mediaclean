@@ -330,7 +330,7 @@ func readSampleSizes(j *job, data []byte, tbl []isoBox) ([]uint64, error) {
 		}
 		uniform := be32(p, 4)
 		count := int(be32(p, 8))
-		if err := checkSampleCount(count); err != nil {
+		if err := checkSampleCount(j, count); err != nil {
 			return nil, err
 		}
 		if uniform == 0 && 12+4*count > len(p) {
@@ -362,11 +362,13 @@ const maxSamples = 1 << 23
 
 // checkSampleCount refuses a sample count above maxSamples. The per-entry table
 // bounds are checked by the callers, which know the entry width.
-func checkSampleCount(count int) error {
+func checkSampleCount(j *job, count int) error {
 	if count < 0 || count > maxSamples {
 		return fmt.Errorf("%w: sample count %d is too large", ErrLimit, count)
 	}
-	return nil
+	// A table of equal sizes is a few bytes in the file and eight bytes a sample here,
+	// and a file can have thousands of tracks.
+	return j.reuse(int64(8 * count))
 }
 
 // readStz2 reads the compact sample size table. Its field size is 4, 8 or 16
@@ -377,7 +379,7 @@ func readStz2(j *job, p []byte) ([]uint64, error) {
 	}
 	field := int(p[7])
 	count := int(be32(p, 8))
-	if err := checkSampleCount(count); err != nil {
+	if err := checkSampleCount(j, count); err != nil {
 		return nil, err
 	}
 	out := make([]uint64, count)

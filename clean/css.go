@@ -26,7 +26,7 @@ func cleanCSS(j *job, data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !detectCSS([]byte(out)) {
+	if !detectCSS(j, []byte(out)) {
 		// The output must still read back as a sheet. It does not when no rule is
 		// left, or when dropping the first rules leaves a '<' at the start.
 		return nil, fmt.Errorf("%w: what is left after cleaning is not a style sheet", ErrUnsupported)
@@ -38,8 +38,11 @@ func cleanCSS(j *job, data []byte) ([]byte, error) {
 // (lr nil) and on the CSS of an EPUB package (lr set: references must name a
 // member of the package). Every removal and kept reference is reported on j.
 func cssSheetFiltered(j *job, text string, lr *linkRules) (string, error) {
-	env := &cssEnv{allVars: true, standalone: true, pkg: lr}
+	env := &cssEnv{count: j.countCSS, allVars: true, standalone: true, pkg: lr}
 	out, err := cssSheetChecked(text, env)
+	if err := j.stopped(); err != nil {
+		return "", err
+	}
 	if errors.Is(err, errCSSDepth) {
 		return "", fmt.Errorf("%w: CSS nested more than %d levels", ErrLimit, cssMaxDepth)
 	}
@@ -64,7 +67,7 @@ func reportCSSEnv(j *job, env *cssEnv) {
 // first token is not '<'), at least one rule block, and a sheet that the CSS
 // parser accepts without error. Plain text that happens to contain braces is also
 // read as a sheet; the known limit is that such text is cleaned as CSS.
-func detectCSS(data []byte) bool {
+func detectCSS(j *job, data []byte) bool {
 	s := bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	if len(bytes.TrimSpace(s)) == 0 || !utf8.Valid(s) || startsWithMarkup(s) {
 		return false
@@ -72,7 +75,7 @@ func detectCSS(data []byte) bool {
 	if bytes.IndexByte(s, '{') < 0 || bytes.IndexByte(s, '}') < 0 {
 		return false
 	}
-	_, err := cssSheet(string(s), &cssEnv{allVars: true})
+	_, err := cssSheet(string(s), &cssEnv{count: j.countCSS, allVars: true})
 	// A sheet nested too deeply is still a sheet: cleanCSS refuses it by name.
 	return (err == nil || errors.Is(err, errCSSDepth)) && !strings.Contains(string(s), "\x00")
 }

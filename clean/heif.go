@@ -217,27 +217,38 @@ func planHEIF(m *heifMeta) (map[uint32]bool, error) {
 	if err := checkPrimary(m); err != nil {
 		return nil, err
 	}
+	// The references are indexed by the item that brings the other one in, and each kept
+	// item is looked at once, so a long chain of references takes linear time.
+	parts, aux := map[uint32][]uint32{}, map[uint32][]uint32{}
+	for _, r := range m.refs {
+		switch {
+		case r.typ == "dimg" || r.typ == "base" || r.typ == "prem":
+			parts[r.from] = append(parts[r.from], r.to...)
+		case r.typ == "auxl" && len(r.to) > 0:
+			aux[r.to[0]] = append(aux[r.to[0]], r.from)
+		}
+	}
 	keep := map[uint32]bool{m.primary: true}
-	for changed := true; changed; {
-		changed = false
-		for _, r := range m.refs {
-			switch {
-			case keep[r.from] && (r.typ == "dimg" || r.typ == "base" || r.typ == "prem"):
-				for _, to := range r.to {
-					if _, ok := m.byID[to]; !ok {
-						return nil, fmt.Errorf("%w: item %d refers to missing item %d", ErrMalformed, r.from, to)
-					}
-					if !keep[to] {
-						keep[to] = true
-						changed = true
-					}
-				}
-			case r.typ == "auxl" && !keep[r.from] && len(r.to) > 0 && keep[r.to[0]]:
-				it := m.byID[r.from]
-				if it != nil && kindOfHEIFItem(it.typ) != heifOther && isKeptAux(auxType(m, it)) {
-					keep[r.from] = true
-					changed = true
-				}
+	add := func(queue []uint32, id uint32) []uint32 {
+		if keep[id] {
+			return queue
+		}
+		keep[id] = true
+		return append(queue, id)
+	}
+	for queue := []uint32{m.primary}; len(queue) > 0; {
+		from := queue[0]
+		queue = queue[1:]
+		for _, to := range parts[from] {
+			if _, ok := m.byID[to]; !ok {
+				return nil, fmt.Errorf("%w: item %d refers to missing item %d", ErrMalformed, from, to)
+			}
+			queue = add(queue, to)
+		}
+		for _, id := range aux[from] {
+			it := m.byID[id]
+			if it != nil && kindOfHEIFItem(it.typ) != heifOther && isKeptAux(auxType(m, it)) {
+				queue = add(queue, id)
 			}
 		}
 	}
@@ -317,7 +328,7 @@ func reportDroppedItems(j *job, m *heifMeta, keep map[uint32]bool) {
 // itemData returns the bytes of an item: the extents of construction method 0
 // (file) or 1 (idat), concatenated. Other methods and external data references
 // are refused.
-func itemData(m *heifMeta, data []byte, it *heifItem) ([]byte, error) {
+func itemData(j *job, m *heifMeta, data []byte, it *heifItem) ([]byte, error) {
 	if !it.hasLoc {
 		return nil, fmt.Errorf("%w: item %d has no data location", ErrMalformed, it.id)
 	}
@@ -340,6 +351,10 @@ func itemData(m *heifMeta, data []byte, it *heifItem) ([]byte, error) {
 	for _, e := range it.extents {
 		if e.off > uint64(len(src)) || e.length > uint64(len(src))-e.off {
 			return nil, fmt.Errorf("%w: item %d extent runs past its source", ErrMalformed, it.id)
+		}
+		// Extents can all name the same bytes.
+		if err := j.reuse(int64(e.length)); err != nil {
+			return nil, err
 		}
 		out = append(out, src[e.off:e.off+e.length]...)
 	}
@@ -375,11 +390,17 @@ func hvcLenSize(m *heifMeta, it *heifItem) (int, error) {
 // no transform is added. Where a kept picture has irot/imir that disagree with
 // its Exif orientation, the disagreement is reported and the transforms stay.
 func analyzeExif(j *job, data []byte, m *heifMeta, keep map[uint32]bool) error {
+	described := map[uint32][]uint32{} // Exif item to the items it describes
+	for _, r := range m.refs {
+		if r.typ == "cdsc" {
+			described[r.from] = append(described[r.from], r.to...)
+		}
+	}
 	for _, it := range m.items {
 		if it.typ != "Exif" {
 			continue
 		}
-		payload, err := itemData(m, data, it)
+		payload, err := itemData(j, m, data, it)
 		if err != nil {
 			return err
 		}
@@ -408,17 +429,12 @@ func analyzeExif(j *job, data []byte, m *heifMeta, keep map[uint32]bool) error {
 		if !ok {
 			continue
 		}
-		for _, r := range m.refs {
-			if r.from != it.id || r.typ != "cdsc" {
+		for _, to := range described[it.id] {
+			if !keep[to] {
 				continue
 			}
-			for _, to := range r.to {
-				if !keep[to] {
-					continue
-				}
-				if err := checkExifOrientation(j, m, m.byID[to], want); err != nil {
-					return err
-				}
+			if err := checkExifOrientation(j, m, m.byID[to], want); err != nil {
+				return err
 			}
 		}
 	}
@@ -569,7 +585,7 @@ func writeHEIF(j *job, data []byte, ftyp []byte, m *heifMeta, keep map[uint32]bo
 	var total uint64
 	for _, id := range ids {
 		it := m.byID[id]
-		raw, err := itemData(m, data, it)
+		raw, err := itemData(j, m, data, it)
 		if err != nil {
 			return nil, err
 		}

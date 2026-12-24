@@ -247,6 +247,9 @@ func cssDeclarations(block string, env *cssEnv) ([]string, error) {
 		env.add(cssDrop{KindComment, "CSS comment"})
 	}
 	for _, piece := range cssSplitTop(s, ';') {
+		if err := env.step(); err != nil {
+			return nil, err
+		}
 		piece = cssTrim(piece)
 		if piece == "" {
 			continue
@@ -378,6 +381,10 @@ func cssOneDeclaration(piece string, env *cssEnv) (string, *cssDrop) {
 		}
 		return name + ":" + value, nil
 	}
+	if dn == "behavior" || dn == "-ms-behavior" || dn == "-moz-binding" {
+		// These old properties attach a script file to an element.
+		return "", &cssDrop{KindScript, "CSS property " + dn + " (it runs a script)"}
+	}
 	if strings.HasPrefix(dn, "-") && !env.standalone {
 		return "", &cssDrop{KindStructure, "vendor or editor CSS property " + dn}
 	}
@@ -431,6 +438,9 @@ func cssRules(s string, b *strings.Builder, env *cssEnv) error {
 		}
 		if i >= len(s) {
 			return nil
+		}
+		if err := env.step(); err != nil {
+			return err
 		}
 		if s[i] == '@' {
 			next, err := cssAtRule(s, i, b, env)
@@ -575,7 +585,7 @@ func cssSheetChecked(text string, env *cssEnv) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	second := &cssEnv{allVars: env.allVars, vars: env.vars, standalone: env.standalone, pkg: env.pkg}
+	second := &cssEnv{count: env.count, allVars: env.allVars, vars: env.vars, standalone: env.standalone, pkg: env.pkg}
 	again, err := cssSheet(out, second)
 	if err != nil || again != out || len(second.drops) > 0 {
 		return "", errCSSUnstable

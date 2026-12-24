@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"math"
 )
 
 var pngSignature = []byte("\x89PNG\r\n\x1a\n")
@@ -21,7 +22,7 @@ func cleanPNG(j *job, data []byte) ([]byte, error) {
 	out := make([]byte, 0, len(data))
 	out = append(out, pngSignature...)
 	pos := len(pngSignature)
-	sawHeader, sawData, sawEnd, exifDone := false, false, false, false
+	sawHeader, sawData, sawEnd, exifDone, iccDone := false, false, false, false, false
 	first := true
 	for !sawEnd {
 		if err := j.tick(); err != nil {
@@ -41,7 +42,9 @@ func cleanPNG(j *job, data []byte) ([]byte, error) {
 			if len(body) != 13 {
 				return nil, fmt.Errorf("%w: bad IHDR length", ErrMalformed)
 			}
-			if int64(be32(body, 0))*int64(be32(body, 4)) > j.opts.MaxPixels {
+			// The standard allows sides up to 2^31-1. Larger ones would also wrap the product.
+			if be32(body, 0) > math.MaxInt32 || be32(body, 4) > math.MaxInt32 ||
+				int64(be32(body, 0))*int64(be32(body, 4)) > j.opts.MaxPixels {
 				return nil, fmt.Errorf("%w: PNG has more than %d pixels", ErrLimit, j.opts.MaxPixels)
 			}
 			sawHeader = true
@@ -77,6 +80,12 @@ func cleanPNG(j *job, data []byte) ([]byte, error) {
 				j.remove(KindColorProfile, "iCCP colour profile (dropped by option)", 1)
 				continue
 			}
+			if iccDone {
+				// The standard allows one profile, and readers use the first.
+				j.remove(KindColorProfile, "second iCCP colour profile", 1)
+				continue
+			}
+			iccDone = true
 			scrubbed, ok := scrubPNGProfile(j, body)
 			if !ok {
 				j.remove(KindColorProfile, "iCCP colour profile could not be parsed (dropped)", 1)

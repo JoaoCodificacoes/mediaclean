@@ -166,7 +166,7 @@ final class InProcessMediaClean implements MediaClean {
             Thread.currentThread().interrupt();
             return new MediaCleanException("the calling thread was interrupted; the work was stopped", e);
         }
-        if (slot.session != null && slot.session.pages() >= engine.maxPages() - 64) {
+        if (e instanceof Wasi.OutOfMemoryCap || slot.session != null && slot.session.pages() >= engine.maxPages() - 64) {
             return new LimitExceededException("the cleaner ran out of its memory cap of " + maxInstanceBytes + " bytes", e);
         }
         return new MediaCleanException("the cleaner failed inside the module", e);

@@ -23,11 +23,21 @@ type cssEnv struct {
 	// when it names a member of that package (see standaloneRefOK). Nil for a
 	// sheet that is a file of its own.
 	pkg *linkRules
+	// count, when set, is called for each rule and declaration. Its error ends the work.
+	count func() error
 	// drops and keeps are the findings for the report.
 	drops []cssDrop
 	keeps []string
 	// depth is how many at-rules cssRules is inside.
 	depth int
+}
+
+// step counts one rule or declaration.
+func (e *cssEnv) step() error {
+	if e.count == nil {
+		return nil
+	}
+	return e.count()
 }
 
 func (e *cssEnv) add(d cssDrop) { e.drops = append(e.drops, d) }

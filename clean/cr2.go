@@ -239,12 +239,12 @@ func (c *cr2Cleaner) ifd(off, idx int) (int, error) {
 	if err := c.images(ents, where); err != nil {
 		return 0, err
 	}
+	vals := make(map[int]uint32, len(ents))
+	for _, e := range ents {
+		vals[e.pos] = e.val
+	}
 	for i := range keep {
-		for _, e := range ents {
-			if e.pos == keep[i].pos {
-				keep[i].val = e.val // strip and JPEG counts may have been rewritten
-			}
-		}
+		keep[i].val = vals[keep[i].pos] // strip and JPEG counts may have been rewritten
 	}
 	for _, e := range keep {
 		if e.tag == cr2TagMakerNote {
@@ -429,6 +429,10 @@ func (c *cr2Cleaner) jpegSpan(ents []cr2Entry, off cr2Entry, where string) error
 	var cntTag uint16 = cr2TagStripCount
 	if off.tag == cr2TagJPEGOff {
 		cntTag = cr2TagJPEGLen
+	}
+	// The table is searched again for each JPEG that its entries name.
+	if err := c.j.reuse(int64(12 * len(ents))); err != nil {
+		return err
 	}
 	var cnt *cr2Entry
 	for i := range ents {

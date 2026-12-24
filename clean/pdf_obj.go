@@ -3,6 +3,7 @@ package clean
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strconv"
 )
 
@@ -46,8 +47,14 @@ type pdfRef struct {
 // deterministic and a second clean of the output produces the same bytes.
 type pdfDict struct {
 	keys []pdfName
-	vals map[pdfName]pdfObj
+	vals []pdfObj // the value of each key
+	// index finds a key in a dictionary of more than pdfDictLinear keys. Most have a few
+	// keys, and a file can hold millions of dictionaries: a map for each takes gigabytes.
+	index map[pdfName]int
 }
+
+// pdfDictLinear is the number of keys up to which a dictionary is searched in order.
+const pdfDictLinear = 16
 
 // pdfStream is a stream: its dictionary and the encoded bytes between the
 // stream keyword and endstream (the Length entry is resolved, not trusted).
@@ -56,8 +63,17 @@ type pdfStream struct {
 	raw  []byte
 }
 
-func newPDFDict() *pdfDict {
-	return &pdfDict{vals: map[pdfName]pdfObj{}}
+func newPDFDict() *pdfDict { return &pdfDict{} }
+
+// find returns the position of key k, or -1.
+func (d *pdfDict) find(k pdfName) int {
+	if d.index != nil {
+		if i, ok := d.index[k]; ok {
+			return i
+		}
+		return -1
+	}
+	return slices.Index(d.keys, k)
 }
 
 // get returns the value of key and whether it is present.
@@ -65,29 +81,45 @@ func (d *pdfDict) get(k pdfName) (pdfObj, bool) {
 	if d == nil {
 		return nil, false
 	}
-	v, ok := d.vals[k]
-	return v, ok
+	if i := d.find(k); i >= 0 {
+		return d.vals[i], true
+	}
+	return nil, false
 }
 
 // set stores v under k, keeping the key's position when it already exists.
 func (d *pdfDict) set(k pdfName, v pdfObj) {
-	if _, ok := d.vals[k]; !ok {
-		d.keys = append(d.keys, k)
+	if i := d.find(k); i >= 0 {
+		d.vals[i] = v
+		return
 	}
-	d.vals[k] = v
+	d.keys = append(d.keys, k)
+	d.vals = append(d.vals, v)
+	if d.index != nil {
+		d.index[k] = len(d.keys) - 1
+	} else if len(d.keys) > pdfDictLinear {
+		d.reindex()
+	}
+}
+
+// reindex builds index from the keys.
+func (d *pdfDict) reindex() {
+	d.index = make(map[pdfName]int, len(d.keys))
+	for i, k := range d.keys {
+		d.index[k] = i
+	}
 }
 
 // del removes key k.
 func (d *pdfDict) del(k pdfName) {
-	if _, ok := d.vals[k]; !ok {
+	i := d.find(k)
+	if i < 0 {
 		return
 	}
-	delete(d.vals, k)
-	for i, key := range d.keys {
-		if key == k {
-			d.keys = append(d.keys[:i], d.keys[i+1:]...)
-			break
-		}
+	d.keys = slices.Delete(d.keys, i, i+1)
+	d.vals = slices.Delete(d.vals, i, i+1)
+	if d.index != nil {
+		d.reindex()
 	}
 }
 

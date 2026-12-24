@@ -822,7 +822,14 @@ func psdZipEnd(j *job, b []byte, h psdHeader) (int, error) {
 	if _, err := io.CopyN(io.Discard, zr, int64(total)); err != nil {
 		return 0, fmt.Errorf("%w: merged image ZIP stream is shorter than the image", ErrMalformed)
 	}
-	if _, err := io.Copy(io.Discard, zr); err != nil {
+	// What follows the image in the stream is charged too, or a few megabytes of zeros
+	// keep the decoder busy for minutes.
+	left := j.opts.MaxDecompressedBytes - j.shared.decompressed
+	n, err := io.CopyN(io.Discard, zr, left+1)
+	if err := j.addDecompressed(n); err != nil {
+		return 0, err
+	}
+	if err != io.EOF {
 		return 0, fmt.Errorf("%w: merged image ZIP stream does not end cleanly", ErrMalformed)
 	}
 	return len(b) - br.Len(), nil

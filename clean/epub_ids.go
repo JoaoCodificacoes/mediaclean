@@ -80,7 +80,7 @@ func epubCollectIDs(j *job, mem []zipMember, role map[string]string, pkg *xnode)
 		}
 		// The collector reads each member once more than the cleaning pass does, on a
 		// job of its own, so the decompression limit counts the archive only once.
-		scratch := newJob(j.ctx, j.opts, j.format)
+		scratch := j.trial()
 		plain, err := epubInflate(scratch, m)
 		if err != nil || plain == nil {
 			continue
