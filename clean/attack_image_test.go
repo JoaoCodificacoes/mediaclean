@@ -388,7 +388,11 @@ func jxlManyBoxes(n int) []byte {
 
 func imageAttacks() []attack {
 	return []attack{
+		{name: "tiff-shared-value", n: 2000, build: tiffSharedValue},
+		{name: "tiff-shared-strips", n: 6000, build: tiffSharedStrips},
+		{name: "tiff-overlapping-ifds", n: 20000, build: tiffOverlappingIFDs},
 		{name: "tiff-many-pages", n: 20000, build: tiffManyPages},
+		{name: "tiff-jpeg-strips", n: 20000, build: tiffJPEGStrips},
 		{name: "tiff-huge-picture", build: tiffHugePicture},
 		{name: "tiff-huge-counts", build: tiffHugeCounts, refuse: ErrMalformed},
 		{name: "tiff-loop", build: tiffLoop, refuse: ErrMalformed},

@@ -326,6 +326,10 @@ func (p *tiffParser) readIFD(off int) ([]tiffRaw, uint64, error) {
 	if off > len(p.b)-tableLen {
 		return nil, 0, fmt.Errorf("%w: IFD runs past the end of the file", ErrMalformed)
 	}
+	// IFDs can overlap, so the same entries can be read once for each IFD.
+	if err := p.j.reuse(int64(tableLen)); err != nil {
+		return nil, 0, err
+	}
 	ents := make([]tiffRaw, 0, n)
 	for i := 0; i < int(n); i++ {
 		e := off + cs + i*es
@@ -354,6 +358,10 @@ func (p *tiffParser) readIFD(off int) ([]tiffRaw, uint64, error) {
 			voff := p.readOff(vf)
 			if voff > uint64(len(p.b)) || uint64(total) > uint64(len(p.b))-voff {
 				return nil, 0, fmt.Errorf("%w: value of entry %d runs past the end of the file", ErrMalformed, tag)
+			}
+			// Entries can all name the same value, which is read and written once for each.
+			if err := p.j.reuse(int64(total)); err != nil {
+				return nil, 0, err
 			}
 			val = p.b[voff : voff+uint64(total)]
 			p.coverPadded(int(voff), total)
@@ -468,6 +476,10 @@ func (p *tiffParser) parsePriv(n *tiffIFD, ptr tiffRaw, depth int) error {
 func (p *tiffParser) checkStrips(n *tiffIFD) error {
 	offs, counts, err := p.stripRefs(n)
 	if err != nil {
+		return err
+	}
+	// Pages can share one table, and each of its strips is then checked and written again.
+	if err := p.j.reuse(int64(8 * len(offs))); err != nil {
 		return err
 	}
 	for i := range offs {
@@ -899,6 +911,12 @@ func (r *tiffRebuild) imageData(n *tiffIFD, out *tiffOut, compression uint64, ti
 				size = want
 			}
 		}
+		if idx, ok := r.blobIdx[[2]uint64{offs[i], size}]; ok {
+			// Written already, for another strip or page that names the same bytes.
+			offIdx = append(offIdx, idx)
+			cntIdx = append(cntIdx, idx)
+			continue
+		}
 		data := r.data[offs[i] : offs[i]+size]
 		if compression == 7 {
 			cleaned, err := cleanJPEG(r.j, data)
@@ -926,14 +944,11 @@ func (r *tiffRebuild) imageData(n *tiffIFD, out *tiffOut, compression uint64, ti
 	return nil
 }
 
-// blob returns the index of the output data for one range, adding it once. The
+// blob adds the output data for a range that is not written yet and returns its index. The
 // data copied in total may not exceed the input size: a file that makes many
 // overlapping references to its data would otherwise grow without bound.
 func (r *tiffRebuild) blob(off, size uint64, data []byte) (int, error) {
 	key := [2]uint64{off, size}
-	if i, ok := r.blobIdx[key]; ok {
-		return i, nil
-	}
 	r.copied += len(data)
 	if r.copied > len(r.data) {
 		return 0, fmt.Errorf("%w: image data is referenced more than once beyond the size of the file", ErrLimit)
