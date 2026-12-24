@@ -242,6 +242,8 @@ func wordSet(s string) map[string]bool {
 type vocabCheck struct {
 	known bool
 	attrs map[string]bool
+	// shared holds the attributes every element of the namespace may have.
+	shared map[string]bool
 }
 
 // vocabFor returns the check for one element of a document of the given kind.
@@ -250,14 +252,7 @@ func vocabFor(kind vocabKind, e *xnode) vocabCheck {
 	case vocabXHTML:
 		switch e.ns {
 		case nsXHTML:
-			attrs := map[string]bool{}
-			for a := range htmlGlobal {
-				attrs[a] = true
-			}
-			for a := range htmlAttrSets[e.local] {
-				attrs[a] = true
-			}
-			return vocabCheck{known: htmlKnown[e.local], attrs: attrs}
+			return vocabCheck{known: htmlKnown[e.local], attrs: htmlAttrSets[e.local], shared: htmlGlobal}
 		case nsSVG:
 			return vocabCheck{known: svgKnown[e.local], attrs: svgAttrSet}
 		}
@@ -332,7 +327,7 @@ func vocabWalk(j *job, name string, n *xnode, kind vocabKind, st *vocabStats) {
 			}
 			continue
 		}
-		if c.attrs != nil {
+		if c.attrs != nil || c.shared != nil {
 			vocabAttrs(k, c, st)
 		}
 		vocabWalk(j, name, k, kind, st)
@@ -351,7 +346,7 @@ func vocabAttrs(e *xnode, c vocabCheck, st *vocabStats) {
 			out = append(out, a)
 			continue
 		}
-		keep := c.attrs[a.local]
+		keep := c.attrs[a.local] || c.shared[a.local]
 		if !keep && strings.HasPrefix(a.local, "aria-") && ariaSet[a.local] {
 			keep = true
 		}
