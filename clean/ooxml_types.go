@@ -272,7 +272,12 @@ func ooxTypeOK(t ooxType, value string) bool {
 		return ooxNumListOK(value) || ooxCoordOK(value)
 	case tyScheme:
 		return value == "Office"
-	case tyStyleRef, tyGuide:
+	case tyStyleRef:
+		// A style id is any text (ST_String). Whether it names a style of the
+		// package is decided by attrValue against the style map, so the id needs
+		// no grammar here: an id such as "1Dash" or "2" is a valid reference.
+		return value != ""
+	case tyGuide:
 		return ooxXMLNameOK(value)
 	case tyGUID:
 		return ooxGUIDish(value)

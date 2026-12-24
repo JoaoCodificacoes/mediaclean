@@ -257,6 +257,7 @@ Message Header
 No List
 No Spacing
 Normal
+Normal (Web)
 Normal Indent
 Normal Table
 Note Heading

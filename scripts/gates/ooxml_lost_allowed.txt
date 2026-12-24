@@ -44,14 +44,9 @@ fileVersion@lastEdited
 fileVersion@lowestEdited
 fileVersion@rupBuild
 hyperlink@id
-imagedata@croptop
 imagedata@href
 ins@date
 instrText
-lsdException@locked
-lsdException@name
-lsdException@semiHidden
-lsdException@unhideWhenUsed
 modId@val
 name@val
 next@val
@@ -86,7 +81,6 @@ singleXmlCell@connectionId
 singleXmlCell@id
 singleXmlCell@r
 style@val
-styleLink@val
 table@tableType
 themeFamily@id
 themeFamily@name

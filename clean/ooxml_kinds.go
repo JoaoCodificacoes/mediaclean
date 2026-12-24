@@ -55,6 +55,11 @@ func ooxNumberOK(s string) bool {
 	case "NaN", "INF", "-INF":
 		return true
 	}
+	// VML writes a fixed-point number with the suffix f (a crop of -65520f, for
+	// example); the number before the suffix is an ordinary decimal.
+	if strings.HasSuffix(s, "f") {
+		return ooxDecimalOK(strings.TrimSuffix(s, "f"))
+	}
 	return ooxDecimalOK(s)
 }
 

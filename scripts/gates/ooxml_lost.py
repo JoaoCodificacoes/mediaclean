@@ -67,19 +67,55 @@ def scan(path, cli):
                 continue
             if n.startswith(("docProps", "[")):
                 continue
-            try:
-                before, after = counts(zi.read(n)), counts(zo.read(n))
-            except ET.ParseError:
-                continue
-            for k, v in before.items():
-                if after[k] < v:
-                    lost[k] += v - after[k]
+            lost.update(part_losses(zi.read(n), zo.read(n)))
+    return lost
+
+
+def part_losses(before_xml, after_xml):
+    """Keys whose count fell from the input part to the output part."""
+    lost = collections.Counter()
+    try:
+        before, after = counts(before_xml), counts(after_xml)
+    except ET.ParseError:
+        return lost
+    for k, v in before.items():
+        if after[k] < v:
+            lost[k] += v - after[k]
     return lost
 
 
 def allowed():
     with open(ALLOWED, encoding="utf-8") as f:
         return {ln.strip() for ln in f if ln.strip() and not ln.startswith("#")}
+
+
+def decide(total, allow):
+    """The keys lost that the allowed list does not name."""
+    return sorted(k for k in total if k not in allow)
+
+
+def selftest():
+    """The comparison with no corpus: a lost attribute and a lost text are found, an allowed key passes."""
+    bad = []
+    lost = part_losses(b'<a x="1"><b>text</b></a>', b'<a><b>text</b></a>')
+    if lost != collections.Counter({"a@x": 1}):
+        bad.append("a dropped attribute is not found: %r" % dict(lost))
+    lost = part_losses(b'<a><b>text</b></a>', b'<a><b></b></a>')
+    if lost != collections.Counter({"b": 1}):
+        bad.append("a dropped text is not found: %r" % dict(lost))
+    if part_losses(b'<a x="1"/>', b'<a x="2"/>') != collections.Counter():
+        bad.append("a renamed value is counted as a loss")
+    if part_losses(b'<a x="1"/>', b'<<bad') != collections.Counter():
+        bad.append("an unparsable output part is counted as a loss")
+    if decide(collections.Counter({"a@x": 1}), set()) != ["a@x"]:
+        bad.append("a loss not in the allowed list passes")
+    if decide(collections.Counter({"a@x": 1}), {"a@x"}) != []:
+        bad.append("an allowed loss fails")
+    for b in bad:
+        print("FAIL selftest: " + b)
+    if not bad:
+        print("PASS selftest: ooxml_lost compares parts and enforces the allowed list")
+    return 1 if bad else 0
 
 
 def run(corpus, cli):
@@ -97,7 +133,7 @@ def run(corpus, cli):
             else:
                 total.update(res)
     ok = allowed()
-    new = {k: v for k, v in total.items() if k not in ok}
+    new = {k: total[k] for k in decide(total, ok)}
     print("ooxml_lost: %d files, %d refused, %d lost keys, %d allowed, %d new" % (len(files), refused, len(total), len(total) - len(new), len(new)))
     for k in sorted(new):
         print("  NEW LOSS %s %d" % (k, new[k]))
@@ -108,6 +144,8 @@ def run(corpus, cli):
 def main(argv):
     if len(argv) == 4 and argv[1] == "run":
         return run(argv[2], argv[3])
+    if len(argv) == 2 and argv[1] == "--selftest":
+        return selftest()
     print(__doc__)
     return 2
 

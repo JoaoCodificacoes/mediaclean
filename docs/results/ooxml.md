@@ -427,10 +427,18 @@ Every element text and attribute value of the XML parts that the input holds and
 
 | | Before | Now |
 |---|---|---|
-| Keys with a loss | 168 | 109 |
-| Values lost | 372,068 | 316,992 |
+| Keys with a loss | 168 | 103 |
+| Values lost | 372,068 | 316,935 |
 
-Every key that is still lost is listed in `scripts/gates/ooxml_lost_allowed.txt`, and the gate fails on any other key. The table below gives every key of either build: 43 keys that were lost before and are kept now, with the rule that keeps them; 109 keys that are still removed, with the reason; and 42 schema keys that went away because the XML mapping part is removed.
+Every key that is still lost is listed in `scripts/gates/ooxml_lost_allowed.txt`, and the gate fails on any other key. The table below gives every key of either build: 46 keys that were lost before and are kept now, with the rule that keeps them, and 145 keys that are removed or are part of a removed mapping, with the reason. Each reason was checked against the corpus: a reason that says a reference is dangling or that a name is not used was counted over all 398 files, and each count is in its row.
+
+Kept text, by design: a number format code (`c:formatCode`, `numFmt/formatCode`) is kept as text because it sets how numbers are shown, and a placeholder text (`dgm:prSet/phldrT`) is kept as text because the reader shows it until the placeholder is replaced. A planted word in either survives a clean, and that is intended. The hidden text under `w:vanish` is kept for the same reason: it is content the document holds, and the option that removes hidden content is separate.
+
+Style references: a style id is any text, so an id such as `1Dash` or `2` is a valid reference. The output name comes only from the style map of the package, never from the id text. Counted over the corpus, every reference whose id is defined in its file is kept, with one exception below. Five references are dangling in the input (no style of that id in the file): `pStyle` and `next` to `Foobar`, `rStyle` to `Default Paragraph Font`, `basedOn` to `TableNormal`, and one `basedOn` to `Base` in a part that is not `styles.xml`. The first four are removed. The `Base` reference is kept because `Base` is also a name in the token list the cleaner keeps for references, so a dangling reference survives in one file. It names no content and no path.
+
+Shape types: a VML shape type reference is renamed per part, because the cleaner renames each part's shape types in that part. A reference whose type sits in another part of the file is removed: one such reference in one corpus file (`shape@type`). A second file has eleven such references, but the cleaner refuses it for an unrelated reason (an embedded OLE object part), so they are not cleaned.
+
+Protection: the protection password hash and salt are removed. The protection setting stays, so the document keeps its protection flag, and after cleaning the protection has no password.
 
 The main changes in this round:
 
@@ -438,6 +446,7 @@ The main changes in this round:
 - An element whose required name is not kept is removed with its name: a latent style exception, a compatibility setting, a smart tag type. A smart tag with no usable name is unwrapped and its runs stay.
 - A namespace declaration of a namespace the cleaner does not know is removed. An `mc:Choice` that requires such a namespace is replaced by its Fallback, and `mc:Ignorable` keeps only prefixes that are declared for known namespaces.
 - The XML mapping part of a workbook (`xl/xmlMaps.xml`) is removed with the cell and column bindings that point to it, and a table bound to it becomes a plain table. Before, the part was kept with its schema text removed, which left `Map` and `Schema` elements without their required attributes.
+- A style reference whose id starts with a digit is kept. Before this round its value was refused, which dropped four numbering links in one file.
 
 Links: a hyperlink to a local file or a UNC path is removed, and its text stays. The target names the author's machine. Web and mail links are kept. An external image is removed, because it would load from a remote server when the file opens.
 
@@ -462,7 +471,7 @@ Compression: a part larger than 1 MiB is deflated at the default level, not the 
 | `attrName` | 8 in 8 files | - | kept | animated property name kept when it has the form of a property (lowercase start, letters, dots, underscores) |
 | `Base@name` | 273 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
 | `Base@namespace` | 225 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
-| `basedOn@val` | 1 in 1 files | 1 in 1 files | removed | reference to a style the package does not define removed |
+| `basedOn@val` | 1 in 1 files | 1 in 1 files | removed | reference to a style id the package does not define (a dangling reference in the input); removed |
 | `brkBinSub@val` | 217 in 217 files | - | kept | math line-break rule kept from its list (--, -+, +-) |
 | `cat@type` | 11 in 9 files | - | kept | SmartArt category kept by its form (lowercase word, then digits) |
 | `charset@characterSet` | 32 in 8 files | - | kept | character set name kept by its form (lowercase, digits, hyphens) |
@@ -497,8 +506,8 @@ Compression: a part larger than 1 MiB is deflated at the default level, not the 
 | `div@style` | 147 in 15 files | 147 in 15 files | removed | markup outside the OOXML and VML namespaces removed (HTML text of a comment box) |
 | `document@PreserveAttributes` | 1 in 1 files | 1 in 1 files | removed | Mac Office attribute list removed |
 | `documentation` | 5284 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
-| `documentProtection@hash` | 2 in 2 files | 2 in 2 files | removed | protection password hash and salt removed (the protection setting stays) |
-| `documentProtection@salt` | 2 in 2 files | 2 in 2 files | removed | protection password hash and salt removed (the protection setting stays) |
+| `documentProtection@hash` | 2 in 2 files | 2 in 2 files | removed | protection password hash and salt removed; the protection setting stays and has no password after cleaning |
+| `documentProtection@salt` | 2 in 2 files | 2 in 2 files | removed | protection password hash and salt removed; the protection setting stays and has no password after cleaning |
 | `docVar@name` | 2 in 1 files | 2 in 1 files | removed | document variables removed |
 | `docVar@val` | 2 in 1 files | 2 in 1 files | removed | document variables removed |
 | `element@abstract` | 40 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
@@ -530,24 +539,21 @@ Compression: a part larger than 1 MiB is deflated at the default level, not the 
 | `hlinkClick@action` | 1 in 1 files | - | kept | hyperlink action kept by its ppaction form |
 | `hyperlink@id` | 90 in 7 files | 90 in 7 files | removed | hyperlink to a local file or path removed (it names the author's machine); the link text stays |
 | `hyperlink@tgtFrame` | 16 in 4 files | - | kept | target frame keyword kept from its list |
-| `imagedata@croptop` | 1 in 1 files | 1 in 1 files | removed | crop value that is not a number removed |
+| `imagedata@croptop` | 1 in 1 files | - | kept | crop value in VML fixed-point form (a number and the suffix f) kept as a number |
 | `imagedata@href` | 136 in 2 files | 136 in 2 files | removed | external image relationship removed: it would load from a remote server when the file opens |
 | `import@namespace` | 190 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
 | `import@schemaLocation` | 190 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
 | `ins@date` | 205 in 8 files | 205 in 8 files | removed | revision dates removed with the revision history |
 | `instrText` | 1 in 1 files | 1 in 1 files | removed | field instruction naming a local file removed (the result text stays) |
 | `layoutDef@uniqueId` | 1 in 1 files | - | kept | SmartArt definition identifier kept (Office 2005 or 2008 form) |
-| `lsdException@locked` | - | 4 in 4 files | removed | latent style exception removed: its name is not one the corpus uses (the name is required) |
-| `lsdException@name` | 37250 in 255 files | 17 in 17 files | removed | latent style exception removed: its name is not one the corpus uses (the name is required) |
-| `lsdException@semiHidden` | - | 12 in 12 files | removed | latent style exception removed: its name is not one the corpus uses (the name is required) |
-| `lsdException@unhideWhenUsed` | - | 17 in 17 files | removed | latent style exception removed: its name is not one the corpus uses (the name is required) |
+| `lsdException@name` | 37250 in 255 files | - | kept | latent style name kept: every name the corpus uses is in the list (Normal (Web), used in 17 files, was missing and is added) |
 | `Map@Name` | 6 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
 | `Map@RootElement` | 6 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
 | `Map@SchemaID` | 6 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
 | `MapInfo@SelectionNamespaces` | 6 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
 | `modId@val` | 79 in 71 files | 79 in 71 files | removed | creation and revision identifiers removed |
 | `name@val` | 1305 in 13 files | 1305 in 13 files | removed | form field name removed (user data, see the form field rule) |
-| `next@val` | 1 in 1 files | 1 in 1 files | removed | reference to a style the package does not define removed |
+| `next@val` | 1 in 1 files | 1 in 1 files | removed | reference to a style id the package does not define (a dangling reference in the input); removed |
 | `numberingChange@date` | 115 in 3 files | 115 in 3 files | removed | revision dates removed with the revision history |
 | `numberingChange@original` | 115 in 3 files | 115 in 3 files | removed | original numbering of a tracked change removed (revision history) |
 | `oval@strokecolor` | 2 in 1 files | - | kept | colour kept with its tint (a hex colour in brackets) |
@@ -573,7 +579,7 @@ Compression: a part larger than 1 MiB is deflated at the default level, not the 
 | `prSet@presStyleLbl` | 23 in 3 files | - | kept | SmartArt style label kept by its form (letters and digits, a lowercase letter) |
 | `prSet@qsCatId` | 3 in 3 files | - | kept | SmartArt category kept by its form (lowercase word, then digits) |
 | `prSet@qsTypeId` | 3 in 3 files | - | kept | SmartArt definition identifier kept (Office 2005 or 2008 form) |
-| `pStyle@val` | 5 in 2 files | 5 in 2 files | removed | reference to a style the package does not define removed |
+| `pStyle@val` | 5 in 2 files | 1 in 1 files | removed | reference to a style id the package does not define (a dangling reference in the input); removed |
 | `r@rsidDel` | 109 in 11 files | 109 in 11 files | removed | revision id (rsid) removed |
 | `r@rsidR` | 27962 in 210 files | 27962 in 210 files | removed | revision id (rsid) removed |
 | `r@rsidRPr` | 65258 in 210 files | 65258 in 210 files | removed | revision id (rsid) removed |
@@ -586,7 +592,7 @@ Compression: a part larger than 1 MiB is deflated at the default level, not the 
 | `rPrChange@date` | 4 in 2 files | 4 in 2 files | removed | revision dates removed with the revision history |
 | `rsid@val` | 25007 in 216 files | 25007 in 216 files | removed | revision id (rsid) removed |
 | `rsidRoot@val` | 216 in 216 files | 216 in 216 files | removed | revision id (rsid) removed |
-| `rStyle@val` | 1 in 1 files | 1 in 1 files | removed | reference to a style the package does not define removed |
+| `rStyle@val` | 1 in 1 files | 1 in 1 files | removed | reference to a style id the package does not define (a dangling reference in the input); removed |
 | `rule@fact` | 13 in 3 files | - | kept | SmartArt rule number kept (a decimal or NaN) |
 | `rule@max` | 13 in 3 files | - | kept | SmartArt rule number kept (a decimal or NaN) |
 | `rule@val` | 4 in 2 files | - | kept | SmartArt rule number kept (a decimal, NaN or INF) |
@@ -603,7 +609,7 @@ Compression: a part larger than 1 MiB is deflated at the default level, not the 
 | `shadow@color` | 2 in 1 files | - | kept | colour kept with its tint (a hex colour in brackets) |
 | `shape@fillcolor` | 141 in 8 files | - | kept | three-digit hex colour kept |
 | `shape@href` | 14 in 2 files | 14 in 2 files | removed | external link on a VML shape removed (remote address) |
-| `shape@type` | 1 in 1 files | 1 in 1 files | removed | reference to a shape type the part does not define removed |
+| `shape@type` | 1 in 1 files | 1 in 1 files | removed | reference to a shape type the same part does not define removed; the type is in another part of the file, and VML shape types are renamed per part |
 | `shapetype@path` | 19 in 18 files | - | kept | VML path kept (formula references allowed) |
 | `sheetPr@codeName` | 15 in 15 files | 15 in 15 files | removed | VBA code name removed (the output has no macros) |
 | `simpleType@name` | 127 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
@@ -613,15 +619,15 @@ Compression: a part larger than 1 MiB is deflated at the default level, not the 
 | `smartTag@element` | 977 in 55 files | - | kept | smart tag name kept by its form (letters, digits and hyphens) |
 | `smartTagType@name` | 191 in 55 files | - | kept | smart tag type name kept by its form (letters, digits and hyphens) |
 | `style@val` | 65 in 65 files | 65 in 65 files | removed | chart style in an mc:Choice for an unknown namespace removed (the Fallback keeps its value) |
-| `styleLink@val` | 2 in 2 files | 2 in 2 files | removed | reference to a style the package does not define removed |
+| `styleLink@val` | 2 in 2 files | - | kept | style reference with an id that starts with a digit kept and renamed to the output name |
 | `table@tableType` | - | 49 in 49 files | removed | XML table made a plain table (its mapping is removed) |
 | `tableStyleId` | 19 in 18 files | - | kept | table style reference kept: a built-in style or one defined in a tableStyles part |
 | `TextHAlign` | 8 in 8 files | - | kept | comment box alignment word kept (Left, Center, Right, Justify, Distribute) |
-| `textpath@style` | 6 in 6 files | - | kept | quoted font name kept in the CSS of a VML text path |
+| `textpath@style` | 6 in 6 files | - | kept | quoted font family kept in the CSS of a VML text path |
 | `TextVAlign` | 8 in 8 files | - | kept | comment box alignment word kept (Top, Center, Bottom, Justify, Distribute) |
-| `themeFamily@id` | 8 in 8 files | 8 in 8 files | removed | theme name and identifiers removed (metadata) |
-| `themeFamily@name` | 8 in 8 files | 8 in 8 files | removed | theme name and identifiers removed (metadata) |
-| `themeFamily@vid` | 8 in 8 files | 8 in 8 files | removed | theme name and identifiers removed (metadata) |
+| `themeFamily@id` | 8 in 8 files | 8 in 8 files | removed | theme family name and identifiers removed (metadata) |
+| `themeFamily@name` | 8 in 8 files | 8 in 8 files | removed | theme family name and identifiers removed (metadata) |
+| `themeFamily@vid` | 8 in 8 files | 8 in 8 files | removed | theme family name and identifiers removed (metadata) |
 | `tr@rsidR` | 4272 in 96 files | 4272 in 96 files | removed | revision id (rsid) removed |
 | `tr@rsidRPr` | 3285 in 53 files | 3285 in 53 files | removed | revision id (rsid) removed |
 | `tr@rsidTr` | 2967 in 76 files | 2967 in 76 files | removed | revision id (rsid) removed |
