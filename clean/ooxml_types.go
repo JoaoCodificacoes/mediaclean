@@ -40,6 +40,17 @@ const (
 	tyEnum                      // enumeration in the table ooxEnumList; replaced by its default
 	tyCSS                       // CSS declaration list of a VML shape
 	tyDecimal                   // decimal number, such as a tint
+	tyFieldType                 // DrawingML field type: lowercase word, then digits
+	tyNumber                    // decimal number or NaN (SmartArt rules)
+	tyAnim                      // animated property name such as style.visibility
+	tyCompat                    // compatibility setting name from the name list
+	tyLatent                    // latent style name from the name list
+	tyLayout                    // SmartArt presentation name
+	tyHandle                    // VML coordinate, handle or formula list
+	tyTableStyle                // table style GUID: built-in or defined in the package
+	tyAction                    // hyperlink action: a ppaction:// address
+	tyCharset                   // character set or encoding name, such as windows-1252
+	tyFormText                  // text input format of a form field: a fixed list of four
 )
 
 // nsVML is the namespace of VML attributes such as v:shape/@id.
@@ -75,6 +86,23 @@ func ooxTypeOf(e *xmlNode, a xmlAttr, reason string) ooxType {
 	}
 	if ooxEnumList(element, attr) != "" {
 		return tyEnum
+	}
+	if e.space == nsChart && element == "style" && attr == "val" {
+		return tyInt
+	}
+	switch element + "/" + attr {
+	case "fld/type", "cat/type", "prSet/qsCatId":
+		return tyFieldType
+	case "cmd/cmd", "cTn/evtFilter":
+		return tyAnim
+	case "format/val":
+		return tyFormText
+	case "charset/characterSet", "encoding/val":
+		return tyCharset
+	case "rule/fact", "rule/max", "rule/val", "imagedata/croptop":
+		return tyNumber
+	case "h/position", "h/xrange", "h/yrange", "path/connectlocs", "path/textboxrect":
+		return tyHandle
 	}
 	switch attr {
 	case "tint":
@@ -132,7 +160,7 @@ func ooxTypeOf(e *xmlNode, a xmlAttr, reason string) ooxType {
 		}
 	case "lsdException":
 		if attr == "name" {
-			return tyToken
+			return tyLatent
 		}
 	case "tableStyleInfo":
 		if attr == "name" {
@@ -166,27 +194,24 @@ func ooxTypeOf(e *xmlNode, a xmlAttr, reason string) ooxType {
 	case "smartTagType", "smartTag":
 		switch attr {
 		case "name", "element":
-			return tyToken
+			return tyLayout
 		case "namespaceuri", "uri":
 			return tyURI
 		}
 	case "compatSetting":
 		switch attr {
 		case "name":
-			return tyToken
+			return tyCompat
 		case "uri":
 			return tyURI
 		}
-	case "hyperlink":
-		if attr == "tgtFrame" {
-			return tyToken
+	case "hlinkClick":
+		if attr == "action" {
+			return tyAction
 		}
 	case "path":
-		switch attr {
-		case "path":
+		if attr == "path" {
 			return tyToken
-		case "connectlocs", "textboxrect":
-			return tyCoord
 		}
 	case "shapetype":
 		if attr == "path" {
@@ -196,17 +221,16 @@ func ooxTypeOf(e *xmlNode, a xmlAttr, reason string) ooxType {
 		return tyInt
 	}
 	switch attr {
-	case "fillcolor", "strokecolor", "shadowcolor", "color", "colors":
+	case "fillcolor", "strokecolor", "shadowcolor", "color", "color2", "colors":
 		return tyColor
-	case "presId", "uniqueId":
+	case "presId", "uniqueId", "loTypeId", "qsTypeId", "csTypeId":
 		return tyDefinition
-	case "presStyleLbl", "presOf":
+	case "presName", "presStyleLbl":
+		return tyLayout
+	case "presOf":
 		return tyToken
 	case "spid":
 		return tyID
-	}
-	if element == "cat" && attr == "type" {
-		return tyDefinition
 	}
 	return ooxTypeFromReason(reason)
 }
@@ -268,6 +292,26 @@ func ooxTypeOK(t ooxType, value string) bool {
 		return ooxCSSOK(value)
 	case tyDecimal:
 		return ooxDecimalOK(value)
+	case tyFieldType:
+		return ooxFieldTypeOK(value)
+	case tyNumber:
+		return ooxNumberOK(value)
+	case tyAnim:
+		return ooxAnimNameOK(value)
+	case tyCompat:
+		return ooxCompatNameOK(value)
+	case tyLatent:
+		return ooxLatentNameOK(value)
+	case tyLayout:
+		return ooxLayoutNameOK(value)
+	case tyHandle:
+		return ooxHandleOK(value)
+	case tyAction:
+		return ooxActionOK(value)
+	case tyCharset:
+		return ooxCharsetOK(value)
+	case tyFormText:
+		return ooxFormTextOK(value)
 	}
 	return false
 }
@@ -370,14 +414,19 @@ func ooxGraphicURI(s string) bool {
 // ooxDefinitionOK reports a SmartArt definition identifier: the Office path of
 // a colours, layout or quick-style definition, with lowercase names.
 func ooxDefinitionOK(s string) bool {
-	const prefix = "urn:microsoft.com/office/officeart/2005/8/"
-	if !strings.HasPrefix(s, prefix) {
+	prefix := ""
+	for _, p := range []string{"urn:microsoft.com/office/officeart/2005/8/", "urn:microsoft.com/office/officeart/2005/", "urn:microsoft.com/office/officeart/2008/"} {
+		if strings.HasPrefix(s, p) {
+			prefix = p
+		}
+	}
+	if prefix == "" {
 		return false
 	}
 	rest := s[len(prefix):]
 	for i := 0; i < len(rest); i++ {
 		c := rest[i]
-		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '/' || c == '_') {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '/' || c == '_') {
 			return false
 		}
 	}
@@ -386,12 +435,13 @@ func ooxDefinitionOK(s string) bool {
 
 // ooxColorOK reports a six-digit hex colour, with or without the leading #.
 func ooxColorOK(s string) bool {
-	// A system colour with an optional tint, such as "infoBackground [80]".
+	// A colour with an optional tint, such as "infoBackground [80]" or "#f2f2f2 [3041]".
 	if i := strings.IndexByte(s, '['); i > 0 && strings.HasSuffix(s, "]") {
-		return ooxTokenListed(strings.TrimSpace(s[:i])) && ooxDigits(s[i+1:len(s)-1])
+		base := strings.TrimSpace(s[:i])
+		return (ooxSystemColorOK(base) || ooxColorOK(base)) && ooxDigits(s[i+1:len(s)-1])
 	}
 	s = strings.TrimPrefix(s, "#")
-	return len(s) == 6 && ooxHexish(s)
+	return (len(s) == 6 || len(s) == 3) && ooxHexish(s)
 }
 
 // ooxReplaceable reports the kinds whose bad values are replaced, not dropped.
@@ -642,10 +692,15 @@ func (p *ooxPlan) textSlots(e *xmlNode, t *ooxTally) xmlEdit {
 	}
 	if e.space == nsXExcel {
 		// Excel's comment and control data (x:Anchor, x:Row, x:AutoFill and so on)
-		// hold numbers, lists of numbers or booleans.
+		// hold numbers, lists of numbers, booleans or the alignment words of a
+		// comment box.
 		for _, k := range e.kids {
 			if k.kind == xmlText && strings.TrimSpace(k.text) != "" {
 				v := strings.TrimSpace(k.text)
+				if e.local == "TextVAlign" && ooxEnumHas("Top Center Bottom Justify Distribute", v) ||
+					e.local == "TextHAlign" && ooxEnumHas("Left Center Right Justify Distribute", v) {
+					continue
+				}
 				if !ooxNumListOK(v) && !ooxBoolish(strings.ToLower(v)) && !ooxDigits(v) {
 					k.text = ""
 					t.add(true, KindStructure, "control data that is not a number or boolean removed", 1)
@@ -680,9 +735,38 @@ func (p *ooxPlan) textSlots(e *xmlNode, t *ooxTally) xmlEdit {
 			k.text = "0"
 			t.add(true, KindStructure, "position offset that is not a number set to 0", 1)
 		}
+	case e.local == "attrName" && e.space == nsP:
+		// The property an animation changes (style.visibility, ppt_x). Other
+		// names are dropped with the text.
+		if k, v := text(); k != nil && v != "" && !ooxAnimNameOK(v) {
+			k.text = ""
+			t.add(true, KindStructure, "animated property name not in its form removed", 1)
+		}
+	case e.local == "smartTag" && e.space == nsW:
+		// A smart tag needs its element name. A tag without a usable name is
+		// unwrapped: its runs stay, the tag goes.
+		if _, ok := e.attr(nsW, "element"); !ok {
+			t.add(true, KindStructure, "smart tag without a usable name removed, its text kept", 1)
+			return xmlUnwrap
+		}
+	case (e.local == "lsdException" || e.local == "compatSetting") && e.space == nsW:
+		// The name is required. A latent style or compatibility setting whose
+		// name the cleaner does not keep is dropped with its name.
+		if _, ok := e.attr(nsW, "name"); !ok {
+			t.add(true, KindStructure, "latent style or compatibility setting without a kept name removed", 1)
+			return xmlDrop
+		}
+	case e.local == "smartTagType" && e.space == nsW:
+		// The type is optional, so an unusable one is dropped.
+		if _, ok := e.attr(nsW, "name"); !ok {
+			t.add(true, KindStructure, "smart tag type without a usable name removed", 1)
+			return xmlDrop
+		}
 	case e.local == "tableStyleId":
-		if _, v := text(); v != "" && !ooxGUIDish(v) {
-			t.add(true, KindStructure, "table style reference that is not a GUID dropped", 1)
+		// A table style GUID the output can use: built in, or defined in a
+		// tableStyles part of the package. Anything else drops the reference.
+		if _, v := text(); v != "" && !ooxTableStyleOK(v, p.tableGUIDs) {
+			t.add(true, KindStructure, "table style reference to a style the package does not define dropped", 1)
 			return xmlDrop
 		}
 	case e.local == "align" && e.space == nsWP:
@@ -702,8 +786,8 @@ func (p *ooxPlan) textSlots(e *xmlNode, t *ooxTally) xmlEdit {
 // ooxVMLPathOK checks VML path data: lowercase command letters, each followed by
 // numbers, separated by spaces or commas. Other letters refuse the value.
 func ooxVMLPathOK(value string) bool {
-	const commands = "mlcxetrvnfsqy"
-	const digits = "0123456789-.,"
+	const commands = "mlcxetrvnfsqyaw"
+	const digits = "0123456789-.,@"
 	for i := 0; i < len(value); i++ {
 		c := value[i]
 		switch {
@@ -722,7 +806,7 @@ func ooxVMLPathOK(value string) bool {
 // the schema and is removed.
 func ooxTextBearing(local string) bool {
 	switch local {
-	case "t", "delText", "instrText", "delInstrText", "f", "v", "formula", "formula1", "formula2",
+	case "attrName", "tableStyleId", "TextVAlign", "TextHAlign", "t", "delText", "instrText", "delInstrText", "f", "v", "formula", "formula1", "formula2",
 		"oddHeader", "oddFooter", "evenHeader", "evenFooter", "firstHeader", "firstFooter",
 		"definedName", "lvlText", "docPartName", "instr", "tooltip", "altName", "formatCode", "sqref",
 		"col", "colOff", "row", "rowOff", "id":
@@ -753,6 +837,12 @@ func ooxEnumList(element, attr string) string {
 		return "auto nil dxa pct"
 	case "c/t":
 		return "n s str inlineStr b e d"
+	case "brkBinSub/val":
+		return "-- -+ +-"
+	case "activeWritingStyle/appName":
+		return "MSWord"
+	case "hyperlink/tgtFrame":
+		return "_blank _self _parent _top _new"
 	}
 	return ""
 }
@@ -894,17 +984,35 @@ func ooxDecimalOK(value string) bool {
 	if value == "" || len(value) > 32 {
 		return false
 	}
-	dots := 0
-	for i := 0; i < len(value); i++ {
-		c := value[i]
-		switch {
-		case c >= '0' && c <= '9':
-		case c == '-' && i == 0:
-		case c == '.':
+	// An optional sign, digits with at most one point, and an optional exponent
+	// (xsd:double, as Excel writes a tint of -9.9978637043366805E-2).
+	i := 0
+	if i < len(value) && value[i] == '-' {
+		i++
+	}
+	mant, dots := 0, 0
+	for ; i < len(value) && (value[i] >= '0' && value[i] <= '9' || value[i] == '.'); i++ {
+		if value[i] == '.' {
 			dots++
-		default:
+		} else {
+			mant++
+		}
+	}
+	if mant == 0 || dots > 1 {
+		return false
+	}
+	if i < len(value) && (value[i] == 'E' || value[i] == 'e') {
+		i++
+		if i < len(value) && (value[i] == '+' || value[i] == '-') {
+			i++
+		}
+		exp := 0
+		for ; i < len(value) && value[i] >= '0' && value[i] <= '9'; i++ {
+			exp++
+		}
+		if exp == 0 {
 			return false
 		}
 	}
-	return dots <= 1 && value != "-" && value != "."
+	return i == len(value)
 }

@@ -198,6 +198,9 @@ func ooxCSSOK(value string) bool {
 			return false
 		}
 		name := decl[:colon]
+		if v := strings.TrimSpace(decl[colon+1:]); ooxQuotedFontOK(v) {
+			continue
+		}
 		for i := 0; i < len(name); i++ {
 			c := name[i]
 			if !(c >= 'a' && c <= 'z' || c == '-') {
@@ -236,13 +239,21 @@ func ooxFormulaOK(value string) bool {
 	return !strings.ContainsAny(value, "[]\\!/\"'")
 }
 
-// ooxDeclaredPrefixes returns the namespace prefixes declared in a part, so
-// that mc:Requires and mc:Ignorable values that name them pass the grammar.
+// ooxKnownNamespace reports whether a namespace URI is one the cleaner keeps: a
+// core or Office namespace in the known list, or an extension namespace of the table.
+func ooxKnownNamespace(uri string) bool {
+	return ooxKnownNS[uri] || ooxExt().names[uri] != nil
+}
+
+// ooxDeclaredPrefixes returns the namespace prefixes a part declares for a
+// namespace the cleaner knows, so that mc:Requires and mc:Ignorable values that
+// name them pass the grammar. A declaration of any other namespace is removed
+// from the output, and its prefix does not count.
 func ooxDeclaredPrefixes(root *xmlNode) map[string]bool {
 	out := map[string]bool{}
 	root.walk(func(e *xmlNode) {
 		for _, a := range e.attrs {
-			if a.prefix == "xmlns" {
+			if a.prefix == "xmlns" && ooxKnownNamespace(a.value) {
 				out[a.local] = true
 			}
 		}

@@ -227,3 +227,4 @@ xmlCellPr	uniqueName	removed	custom XML mapping: its part is removed with the pa
 xmlColumnPr	xpath	removed	custom XML mapping: its part is removed with the package, so the attribute would point at nothing
 xmlPr	xpath	removed	custom XML mapping: its part is removed with the package, so the attribute would point at nothing
 yMode	val	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+prSet	phldrT	kept	placeholder text the reader sees in an empty diagram shape: kept and listed

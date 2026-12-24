@@ -80,13 +80,13 @@ func ooxHasUnknown(n *xmlNode) bool {
 
 // extensionStep drops ignorable markup that the tables do not list.
 func extensionStep(root *xmlNode, t *ooxTally) error {
-	ooxExtWalk(root, t)
+	ooxExtWalk(root, ooxDeclaredPrefixes(root), t)
 	return nil
 }
 
 // ooxExtWalk visits the children of n. An ext element is an extension only
 // inside an extLst: in DrawingML a:ext is also a shape size under a:xfrm.
-func ooxExtWalk(n *xmlNode, t *ooxTally) {
+func ooxExtWalk(n *xmlNode, known map[string]bool, t *ooxTally) {
 	var out []*xmlNode
 	for _, k := range n.kids {
 		if k.kind != xmlElem {
@@ -94,14 +94,14 @@ func ooxExtWalk(n *xmlNode, t *ooxTally) {
 			continue
 		}
 		inExtList := n.local == "extLst" && ooxKnownNS[n.space]
-		switch ooxExtEdit(k, inExtList, t) {
+		switch ooxExtEdit(k, inExtList, known, t) {
 		case xmlDrop:
 			continue
 		case xmlUnwrap:
-			ooxExtWalk(k, t)
+			ooxExtWalk(k, known, t)
 			out = append(out, k.kids...)
 		default:
-			ooxExtWalk(k, t)
+			ooxExtWalk(k, known, t)
 			out = append(out, k)
 		}
 	}
@@ -112,7 +112,7 @@ func ooxExtWalk(n *xmlNode, t *ooxTally) {
 // has unknown markup with its Fallback, drops an ext whose uri is not kept or
 // that holds unknown markup, and drops an unknown element of an extension
 // namespace.
-func ooxExtEdit(e *xmlNode, inExtList bool, t *ooxTally) xmlEdit {
+func ooxExtEdit(e *xmlNode, inExtList bool, known map[string]bool, t *ooxTally) xmlEdit {
 	if e.space == nsMCExt && e.local == "AlternateContent" {
 		var choice, fallback *xmlNode
 		for _, k := range e.kids {
@@ -130,7 +130,7 @@ func ooxExtEdit(e *xmlNode, inExtList bool, t *ooxTally) xmlEdit {
 				}
 			}
 		}
-		if choice == nil || !ooxHasUnknown(choice) {
+		if choice == nil || !ooxHasUnknown(choice) && ooxRequiresKnown(choice, known) {
 			return xmlKeep
 		}
 		t.add(true, KindUnknownBlock, "mc:AlternateContent choice with unknown markup replaced by its fallback", 1)
@@ -155,4 +155,19 @@ func ooxExtEdit(e *xmlNode, inExtList bool, t *ooxTally) xmlEdit {
 		}
 	}
 	return xmlKeep
+}
+
+// ooxRequiresKnown reports whether every prefix that an mc:Choice requires is a
+// prefix the part declares for a namespace the cleaner knows.
+func ooxRequiresKnown(choice *xmlNode, known map[string]bool) bool {
+	req, ok := choice.attr("", "Requires")
+	if !ok || req == "" {
+		return false // a choice without a requirement is not one the cleaner can judge
+	}
+	for _, p := range strings.Fields(req) {
+		if !known[p] {
+			return false
+		}
+	}
+	return true
 }

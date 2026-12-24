@@ -203,6 +203,11 @@ func (p *ooxPlan) commonRules(root *xmlNode, t *ooxTally) error {
 			t.add(true, KindUnknownBlock, "element from unknown namespace "+e.space, 1)
 			return xmlDrop
 		}
+		if e.space == nsS && (e.local == "xmlColumnPr" || e.local == "xmlCellPr" || e.local == "xmlPr" || e.local == "singleXmlCells" || e.local == "singleXmlCell") {
+			// Bindings of cells and columns to the XML mapping, which is removed.
+			t.add(true, KindUserData, "binding of cells to a removed XML mapping", 1)
+			return xmlDrop
+		}
 		if e.is(nsS, "webPublishItem") {
 			// Web publishing settings name the source range and the destination
 			// file. They are not needed to read the workbook.
@@ -216,12 +221,32 @@ func (p *ooxPlan) commonRules(root *xmlNode, t *ooxTally) error {
 		out := e.attrs[:0]
 		for _, a := range e.attrs {
 			if a.prefix == "xmlns" || (a.prefix == "" && a.local == "xmlns") {
+				// A declaration of a namespace the cleaner does not know is removed:
+				// nothing in the output uses it, and its URI could carry text.
+				if !ooxKnownNamespace(a.value) {
+					t.add(true, KindStructure, "namespace declaration of an unknown namespace removed", 1)
+					continue
+				}
 				out = append(out, a)
 				continue
 			}
 			if a.space != "" && !ooxKnownNS[a.space] {
 				t.add(true, KindUnknownBlock, "attribute from unknown namespace "+a.space, 1)
 				continue
+			}
+			if e.space == nsS && e.local == "table" && a.local == "tableType" && a.value == "xml" {
+				// An XML table is bound to the removed mapping; it becomes a plain table.
+				t.add(true, KindUserData, "table bound to a removed XML mapping made a plain table", 1)
+				continue
+			}
+			if a.space == nsMC && a.local == "Ignorable" {
+				// Only prefixes the part declares for a known namespace may stay.
+				v := ooxIgnorableKept(a.value, declared)
+				if v == "" {
+					t.add(true, KindUnknownBlock, "mc:Ignorable naming no known namespace dropped", 1)
+					continue
+				}
+				a.value = v
 			}
 			value, keep, why := p.attrValue(e, a, declared)
 			if !keep {

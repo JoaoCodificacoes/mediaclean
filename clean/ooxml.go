@@ -140,12 +140,13 @@ type ooxPlan struct {
 	removedNm map[string]bool                   // names of hidden sheets removed
 	macroGone bool
 
-	freshIDs  map[string]string // replacement ids by kind and old value
-	nextFresh int
-	styleMap  map[string]string            // output name of each style id in the package
-	dgmMap    map[string]string            // output name of each diagram layout and style label name
-	relMap    map[string]map[string]string // relationship ids by source part: input id -> output id
-	typeErr   error                        // a required value that no replacement can keep
+	freshIDs   map[string]string // replacement ids by kind and old value
+	nextFresh  int
+	styleMap   map[string]string            // output name of each style id in the package
+	tableGUIDs map[string]bool              // table style ids defined in the package
+	dgmMap     map[string]string            // output name of each diagram layout and style label name
+	relMap     map[string]map[string]string // relationship ids by source part: input id -> output id
+	typeErr    error                        // a required value that no replacement can keep
 }
 
 // cleanOOXML cleans an Office Open XML package. arc is the parsed ZIP directory of
@@ -176,22 +177,27 @@ func cleanOOXML(j *job, data []byte, arc *zipArchive) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	tables, err := buildTableStyleIDs(pkg, j.opts.MaxEntries*50)
+	if err != nil {
+		return nil, err
+	}
 	p := &ooxPlan{
-		j:         j,
-		ids:       ids,
-		styleMap:  styles,
-		dgmMap:    dgm,
-		pkg:       pkg,
-		info:      info,
-		main:      mainName,
-		maxNode:   j.opts.MaxEntries * 50,
-		kept:      map[string]bool{},
-		keptRels:  map[string][]ooxRel{},
-		dropRels:  map[string][]string{},
-		excluded:  map[string]map[string]ooxDecision{},
-		removedIx: map[int]bool{},
-		removedID: map[string]bool{},
-		removedNm: map[string]bool{},
+		j:          j,
+		ids:        ids,
+		styleMap:   styles,
+		tableGUIDs: tables,
+		dgmMap:     dgm,
+		pkg:        pkg,
+		info:       info,
+		main:       mainName,
+		maxNode:    j.opts.MaxEntries * 50,
+		kept:       map[string]bool{},
+		keptRels:   map[string][]ooxRel{},
+		dropRels:   map[string][]string{},
+		excluded:   map[string]map[string]ooxDecision{},
+		removedIx:  map[int]bool{},
+		removedID:  map[string]bool{},
+		removedNm:  map[string]bool{},
 	}
 	for _, r := range pkg.rels[""] {
 		if r.external {
@@ -606,7 +612,7 @@ func (p *ooxPlan) decide(src string, r ooxRel) (ooxDecision, error) {
 		"dialogsheet", "sharedStrings", "workbook", "drawing", "chart", "chartUserShapes",
 		"vmlDrawing", "legacyDrawing", "legacyDrawingHF", "table", "tableSingleCells", "pivotTable",
 		"pivotCacheDefinition", "pivotCacheRecords", "sheetMetadata", "metadata", "slicer",
-		"slicerCache", "timeline", "timelineCache", "xmlMaps", "diagramData", "diagramLayout",
+		"slicerCache", "timeline", "timelineCache", "diagramData", "diagramLayout",
 		"diagramQuickStyle", "diagramColors", "diagramDrawing", "font", "video", "audio", "media",
 		"package", "authors", "core-properties", "extended-properties", "hyperlink":
 		return ooxDecision{}, nil
@@ -632,6 +638,8 @@ func (p *ooxPlan) decide(src string, r ooxRel) (ooxDecision, error) {
 		return drop(KindDevice, "printer settings removed")
 	case "customXml", "customXmlProps":
 		return drop(KindUserData, "custom XML part removed")
+	case "xmlMaps":
+		return drop(KindUserData, "XML mapping to a custom schema removed (the schemas and the cell bindings go with it)")
 	case "attachedTemplate":
 		return drop(KindAttachment, "attached template removed")
 	case "origin", "certificate", "signature":

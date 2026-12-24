@@ -448,7 +448,13 @@ func zipDeflate(method uint16, plain []byte) ([]byte, error) {
 		return plain, nil
 	}
 	var buf bytes.Buffer
-	w, err := flate.NewWriter(&buf, flate.BestCompression)
+	// The best level costs several times the default on large parts (media of
+	// tens of megabytes) and saves little on them, so large parts use the default.
+	level := flate.BestCompression
+	if len(plain) > 1<<20 {
+		level = flate.DefaultCompression
+	}
+	w, err := flate.NewWriter(&buf, level)
 	if err != nil {
 		return nil, err
 	}

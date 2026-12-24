@@ -421,6 +421,227 @@ table), `TestOOXMLRequiredEnumerationRefuses`, `TestOOXMLTypedValuesReplaced`
 `TestOOXMLGeneratorNameAndVersionChecked` and
 `TestOOXMLVMLTypeReferencesFollowTheRename`.
 
+## Lost values
+
+Every element text and attribute value of the XML parts that the input holds and the output lacks, counted by element and attribute name over the 398 real files of the corpus. The scan is the loss gate in `scripts/gates/ooxml_lost.py`.
+
+| | Before | Now |
+|---|---|---|
+| Keys with a loss | 168 | 109 |
+| Values lost | 372,068 | 316,992 |
+
+Every key that is still lost is listed in `scripts/gates/ooxml_lost_allowed.txt`, and the gate fails on any other key. The table below gives every key of either build: 43 keys that were lost before and are kept now, with the rule that keeps them; 109 keys that are still removed, with the reason; and 42 schema keys that went away because the XML mapping part is removed.
+
+The main changes in this round:
+
+- A value is kept when its form is the one the standard allows. Enumerations and names that had no rule (field types, animation names, compatibility settings, latent styles, colour tints, VML path and handle lists, SmartArt names, smart tags) each have one now, in `clean/ooxml_types.go` and `clean/ooxml_kinds.go`.
+- An element whose required name is not kept is removed with its name: a latent style exception, a compatibility setting, a smart tag type. A smart tag with no usable name is unwrapped and its runs stay.
+- A namespace declaration of a namespace the cleaner does not know is removed. An `mc:Choice` that requires such a namespace is replaced by its Fallback, and `mc:Ignorable` keeps only prefixes that are declared for known namespaces.
+- The XML mapping part of a workbook (`xl/xmlMaps.xml`) is removed with the cell and column bindings that point to it, and a table bound to it becomes a plain table. Before, the part was kept with its schema text removed, which left `Map` and `Schema` elements without their required attributes.
+
+Links: a hyperlink to a local file or a UNC path is removed, and its text stays. The target names the author's machine. Web and mail links are kept. An external image is removed, because it would load from a remote server when the file opens.
+
+Second clean (715 OOXML files of the corpus under 3 MB; 33 are refused on the first clean): the previous build changed 39 files on a second clean, and this build changes none (682 stable).
+
+Compression: a part larger than 1 MiB is deflated at the default level, not the best level. On the 2.5 MB document with 42 MB of EMF media, cleaning took 3.5 s before and 0.54 s now, and the output is 1.77 MB instead of 1.43 MB (24% larger). The best level stays for parts up to 1 MiB.
+
+| Element or attribute | Lost in the previous build | Lost now | Decision | Reason |
+|---|---|---|---|---|
+| `activeWritingStyle@appName` | 12 in 4 files | - | kept | writing style name kept from its list (MSWord) |
+| `anchor@moveWithCells` | - | 8 in 8 files | removed | comment box properties in an mc:Choice for an unknown namespace removed; mc:Ignorable naming that prefix removed |
+| `anchor@sizeWithCells` | - | 8 in 8 files | removed | comment box properties in an mc:Choice for an unknown namespace removed; mc:Ignorable naming that prefix removed |
+| `ArchID@Flags` | 8 in 8 files | 8 in 8 files | removed | Mac Excel view or extension element removed |
+| `attachedSchema@val` | 1 in 1 files | 1 in 1 files | removed | attached schema reference removed |
+| `attachedTemplate@id` | 14 in 14 files | 14 in 14 files | removed | attached template removed |
+| `attribute@name` | 173 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `attribute@ref` | 168 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `attribute@type` | 162 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `attribute@use` | 124 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `attributeGroup@name` | 17 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `attributeGroup@ref` | 138 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `attrName` | 8 in 8 files | - | kept | animated property name kept when it has the form of a property (lowercase start, letters, dots, underscores) |
+| `Base@name` | 273 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `Base@namespace` | 225 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `basedOn@val` | 1 in 1 files | 1 in 1 files | removed | reference to a style the package does not define removed |
+| `brkBinSub@val` | 217 in 217 files | - | kept | math line-break rule kept from its list (--, -+, +-) |
+| `cat@type` | 11 in 9 files | - | kept | SmartArt category kept by its form (lowercase word, then digits) |
+| `charset@characterSet` | 32 in 8 files | - | kept | character set name kept by its form (lowercase, digits, hyphens) |
+| `chartTrackingRefBased@val` | 6 in 6 files | 6 in 6 files | removed | editing preference in an extension or settings element the cleaner does not keep |
+| `Choice@Requires` | - | 73 in 73 files | removed | mc:Choice for a namespace the cleaner does not know removed; its Fallback stays |
+| `cmd@cmd` | 1 in 1 files | - | kept | animation command name kept by its form (lowercase start, letters) |
+| `col` | - | 16 in 8 files | removed | comment box anchor inside an mc:Choice removed |
+| `colOff` | - | 16 in 8 files | removed | comment box anchor inside an mc:Choice removed |
+| `comment@date` | 17 in 8 files | 17 in 8 files | removed | comment dates and initials removed |
+| `comment@initials` | 17 in 8 files | 17 in 8 files | removed | comment dates and initials removed |
+| `commentPr@autoFill` | - | 8 in 8 files | removed | comment box properties in an mc:Choice for an unknown namespace removed; mc:Ignorable naming that prefix removed |
+| `commentPr@autoScale` | - | 8 in 8 files | removed | comment box properties in an mc:Choice for an unknown namespace removed; mc:Ignorable naming that prefix removed |
+| `commentPr@colHidden` | - | 8 in 8 files | removed | comment box properties in an mc:Choice for an unknown namespace removed; mc:Ignorable naming that prefix removed |
+| `commentPr@locked` | - | 8 in 8 files | removed | comment box properties in an mc:Choice for an unknown namespace removed; mc:Ignorable naming that prefix removed |
+| `commentPr@rowHidden` | - | 8 in 8 files | removed | comment box properties in an mc:Choice for an unknown namespace removed; mc:Ignorable naming that prefix removed |
+| `commentPr@textHAlign` | - | 8 in 8 files | removed | comment box properties in an mc:Choice for an unknown namespace removed; mc:Ignorable naming that prefix removed |
+| `commentPr@textVAlign` | - | 8 in 8 files | removed | comment box properties in an mc:Choice for an unknown namespace removed; mc:Ignorable naming that prefix removed |
+| `comments@Ignorable` | - | 8 in 8 files | removed | comment box properties in an mc:Choice for an unknown namespace removed; mc:Ignorable naming that prefix removed |
+| `compatSetting@name` | 238 in 60 files | - | kept | compatibility setting kept when its name is in the list the corpus uses |
+| `complexType@abstract` | 33 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `complexType@final` | 11 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `complexType@name` | 301 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `ConformantIndicator` | 48 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `creationId@id` | 6 in 4 files | 6 in 4 files | removed | creation and revision identifiers removed |
+| `creationId@val` | 351 in 351 files | 351 in 351 files | removed | creation and revision identifiers removed |
+| `cSld@name` | 366 in 366 files | 366 in 366 files | removed | slide name removed by the leak rule |
+| `cTn@evtFilter` | 1 in 1 files | - | kept | animation filter name kept by its form (lowercase start, letters) |
+| `cxn@presId` | 30 in 1 files | - | kept | SmartArt definition identifier kept (Office 2005 or 2008 form) |
+| `defaultImageDpi@val` | 76 in 76 files | 76 in 76 files | removed | editing preference in an extension or settings element the cleaner does not keep |
+| `del@date` | 77 in 5 files | 77 in 5 files | removed | revision dates removed with the revision history |
+| `discardImageEditData@val` | 76 in 76 files | 76 in 76 files | removed | editing preference in an extension or settings element the cleaner does not keep |
+| `div@style` | 147 in 15 files | 147 in 15 files | removed | markup outside the OOXML and VML namespaces removed (HTML text of a comment box) |
+| `document@PreserveAttributes` | 1 in 1 files | 1 in 1 files | removed | Mac Office attribute list removed |
+| `documentation` | 5284 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `documentProtection@hash` | 2 in 2 files | 2 in 2 files | removed | protection password hash and salt removed (the protection setting stays) |
+| `documentProtection@salt` | 2 in 2 files | 2 in 2 files | removed | protection password hash and salt removed (the protection setting stays) |
+| `docVar@name` | 2 in 1 files | 2 in 1 files | removed | document variables removed |
+| `docVar@val` | 2 in 1 files | 2 in 1 files | removed | document variables removed |
+| `element@abstract` | 40 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `element@default` | 1 in 1 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `element@maxOccurs` | 162 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `element@minOccurs` | 351 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `element@name` | 580 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `element@nillable` | 174 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `element@ref` | 452 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `element@substitutionGroup` | 24 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `element@type` | 507 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `encoding@val` | 2 in 2 files | - | kept | encoding name kept by its form (lowercase, digits, hyphens) |
+| `entryMacro@val` | 434 in 2 files | 434 in 2 files | removed | form field macro name removed (script) |
+| `enumeration@value` | 5451 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `exitMacro@val` | 435 in 2 files | 435 in 2 files | removed | form field macro name removed (script) |
+| `ext@uri` | 622 in 455 files | 622 in 455 files | removed | extension the extension table does not keep removed (unknown markup) |
+| `extCalcPr@stringRefSyntax` | 11 in 11 files | 11 in 11 files | removed | LibreOffice extension element removed (unknown extension) |
+| `extension@base` | 209 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `fgColor@tint` | 4 in 4 files | - | kept | tint in exponent form kept (a decimal number as xsd:double) |
+| `fileVersion@lastEdited` | 48 in 48 files | 48 in 48 files | removed | editing history and build number removed |
+| `fileVersion@lowestEdited` | 48 in 48 files | 48 in 48 files | removed | editing history and build number removed |
+| `fileVersion@rupBuild` | 48 in 48 files | 48 in 48 files | removed | editing history and build number removed |
+| `fill@color2` | 131 in 7 files | - | kept | colour kept with its tint (a system colour in brackets) |
+| `fld@type` | 697 in 452 files | - | kept | field type kept by its form (slidenum, datetime, datetimeFigureOut) |
+| `format@val` | 74 in 2 files | - | kept | text input format of a form field kept from its list |
+| `h@position` | 12 in 8 files | - | kept | VML handle kept by its form (handle, formula and position words) |
+| `h@xrange` | 10 in 7 files | - | kept | VML handle range kept by its form |
+| `h@yrange` | 3 in 1 files | - | kept | VML handle range kept by its form |
+| `hlinkClick@action` | 1 in 1 files | - | kept | hyperlink action kept by its ppaction form |
+| `hyperlink@id` | 90 in 7 files | 90 in 7 files | removed | hyperlink to a local file or path removed (it names the author's machine); the link text stays |
+| `hyperlink@tgtFrame` | 16 in 4 files | - | kept | target frame keyword kept from its list |
+| `imagedata@croptop` | 1 in 1 files | 1 in 1 files | removed | crop value that is not a number removed |
+| `imagedata@href` | 136 in 2 files | 136 in 2 files | removed | external image relationship removed: it would load from a remote server when the file opens |
+| `import@namespace` | 190 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `import@schemaLocation` | 190 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `ins@date` | 205 in 8 files | 205 in 8 files | removed | revision dates removed with the revision history |
+| `instrText` | 1 in 1 files | 1 in 1 files | removed | field instruction naming a local file removed (the result text stays) |
+| `layoutDef@uniqueId` | 1 in 1 files | - | kept | SmartArt definition identifier kept (Office 2005 or 2008 form) |
+| `lsdException@locked` | - | 4 in 4 files | removed | latent style exception removed: its name is not one the corpus uses (the name is required) |
+| `lsdException@name` | 37250 in 255 files | 17 in 17 files | removed | latent style exception removed: its name is not one the corpus uses (the name is required) |
+| `lsdException@semiHidden` | - | 12 in 12 files | removed | latent style exception removed: its name is not one the corpus uses (the name is required) |
+| `lsdException@unhideWhenUsed` | - | 17 in 17 files | removed | latent style exception removed: its name is not one the corpus uses (the name is required) |
+| `Map@Name` | 6 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `Map@RootElement` | 6 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `Map@SchemaID` | 6 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `MapInfo@SelectionNamespaces` | 6 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `modId@val` | 79 in 71 files | 79 in 71 files | removed | creation and revision identifiers removed |
+| `name@val` | 1305 in 13 files | 1305 in 13 files | removed | form field name removed (user data, see the form field rule) |
+| `next@val` | 1 in 1 files | 1 in 1 files | removed | reference to a style the package does not define removed |
+| `numberingChange@date` | 115 in 3 files | 115 in 3 files | removed | revision dates removed with the revision history |
+| `numberingChange@original` | 115 in 3 files | 115 in 3 files | removed | original numbering of a tracked change removed (revision history) |
+| `oval@strokecolor` | 2 in 1 files | - | kept | colour kept with its tint (a hex colour in brackets) |
+| `p@rsidDel` | 67 in 10 files | 67 in 10 files | removed | revision id (rsid) removed |
+| `p@rsidP` | 41691 in 310 files | 41691 in 310 files | removed | revision id (rsid) removed |
+| `p@rsidR` | 51603 in 609 files | 51603 in 609 files | removed | revision id (rsid) removed |
+| `p@rsidRDefault` | 51603 in 609 files | 51603 in 609 files | removed | revision id (rsid) removed |
+| `p@rsidRPr` | 35052 in 215 files | 35052 in 215 files | removed | revision id (rsid) removed |
+| `p@textId` | 205 in 45 files | 205 in 45 files | removed | creation and revision identifiers removed |
+| `pageSetup@id` | 64 in 64 files | 64 in 64 files | removed | relationship to printer settings removed (printer settings are removed) |
+| `path@connectlocs` | 8 in 7 files | - | kept | VML connection points kept by their form (formula references, numbers) |
+| `path@textboxrect` | 2 in 1 files | - | kept | VML text box rectangle kept by its form |
+| `pattern@value` | 11 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `PLV@Mode` | 20 in 20 files | 20 in 20 files | removed | Mac Excel view or extension element removed |
+| `PLV@OnePage` | 20 in 20 files | 20 in 20 files | removed | Mac Excel view or extension element removed |
+| `PLV@WScale` | 20 in 20 files | 20 in 20 files | removed | Mac Excel view or extension element removed |
+| `pPrChange@date` | 22 in 2 files | 22 in 2 files | removed | revision dates removed with the revision history |
+| `printerSettings@id` | 6 in 2 files | 6 in 2 files | removed | relationship to printer settings removed (printer settings are removed) |
+| `prSet@csTypeId` | 3 in 3 files | - | kept | SmartArt definition identifier kept (Office 2005 or 2008 form) |
+| `prSet@loTypeId` | 3 in 3 files | - | kept | SmartArt definition identifier kept (Office 2005 or 2008 form) |
+| `prSet@phldrT` | 12 in 3 files | - | kept | placeholder text kept and listed (reviewed as the reader sees it) |
+| `prSet@presName` | 37 in 3 files | - | kept | SmartArt presentation name kept by its form (letters and digits, a lowercase letter) |
+| `prSet@presStyleLbl` | 23 in 3 files | - | kept | SmartArt style label kept by its form (letters and digits, a lowercase letter) |
+| `prSet@qsCatId` | 3 in 3 files | - | kept | SmartArt category kept by its form (lowercase word, then digits) |
+| `prSet@qsTypeId` | 3 in 3 files | - | kept | SmartArt definition identifier kept (Office 2005 or 2008 form) |
+| `pStyle@val` | 5 in 2 files | 5 in 2 files | removed | reference to a style the package does not define removed |
+| `r@rsidDel` | 109 in 11 files | 109 in 11 files | removed | revision id (rsid) removed |
+| `r@rsidR` | 27962 in 210 files | 27962 in 210 files | removed | revision id (rsid) removed |
+| `r@rsidRPr` | 65258 in 210 files | 65258 in 210 files | removed | revision id (rsid) removed |
+| `rect@fillcolor` | 1 in 1 files | - | kept | three-digit hex colour kept |
+| `Resource@name` | 10 in 5 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `resource@name` | 12 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `restriction@base` | 138 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `row` | - | 16 in 8 files | removed | comment box anchor inside an mc:Choice removed |
+| `rowOff` | - | 16 in 8 files | removed | comment box anchor inside an mc:Choice removed |
+| `rPrChange@date` | 4 in 2 files | 4 in 2 files | removed | revision dates removed with the revision history |
+| `rsid@val` | 25007 in 216 files | 25007 in 216 files | removed | revision id (rsid) removed |
+| `rsidRoot@val` | 216 in 216 files | 216 in 216 files | removed | revision id (rsid) removed |
+| `rStyle@val` | 1 in 1 files | 1 in 1 files | removed | reference to a style the package does not define removed |
+| `rule@fact` | 13 in 3 files | - | kept | SmartArt rule number kept (a decimal or NaN) |
+| `rule@max` | 13 in 3 files | - | kept | SmartArt rule number kept (a decimal or NaN) |
+| `rule@val` | 4 in 2 files | - | kept | SmartArt rule number kept (a decimal, NaN or INF) |
+| `schema@attributeFormDefault` | 17 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `schema@elementFormDefault` | 6 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `Schema@ID` | 76 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `Schema@Namespace` | 76 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `Schema@SchemaRef` | 34 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `schema@targetNamespace` | 76 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `schema@version` | 70 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `sectPr@rsidR` | 301 in 213 files | 301 in 213 files | removed | revision id (rsid) removed |
+| `sectPr@rsidRPr` | 126 in 89 files | 126 in 89 files | removed | revision id (rsid) removed |
+| `sectPr@rsidSect` | 247 in 196 files | 247 in 196 files | removed | revision id (rsid) removed |
+| `shadow@color` | 2 in 1 files | - | kept | colour kept with its tint (a hex colour in brackets) |
+| `shape@fillcolor` | 141 in 8 files | - | kept | three-digit hex colour kept |
+| `shape@href` | 14 in 2 files | 14 in 2 files | removed | external link on a VML shape removed (remote address) |
+| `shape@type` | 1 in 1 files | 1 in 1 files | removed | reference to a shape type the part does not define removed |
+| `shapetype@path` | 19 in 18 files | - | kept | VML path kept (formula references allowed) |
+| `sheetPr@codeName` | 15 in 15 files | 15 in 15 files | removed | VBA code name removed (the output has no macros) |
+| `simpleType@name` | 127 in 6 files | - | removed | XML mapping schema text: the mapping part is removed, so its schemas are not kept |
+| `singleXmlCell@connectionId` | 124 in 6 files | 124 in 6 files | removed | cell or column binding to the XML mapping removed with the mapping part |
+| `singleXmlCell@id` | - | 124 in 6 files | removed | cell or column binding to the XML mapping removed with the mapping part |
+| `singleXmlCell@r` | - | 124 in 6 files | removed | cell or column binding to the XML mapping removed with the mapping part |
+| `smartTag@element` | 977 in 55 files | - | kept | smart tag name kept by its form (letters, digits and hyphens) |
+| `smartTagType@name` | 191 in 55 files | - | kept | smart tag type name kept by its form (letters, digits and hyphens) |
+| `style@val` | 65 in 65 files | 65 in 65 files | removed | chart style in an mc:Choice for an unknown namespace removed (the Fallback keeps its value) |
+| `styleLink@val` | 2 in 2 files | 2 in 2 files | removed | reference to a style the package does not define removed |
+| `table@tableType` | - | 49 in 49 files | removed | XML table made a plain table (its mapping is removed) |
+| `tableStyleId` | 19 in 18 files | - | kept | table style reference kept: a built-in style or one defined in a tableStyles part |
+| `TextHAlign` | 8 in 8 files | - | kept | comment box alignment word kept (Left, Center, Right, Justify, Distribute) |
+| `textpath@style` | 6 in 6 files | - | kept | quoted font name kept in the CSS of a VML text path |
+| `TextVAlign` | 8 in 8 files | - | kept | comment box alignment word kept (Top, Center, Bottom, Justify, Distribute) |
+| `themeFamily@id` | 8 in 8 files | 8 in 8 files | removed | theme name and identifiers removed (metadata) |
+| `themeFamily@name` | 8 in 8 files | 8 in 8 files | removed | theme name and identifiers removed (metadata) |
+| `themeFamily@vid` | 8 in 8 files | 8 in 8 files | removed | theme name and identifiers removed (metadata) |
+| `tr@rsidR` | 4272 in 96 files | 4272 in 96 files | removed | revision id (rsid) removed |
+| `tr@rsidRPr` | 3285 in 53 files | 3285 in 53 files | removed | revision id (rsid) removed |
+| `tr@rsidTr` | 2967 in 76 files | 2967 in 76 files | removed | revision id (rsid) removed |
+| `tr@textId` | 35 in 3 files | 35 in 3 files | removed | creation and revision identifiers removed |
+| `webPublishItem@destinationFile` | 41 in 17 files | 41 in 17 files | removed | web publishing settings removed (they name local paths) |
+| `webPublishItem@divId` | 41 in 17 files | 41 in 17 files | removed | web publishing settings removed (they name local paths) |
+| `webPublishItem@id` | 41 in 17 files | 41 in 17 files | removed | web publishing settings removed (they name local paths) |
+| `webPublishItem@sourceRef` | 41 in 17 files | 41 in 17 files | removed | web publishing settings removed (they name local paths) |
+| `webPublishItem@sourceType` | 41 in 17 files | 41 in 17 files | removed | web publishing settings removed (they name local paths) |
+| `workbookPr@codeName` | 1 in 1 files | 1 in 1 files | removed | VBA code name removed (the output has no macros) |
+| `worksheet@PreserveAttributes` | 20 in 20 files | 20 in 20 files | removed | Mac Office attribute list removed |
+| `xmlCellPr@id` | - | 124 in 6 files | removed | cell or column binding to the XML mapping removed with the mapping part |
+| `xmlCellPr@uniqueName` | 124 in 6 files | 124 in 6 files | removed | cell or column binding to the XML mapping removed with the mapping part |
+| `xmlColumnPr@mapId` | - | 101 in 49 files | removed | cell or column binding to the XML mapping removed with the mapping part |
+| `xmlColumnPr@xmlDataType` | - | 101 in 49 files | removed | cell or column binding to the XML mapping removed with the mapping part |
+| `xmlColumnPr@xpath` | 101 in 49 files | 101 in 49 files | removed | cell or column binding to the XML mapping removed with the mapping part |
+| `xmlPr@mapId` | - | 124 in 6 files | removed | cell or column binding to the XML mapping removed with the mapping part |
+| `xmlPr@xmlDataType` | - | 124 in 6 files | removed | cell or column binding to the XML mapping removed with the mapping part |
+| `xmlPr@xpath` | 124 in 6 files | 124 in 6 files | removed | cell or column binding to the XML mapping removed with the mapping part |
+
 ## Active content
 
 Each kind of active content, and what the cleaner does with it:
@@ -463,8 +684,11 @@ executions, no failure.
 
 ## Mutations
 
-The 21 OOXML mutations in `scripts/gates/mutate.py` were run on the final code:
-all 21 CAUGHT. Twelve are new, one for each typed rule (identifiers, theme
+The 25 mutations in `scripts/gates/mutate.py` that match `OOXML` were run on the
+final code: all 25 CAUGHT. Four cover the loss rules of this round: an unknown
+namespace declaration kept, an `mc:Ignorable` prefix kept as sent, an `mc:Choice`
+without a known requirement kept, and a SmartArt name in capitals kept. Twelve
+are from the typed-value round, one for each typed rule (identifiers, theme
 names, style ids, enumerations, guide formulas, diagram names, VML paths, text
 outside the schema, chart references, relationship ids, generator names, object
 names) and one for the VML shape-type references. The mutation harness did not
