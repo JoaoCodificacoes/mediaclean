@@ -334,3 +334,52 @@ func ooxLowerWord(s string) bool {
 	}
 	return s != ""
 }
+
+// callsOutNote lists a formula that formulaCallsOut finds.
+const callsOutNote = "formula kept that asks a server or another program for its value"
+
+// formulaCallsOut reports whether a spreadsheet formula uses a function that contacts a
+// server or another program when it is calculated.
+func formulaCallsOut(f string) bool {
+	calls := false
+	formulaCode(f, func(rest string) {
+		for _, name := range []string{"WEBSERVICE", "IMAGE", "DDE", "RTD", "CALL", "REGISTER.ID", "EXEC"} {
+			if len(rest) > len(name) && strings.EqualFold(rest[:len(name)], name) &&
+				strings.HasPrefix(strings.TrimLeft(rest[len(name):], " \t\r\n"), "(") {
+				calls = true
+			}
+		}
+	})
+	return calls
+}
+
+// formulaHasDDE reports whether an Excel formula has a link to another program, written
+// program|topic!item. Excel has no other use for the bar outside quotes.
+func formulaHasDDE(f string) bool {
+	found := false
+	formulaCode(f, func(rest string) { found = found || rest[0] == '|' })
+	return found
+}
+
+// formulaCode calls visit with the rest of f at each byte that is outside quotes and
+// starts a word or is not part of one.
+func formulaCode(f string, visit func(rest string)) {
+	inWord := false
+	for i := 0; i < len(f); i++ {
+		c := f[i]
+		if c == '"' || c == '\'' {
+			end := strings.IndexByte(f[i+1:], c)
+			if end < 0 {
+				return
+			}
+			i += end + 1
+			inWord = false
+			continue
+		}
+		word := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c >= 0x80
+		if !word || !inWord {
+			visit(f[i:])
+		}
+		inWord = word
+	}
+}

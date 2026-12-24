@@ -593,6 +593,9 @@ func cleanODFBody(j *job, part string, root *xnode, ctx *odfCtx) error {
 		if v, ok := e.attrVal(nsStyle, "display-name"); ok {
 			j.keep(KindUserData, part+": style display name kept (listed): "+v, 1)
 		}
+		if v, _ := e.attrVal(nsTable, "formula"); formulaCallsOut(v) {
+			j.keep(KindScript, part+": "+callsOutNote, 1)
+		}
 	})
 	root.prune(func(c *xnode) bool {
 		switch {
