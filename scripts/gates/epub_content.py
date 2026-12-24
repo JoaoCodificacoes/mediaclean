@@ -97,6 +97,45 @@ def link_allowed(href, dirname, members):
     return full in members and not full.startswith("../") and full != ".."
 
 
+def fragment_index(z, cache, name):
+    """Maps each identifier in a document to (element name, text) of its element.
+
+    The cleaner renames identifiers, so a fragment is compared by the element it
+    names, not by its text. A document that does not parse has no identifiers.
+    """
+    key = (id(z), name)
+    if key not in cache:
+        index = {}
+        try:
+            root = ET.fromstring(z.read(name))
+        except (ET.ParseError, KeyError, zipfile.BadZipFile):
+            root = None
+        if root is not None:
+            for el in root.iter():
+                ident = el.get("id") or el.get("{http://www.w3.org/XML/1998/namespace}id")
+                if ident and ident not in index:
+                    text = " ".join(" ".join(el.itertext()).split())[:60]
+                    index[ident] = (el.tag.split("}")[-1], text)
+        cache[key] = index
+    return cache[key]
+
+
+def link_target(z, cache, doc, dirname, href):
+    """The target of a link as (document, element it names or None).
+
+    The fragment is None when it is absent or names nothing in the target, because
+    the cleaner removes such a fragment. A remote link is compared as written.
+    """
+    if remote(href):
+        return (href, None)
+    base, sep, frag = href.partition("#")
+    base = urllib.parse.unquote(base)
+    target = doc if base == "" else posixpath.normpath(posixpath.join(dirname, base))
+    if not sep or frag == "":
+        return (target, None)
+    return (target, fragment_index(z, cache, target).get(urllib.parse.unquote(frag)))
+
+
 def spine(z):
     """Returns [(name, text, links)] for each spine document, in reading order.
 
@@ -146,6 +185,29 @@ def epubcheck_errors(path, work):
     return int(m.group(1)) + int(m.group(2))
 
 
+def compare_links(sa, sb, za, zb, problems):
+    """Checks each spine document's links against the original and returns how
+    many links the cleaner removed. A link matches when it reaches the same
+    document and, for a fragment, the same element (the cleaner renames
+    identifiers, so the fragment text may change)."""
+    members = set(za.namelist())
+    removed_links = 0
+    cache = {}
+    for (na, ta, la), (nb, tb, lb) in zip(sa, sb):
+        if ta != tb:
+            problems.append("text differs in %s" % na)
+        # The cleaner removes the targets it does not allow; the rest must match.
+        # A remote target is kept only on an anchor, which the reader must follow.
+        # Any other element loads it when the page opens, so the cleaner removes it.
+        want = [(tag, link_target(za, cache, na, d, href)) for tag, href, d in la
+                if link_allowed(href, d, members) and (tag == "a" or not remote(href))]
+        removed_links += len(la) - len(want)
+        got = [(tag, link_target(zb, cache, nb, d, href)) for tag, href, d in lb]
+        if want != got:
+            problems.append("links differ in %s" % na)
+    return removed_links
+
+
 def main(argv):
     if len(argv) < 2:
         print("usage: epub_content.py ORIGINAL CLEANED", file=sys.stderr)
@@ -171,20 +233,8 @@ def main(argv):
             problems.append("image in the spine cannot be decoded: %s" % name)
     if [d[0] for d in sa] != [d[0] for d in sb]:
         problems.append("reading order differs")
-    members = set(zipfile.ZipFile(orig).namelist())
-    removed_links = 0
-    for (na, ta, la), (nb, tb, lb) in zip(sa, sb):
-        if ta != tb:
-            problems.append("text differs in %s" % na)
-        # The cleaner removes the targets it does not allow; the rest must match exactly.
-        # A remote target is kept only on an anchor, which the reader must follow.
-        # Any other element loads it when the page opens, so the cleaner removes it.
-        want = [(tag, href) for tag, href, d in la
-                if link_allowed(href, d, members) and (tag == "a" or not remote(href))]
-        removed_links += len(la) - len(want)
-        got = [(tag, href) for tag, href, _ in lb]
-        if want != got:
-            problems.append("links differ in %s" % na)
+    with zipfile.ZipFile(orig) as za, zipfile.ZipFile(clean) as zb:
+        removed_links = compare_links(sa, sb, za, zb, problems)
     work = tempfile.mkdtemp(prefix="epubgate-")
     try:
         ea = epubcheck_errors(orig, work)

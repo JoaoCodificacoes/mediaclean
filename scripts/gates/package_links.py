@@ -132,6 +132,28 @@ def references(name, data):
             yield ("src", e.attrib["src"])
 
 
+def reach(files, doc, value):
+    """What a reference reaches: (document, element) for a fragment, where the
+    element is (tag, text) of the element with that identifier, and
+    (document, None) for a reference without one. The cleaner renames
+    identifiers, so a fragment is compared by the element it reaches."""
+    v = value.strip()
+    base, sep, frag = v.partition("#")
+    base = urllib.parse.unquote(base.split("?", 1)[0])
+    target = doc if base == "" else posixpath.normpath(posixpath.join(posixpath.dirname(doc), base))
+    if not sep or frag == "" or target not in files:
+        return (target, None)
+    try:
+        root = ET.fromstring(files[target])
+    except ET.ParseError:
+        return (target, None)
+    want = urllib.parse.unquote(frag)
+    for el in root.iter():
+        if el.get("id") == want or el.get("{http://www.w3.org/XML/1998/namespace}id") == want:
+            return (target, (el.tag.rsplit("}", 1)[-1], " ".join(" ".join(el.itertext()).split())[:60]))
+    return (target, None)
+
+
 def main(argv):
     if len(argv) != 3:
         print(__doc__)
@@ -167,10 +189,17 @@ def main(argv):
             missing.append(f"{name}: document removed; {sum(wanted.values())} references lost")
             continue
         have = collections.Counter(references(name, clean[name]))
+        # A fragment is kept when the same kind of reference reaches the same element.
+        reached_clean = collections.Counter(
+            (kind, reach(clean, name, v)) for kind, v in references(name, clean[name]))
         for key, n in wanted.items():
-            if have[key] < n:
-                if key[0] == "metadata-link":
-                    continue  # removed on purpose, counted in the note below
+            if key[0] == "metadata-link":
+                continue  # removed on purpose, counted in the note below
+            if "#" in key[1]:
+                got = reached_clean[(key[0], reach(orig, name, key[1]))]
+                if got < n:
+                    missing.append(f"{name}: {key[0]}={key[1]!r} does not reach its element in the cleaned file ({n - got} missing)")
+            elif have[key] < n:
                 missing.append(f"{name}: {key[0]}={key[1]!r} not kept ({n - have[key]} missing)")
         for key in wanted:
             target = resolve(name, key[1], names)

@@ -32,10 +32,14 @@ An earlier pass counted 36 files and ran 35; that count was not repeated in this
 | ODF `emb_spreadsheet.odp` | An object picture in `ObjectReplacements/` is a format this package does not clean. A picture that cannot be cleaned refuses the document. |
 | ODF `nasty.odt` | Its DOCTYPE declares an entity that the content uses. Entities are never expanded, so the reference is malformed. |
 | EPUB `idpf-WCAG.epub` | Two package documents. This cleaner handles one. |
+| EPUB `idpf-accessible_epub_3.epub`, `idpf-georgia-cfi.epub`, `idpf-georgia-pls-ssml.epub` | A pronunciation lexicon (`EPUB/lexicon/en.pls`, W3C PLS namespace). This cleaner does not review that namespace. Its root would be removed and the file written as an empty XML document, so the book is refused. |
+| EPUB `idpf-cc-shared-culture.epub` | Caption file (`EPUB/captions/cc-en.xml`, TTML namespace). Not reviewed; refused for the same reason. |
+| EPUB `idpf-indexing-for-eds-and-auths-3f.epub`, `idpf-indexing-for-eds-and-auths-3md.epub` | An Adobe page template (`EPUB/css/page-template.xpgt`, ADE namespace). Not reviewed; refused for the same reason. |
 
 `idpf-cc-shared-culture.epub` was refused before the merge with main, because it holds a WebM video
 and the EPUB cleaner had no video cleaner for it. After the merge the Matroska and WebM cleaner from
-main cleans the video, and the book passes the content gate.
+main cleans the video. It is refused again since the namespace review below: its TTML caption file is
+in a namespace the cleaner does not review.
 
 ODF document-property fields (`text:modification-date` and similar) are no longer a reason to refuse.
 The field is kept with `text:fixed="true"`, so it shows the text it holds, and its stored date value is
@@ -367,6 +371,114 @@ Hashes are of the files as downloaded. The licence column is what the source pac
     the changes in this branch. Random mutations of the two seeds (about 12,000 in total, run directly without the
     fuzz engine) finished in milliseconds each, and no hang was reproduced. The cause is not found.
 
+## Value loss, namespaces and second clean
+
+Gate: `scripts/gates/oxloss_gate.py ORIGINAL CLEANED` (ODF and EPUB). For each XML part present in
+both files it counts element text, the text after an element's end tag, attribute values and empty
+elements. A rename keeps its count, so a generated name is not a loss. Any loss, or any element left
+empty by cleaning, that has no line in `scripts/gates/oxloss_allow.txt` fails. Each line has a
+reason. `--list` prints every loss with an example. Members removed from the package are counted by
+folder and extension.
+
+Result on the final build: 75 of 75 pairs pass. The package link gate now compares a fragment by the
+element it reaches, because identifiers are renamed. Links keep their meaning and the gate says so.
+
+### What is lost, and why
+
+Removed by design (documented above): document metadata (creator, contributor, dates, rights, subject,
+description, publisher, source, format, generator, identifier scheme, user-defined fields, statistics,
+editing history, rsid), thumbnails, RDF and XMP metadata, UI configuration, the layout cache, and
+package members the manifest does not list. Metadata links (licence links and their refines) are
+removed with the metadata; the stylesheet links are kept, and the link gate checks them.
+
+Removed as active content: XML Events triggers (`ev:` namespace, an action run on an event), and
+figure-gallery bindings, which name a handler that runs code for a media type. An empty bindings
+element is removed with them, because the schema needs at least one entry.
+
+Removed for the reader's privacy or as session state (judgement, see the open items):
+- The saved view (`ooo:view-settings`: window position, cursor, zoom, sheet selection) and the
+  printer settings. They do not change the content, but they change how the file opens.
+- A remote `<base href>`. Relative links resolve against it, so it sends the reader to a website. The
+  relative links that depended on it lose their target and are removed with it.
+
+### Fixed in this pass
+
+These losses changed how a file looked or worked, and are now kept:
+- EPUB: an `epub:type` on an anchor was judged as the HTML `type` attribute and removed. The vocabulary
+  rules now match unqualified attributes only.
+- EPUB: NCX `version="2005-1"`; `meta http-equiv` with `Content-Style-Type`, `Content-Script-Type`,
+  `Content-Language` and `default-style`, each with the content its kind needs; `collection` roles
+  `index` and `preview`; the `data-nav` item property; `baseProfile` was checked (see the open items).
+- EPUB: SVG inside XHTML lost its `id`, `class` and `style`. Clip paths (`clip-path="url(#clip1)"`) and
+  the fill of each path were removed. They are kept now.
+- EPUB: the SSML namespace (`ssml:ph`, `ssml:alphabet`) is kept and listed as needed by a reading
+  system to pronounce the word.
+- ODF: `fo:fit-to-size="shrink-to-fit"`, `style:cell-protect="protected"`, `style:protect="size"`, and
+  a clip rectangle written with spaces (`rect(0cm 0cm 0cm 0cm)`) were removed. They are kept now.
+
+Emptied elements are removed, not left empty: a config value that does not fit its type, a DC language
+that does not fit, and bindings. Containers that the schema allows empty (`office:meta`,
+`style:text-properties` after the rsid is removed) are on the allowlist with that reason.
+
+### Bugs found by the second-clean check and the canary
+
+- A second clean changed the bytes of some files. Three causes, each fixed: a namespace declaration
+  whose only use was a value removed later (the namespace check now runs again after the typed
+  policies); an empty text node written as `<style></style>` on one clean and `<style/>` on the next
+  (the writer treats an empty text node as no content); and a placeholder identifier that followed the
+  first output's bytes.
+- EPUB documents whose root element is in a namespace the cleaner does not review (a PLS lexicon, a
+  TTML caption file, an Adobe page template) had the root removed, and were written as empty XML. They
+  are refused now (see the refusal table).
+- An unused namespace declaration survived when its prefix appeared inside text, because the check was
+  a substring match (`Q:` matched `q`). The check matches a whole name, so `xmlns:q="http://x/CANARY7731"`
+  is removed. Eleven planted outputs are free of the canary.
+- The identifier collector read each EPUB member and charged it to the same decompression limit as the
+  cleaning pass, so a 11 MB package was refused at 64 MiB. The collector now has its own count.
+
+### Second clean (`scripts/gates/second_clean.py`)
+
+Each file is cleaned, then the output is cleaned again. Result on the final build: 71 files stable, 9
+refused by the first clean (7 EPUB, 2 ODF), 0 changed on the second clean, no crash.
+
+### Slot attack (`plant2.py`, final build)
+
+42 files under the tool's 400 KB limit that have at least one slot result: 31 ODF (18 ODT, 8 ODS,
+4 ODP, 1 ODG) and 11 EPUB. 5620 slots: 4344 gone, 377 refused by the cleaner, 899 kept, 0 not run. The kept
+slots are:
+- visible text: 340 (`#text`); `title` and `alt` text on EPUB images and links: 55;
+- listed as kept: EPUB `class`, `style`, `epub:type` and `summary` (204), ODF display names, sheet names,
+  bullet and number suffixes, and formulas and conditions (needed to calculate or to show);
+- needed to render or to work, listed: font names and font families, settings keys (`config:name`),
+  shape geometry, and the SSML pronunciation.
+
+Earlier single-format runs for comparison: ODF 5029 slots, 4097 kept before the typing work and 402 kept
+after the last measured fix; EPUB 1146 slots, 847 kept before the identifier and typing work and 487
+kept after. The final run is the only one that covers both formats on the same build.
+
+### Open decisions
+
+These need a decision by the person reviewing the work. The cleaner's current behaviour is in brackets.
+
+1. SVG `title` and `desc` (removed). They are the accessible name of a picture, read by assistive
+   technology. They are also free text that may hold names or notes, and the SVG test suite asserts the
+   removal (`TestSVGRemovesTitleAndDescription`). Keeping them needs that test changed.
+2. The saved view and printer settings (removed). Zoom and window position do not change the content.
+3. `collection` elements (removed as series metadata). An index or preview collection declares a
+   document that stays in the package, so its declaration is lost too.
+4. The PLS, TTML and Adobe page-template namespaces (refused). Keeping them needs a reviewed vocabulary
+   for each, and the captions and lexicon are visible or read-aloud content.
+5. The remote `base` (removed), and the relative links that resolved against it.
+
+### Not done in this pass
+
+- The mutation list (`scripts/gates/mutate.py`) and the fuzz targets were not rerun on this build.
+  The fuzz targets were last run before the typed EPUB policy and the identifier map.
+- The slot run used the build before the identifier-collector fix. The 11 MB EPUB that the fix
+  restored was refused in that run.
+- The SVG `baseProfile` on a standalone SVG is still removed; it is an advisory profile and the
+  drawing does not depend on it.
+
 ## Known limits and what is not done
 
 - ODF 1.3: the schema table is from ODF 1.2. Names added in 1.3 are removed and reported. Retrieving
@@ -412,6 +524,8 @@ GOMAXPROCS=2 go test -run='^$' -fuzz='^FuzzEPUB$' -fuzztime=60s ./clean
 go build -o mediaclean ./cmd/mediaclean && ./mediaclean FILE.odt FILE.epub
 python3 -I scripts/gates/odf_content.py ORIGINAL.odt CLEANED.odt
 python3 -I scripts/gates/epub_content.py ORIGINAL.epub CLEANED.epub
+python3 -I scripts/gates/oxloss_gate.py --list ORIGINAL CLEANED
+BIN=./mediaclean python3 -I scripts/gates/second_clean.py FILE...
 python3 -I scripts/gates/gen_odf_names.py SCHEMA.rng > clean/odf_schema_names.go && gofmt -w clean/odf_schema_names.go
 python3 -I scripts/gates/mutate.py
 scripts/verify.sh quick
