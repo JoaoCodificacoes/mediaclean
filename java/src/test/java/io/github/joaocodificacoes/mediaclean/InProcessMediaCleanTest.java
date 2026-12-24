@@ -6,9 +6,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Random;
+import java.util.zip.GZIPOutputStream;
 import org.junit.jupiter.api.Test;
 
 class InProcessMediaCleanTest {
@@ -81,6 +85,26 @@ class InProcessMediaCleanTest {
         new Random(3).nextBytes(big);
         try (MediaClean c = MediaClean.builder().maxInstanceMemory(8L << 20).build()) {
             assertThrows(LimitExceededException.class, () -> c.clean(big, null));
+            assertEquals("PNG", c.clean(Png.withAuthor("x"), null).format());
+        }
+    }
+
+    @Test
+    void oneAllocationOverTheMemoryCapIsALimit() throws IOException {
+        // 40 MB of spaces: the module asks for one block that does not fit, long before
+        // its memory is near the cap.
+        ByteArrayOutputStream svgz = new ByteArrayOutputStream();
+        try (GZIPOutputStream z = new GZIPOutputStream(svgz)) {
+            z.write("<svg xmlns=\"http://www.w3.org/2000/svg\">".getBytes(StandardCharsets.UTF_8));
+            byte[] spaces = new byte[1 << 20];
+            Arrays.fill(spaces, (byte) ' ');
+            for (int i = 0; i < 40; i++) {
+                z.write(spaces);
+            }
+            z.write("</svg>".getBytes(StandardCharsets.UTF_8));
+        }
+        try (MediaClean c = MediaClean.builder().maxInstanceMemory(64L << 20).build()) {
+            assertThrows(LimitExceededException.class, () -> c.clean(svgz.toByteArray(), null));
             assertEquals("PNG", c.clean(Png.withAuthor("x"), null).format());
         }
     }

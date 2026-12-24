@@ -151,12 +151,20 @@ func (st *jpegState) handleSegment(j *job, out []byte, marker byte, body []byte)
 	return out, nil
 }
 
+// jfifFields is the length of the name, version and density of a JFIF header. The two sides
+// of a thumbnail (one byte each) and the thumbnail follow.
+const jfifFields = 12
+
 // appSegmentJFIF keeps the JFIF header and drops the JFIF extension, which can
 // carry a thumbnail, and any other APP0 variant.
 func (st *jpegState) appSegmentJFIF(j *job, out []byte, marker byte, body []byte) []byte {
 	switch {
 	case bytes.HasPrefix(body, []byte("JFIF\x00")):
 		j.keep(KindStructure, "APP0 JFIF header (density and version)", 1)
+		if len(body) > jfifFields+2 {
+			j.remove(KindThumbnail, "APP0 JFIF thumbnail or bytes after the header", 1)
+			body = append(bytes.Clone(body[:jfifFields]), 0, 0)
+		}
 		return appendSegment(out, marker, body)
 	case bytes.HasPrefix(body, []byte("JFXX\x00")):
 		j.remove(KindThumbnail, "APP0 JFXX extension", 1)

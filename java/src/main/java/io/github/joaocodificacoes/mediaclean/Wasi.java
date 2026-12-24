@@ -108,10 +108,29 @@ final class Wasi {
         return ok();
     }
 
+    /** The module could not get a block of memory within its cap. The instance is of no more use. */
+    static final class OutOfMemoryCap extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        OutOfMemoryCap() {
+            super("the Go runtime is out of memory");
+        }
+    }
+
+    /**
+     * Discards what the module writes. The Go runtime writes only when it is about to stop;
+     * its message is the one sign that the reason is memory, as the trap after it does not say so.
+     */
     private static long[] discardWrite(Instance i, long[] a) {
         long total = 0;
         for (int k = 0; k < (int) a[2]; k++) {
-            total += Integer.toUnsignedLong(i.memory().readInt((int) a[1] + 8 * k + 4));
+            int part = (int) a[1] + 8 * k;
+            int length = i.memory().readInt(part + 4);
+            String text = i.memory().readString(i.memory().readInt(part), Math.min(length, 256));
+            if (text.contains("out of memory")) {
+                throw new OutOfMemoryCap();
+            }
+            total += Integer.toUnsignedLong(length);
         }
         i.memory().writeI32((int) a[3], (int) total);
         return ok();

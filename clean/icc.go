@@ -22,7 +22,7 @@ func scrubPNGProfile(j *job, body []byte) ([]byte, bool) {
 		return nil, false
 	}
 	raw, err := io.ReadAll(io.LimitReader(zr, maxProfileBytes+1))
-	if err != nil || len(raw) > maxProfileBytes {
+	if j.reuse(int64(len(raw))) != nil || err != nil || len(raw) > maxProfileBytes {
 		return nil, false
 	}
 	scrubbed, ok := scrubICC(j, raw)
@@ -103,6 +103,11 @@ func scrubICC(j *job, p []byte) ([]byte, bool) {
 	for _, b := range blocks {
 		newOff[b] = total
 		total += (b.size + 3) &^ 3
+	}
+	// Blocks that overlap in part are not found in real profiles. Each one would be
+	// copied in full, so thousands of them turn a small profile into gigabytes.
+	if total > 2*size+4*len(blocks) || j.reuse(int64(total)) != nil {
+		return nil, false
 	}
 	out := make([]byte, total)
 	copy(out, p[:128])

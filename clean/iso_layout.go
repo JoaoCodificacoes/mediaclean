@@ -40,13 +40,13 @@ func (s span) contains(off, n uint64) bool {
 // and the total payload length. A chunk must lie wholly inside one of the input
 // media-data payloads; otherwise the file is malformed. Bytes that no kept chunk
 // refers to are not copied at all.
-func planPayload(tracks [][]chunkRef, mdats []span) ([][]uint64, uint64, error) {
+func planPayload(j *job, tracks [][]chunkRef, mdats []span) ([][]uint64, uint64, error) {
 	rel := make([][]uint64, len(tracks))
 	var total uint64
 	for i, chunks := range tracks {
 		rel[i] = make([]uint64, len(chunks))
 		for k, c := range chunks {
-			if !insideOne(mdats, c) {
+			if _, ok := spanWith(mdats, c); !ok {
 				return nil, 0, fmt.Errorf("%w: chunk lies outside media data", ErrMalformed)
 			}
 			rel[i][k] = total
@@ -54,19 +54,24 @@ func planPayload(tracks [][]chunkRef, mdats []span) ([][]uint64, uint64, error) 
 				return nil, 0, fmt.Errorf("%w: media data size overflows", ErrLimit)
 			}
 			total += c.size
+			// Chunks can overlap, and each is copied whole.
+			if err := j.reuse(int64(c.size)); err != nil {
+				return nil, 0, err
+			}
 		}
 	}
 	return rel, total, nil
 }
 
-// insideOne reports whether chunk c lies wholly inside one media-data span.
-func insideOne(mdats []span, c chunkRef) bool {
-	for _, m := range mdats {
-		if m.contains(c.off, c.size) {
-			return true
-		}
+// spanWith returns the index of the media-data span that chunk c lies wholly inside.
+// The spans are in file order and do not overlap, so a binary search finds it: a file
+// can have tens of thousands of spans and of chunks.
+func spanWith(mdats []span, c chunkRef) (int, bool) {
+	i := sort.Search(len(mdats), func(i int) bool { return mdats[i].off > c.off }) - 1
+	if i >= 0 && mdats[i].contains(c.off, c.size) {
+		return i, true
 	}
-	return false
+	return 0, false
 }
 
 // referencedBytes returns how many bytes of the media-data spans are covered by

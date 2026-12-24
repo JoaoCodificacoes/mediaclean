@@ -144,7 +144,9 @@ type ooxPlan struct {
 	tableGUIDs map[string]bool              // table style ids defined in the package
 	dgmMap     map[string]string            // output name of each diagram layout and style label name
 	relMap     map[string]map[string]string // relationship ids by source part: input id -> output id
-	typeErr    error                        // a required value that no replacement can keep
+	// targets is the internal part each relationship of a source part points to, by id.
+	targets map[string]map[string]string
+	typeErr error // a required value that no replacement can keep
 }
 
 // cleanOOXML cleans an Office Open XML package. arc is the parsed ZIP directory of
@@ -163,19 +165,19 @@ func cleanOOXML(j *job, data []byte, arc *zipArchive) ([]byte, error) {
 		return nil, fmt.Errorf("%w: Office document type %q", ErrUnsupported, pkg.parts[mainName].ct)
 	}
 	j.format = info.format
-	ids, err := buildIDMaps(pkg, j.opts.MaxEntries*50)
+	ids, err := buildIDMaps(j, pkg, j.opts.MaxEntries*50)
 	if err != nil {
 		return nil, err
 	}
-	styles, err := buildStyleMap(pkg, j.opts.MaxEntries*50)
+	styles, err := buildStyleMap(j, pkg, j.opts.MaxEntries*50)
 	if err != nil {
 		return nil, err
 	}
-	dgm, err := buildDiagramNames(pkg, j.opts.MaxEntries*50)
+	dgm, err := buildDiagramNames(j, pkg, j.opts.MaxEntries*50)
 	if err != nil {
 		return nil, err
 	}
-	tables, err := buildTableStyleIDs(pkg, j.opts.MaxEntries*50)
+	tables, err := buildTableStyleIDs(j, pkg, j.opts.MaxEntries*50)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +247,7 @@ func loadOOXPackage(j *job, arc *zipArchive) (*ooxPackage, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: no %s part", ErrMalformed, ooxContentTypesPart)
 	}
-	defaults, overrides, err := parseContentTypes(ctData)
+	defaults, overrides, err := parseContentTypes(j, ctData)
 	if err != nil {
 		return nil, err
 	}
@@ -273,7 +275,7 @@ func loadOOXPackage(j *job, arc *zipArchive) (*ooxPackage, error) {
 		if src != "" && pkg.parts[src] == nil {
 			continue // a relationships file for a missing part: nothing reaches it
 		}
-		rels, err := parseRels(raw[name])
+		rels, err := parseRels(j, raw[name])
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
@@ -320,8 +322,8 @@ func relsName(src string) string {
 
 // parseContentTypes reads the defaults (by lower-case extension) and overrides
 // (by part name with a leading slash) of [Content_Types].xml.
-func parseContentTypes(data []byte) (map[string]string, map[string]string, error) {
-	root, _, err := parseXMLSafe(data, 1<<20)
+func parseContentTypes(j *job, data []byte) (map[string]string, map[string]string, error) {
+	root, _, err := parseXMLSafe(j, data, 1<<20)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", ooxContentTypesPart, err)
 	}
@@ -348,8 +350,8 @@ func parseContentTypes(data []byte) (map[string]string, map[string]string, error
 }
 
 // parseRels reads one relationships part.
-func parseRels(data []byte) ([]ooxRel, error) {
-	root, _, err := parseXMLSafe(data, 1<<20)
+func parseRels(j *job, data []byte) ([]ooxRel, error) {
+	root, _, err := parseXMLSafe(j, data, 1<<20)
 	if err != nil {
 		return nil, err
 	}
@@ -508,19 +510,26 @@ func (p *ooxPlan) exclude(src, rid string, d ooxDecision) {
 
 // relTarget returns the internal part a relationship of src points to.
 func (p *ooxPlan) relTarget(src, rid string) (string, bool) {
-	for _, r := range p.pkg.rels[src] {
-		if r.id == rid && !r.external {
-			name := resolveTarget(src, r.target)
-			return name, p.pkg.parts[name] != nil
+	if p.targets == nil {
+		p.targets = map[string]map[string]string{}
+	}
+	// A presentation can have as many slides as relationships, so they are indexed.
+	if p.targets[src] == nil {
+		p.targets[src] = map[string]string{}
+		for _, r := range p.pkg.rels[src] {
+			if !r.external {
+				p.targets[src][r.id] = resolveTarget(src, r.target)
+			}
 		}
 	}
-	return "", false
+	name, ok := p.targets[src][rid]
+	return name, ok && p.pkg.parts[name] != nil
 }
 
 // parsePart parses a part with the safe XML parser.
 func (p *ooxPlan) parsePart(name string) (*xmlNode, xmlStats, error) {
 	part := p.pkg.parts[name]
-	root, st, err := parseXMLSafe(part.data, p.maxNode)
+	root, st, err := parseXMLSafe(p.j, part.data, p.maxNode)
 	if err != nil {
 		return nil, st, fmt.Errorf("%s: %w", name, err)
 	}
@@ -710,7 +719,7 @@ func (p *ooxPlan) reportUnreached() {
 func (p *ooxPlan) output() ([]byte, error) {
 	var outs []zipOut
 	add := func(name string, data []byte) error {
-		o, err := newOutPart(name, data)
+		o, err := newOutPart(p.j, name, data)
 		if err != nil {
 			return err
 		}
@@ -758,9 +767,9 @@ func (p *ooxPlan) output() ([]byte, error) {
 }
 
 // newOutPart stores a part for zipWrite with the deflate method.
-func newOutPart(name string, data []byte) (zipOut, error) {
+func newOutPart(j *job, name string, data []byte) (zipOut, error) {
 	m := zipMember{name: name, method: 8, needVer: 20}
-	stored, err := zipDeflate(8, data)
+	stored, err := zipDeflate(j, 8, data)
 	if err != nil {
 		return zipOut{}, err
 	}
@@ -792,7 +801,7 @@ func (p *ooxPlan) partData(name string) ([]byte, error) {
 	if out, handled, err := cleanMetafilePart(p, name, part.data); handled {
 		return out, err
 	}
-	if imageExtMismatch(name, part.data) {
+	if imageExtMismatch(p.j, name, part.data) {
 		return nil, fmt.Errorf("%w: %s is named as an image but its content is a document", ErrUnsupported, name)
 	}
 	out, sub, err := cleanEmbedded(p.j, part.data)
@@ -972,7 +981,7 @@ func isSheetNameStop(c byte) bool {
 // container instead. Such a file can carry a second format's trailer (a PDF
 // after an EMF's records), and cleaning it as that format would drop the
 // picture's own bytes. The part is refused instead.
-func imageExtMismatch(name string, data []byte) bool {
+func imageExtMismatch(j *job, name string, data []byte) bool {
 	dot := strings.LastIndexByte(name, '.')
 	if dot < 0 {
 		return false
@@ -982,7 +991,7 @@ func imageExtMismatch(name string, data []byte) bool {
 	default:
 		return false
 	}
-	format, err := detect(data, Options{})
+	format, err := detect(j, data)
 	return err == nil && (format == FormatPDF || format == FormatZIP)
 }
 

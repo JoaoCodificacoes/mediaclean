@@ -57,7 +57,7 @@ func partsOf(data []byte) map[string]*xmlNode {
 		var buf bytes.Buffer
 		_, _ = io.Copy(&buf, rc)
 		rc.Close()
-		if root, _, err := parseXMLSafe(buf.Bytes(), 1<<22); err == nil {
+		if root, _, err := parseXMLSafe(testJob(), buf.Bytes(), 1<<22); err == nil {
 			out[zf.Name] = root
 		}
 	}

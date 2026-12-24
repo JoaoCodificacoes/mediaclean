@@ -201,17 +201,22 @@ func Clean(ctx context.Context, data []byte, opts Options) (res Result, err erro
 		return Result{}, fmt.Errorf("%w: input is %d bytes, limit is %d", ErrLimit, len(data), o.MaxInputBytes)
 	}
 	data, converted := decodeUTF16Text(data)
-	format, err := detect(data, o)
+	j := newJob(ctx, o, "")
+	j.shared.input, j.shared.probe.input = int64(len(data)), int64(len(data))
+	format, err := detect(j, data)
 	if err != nil {
 		return Result{}, err
 	}
-	j := newJob(ctx, o, format)
+	j.format = format
 	if converted {
 		j.keep(KindStructure, "UTF-16 text converted to UTF-8 (the encoding declaration is rewritten)", 1)
 	}
 	out, err := runFormat(j, data)
 	if err != nil {
 		return Result{}, err
+	}
+	if j.shared.limit != nil {
+		return Result{}, j.shared.limit
 	}
 	if err := ctx.Err(); err != nil {
 		// A cleaner that did not notice the deadline must not report success after it.

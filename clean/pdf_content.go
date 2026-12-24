@@ -2,6 +2,7 @@ package clean
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 )
 
@@ -18,7 +19,7 @@ type pdfContentStats struct {
 // operators and their operands are the same; only the white space between
 // tokens changes. Inline image data (between ID and EI) is copied as it is, and
 // an inline JPEG is refused.
-func pdfStripContent(data []byte) ([]byte, pdfContentStats, error) {
+func pdfStripContent(ctx context.Context, data []byte) ([]byte, pdfContentStats, error) {
 	var out bytes.Buffer
 	var st pdfContentStats
 	lx := &pdfLexer{b: data}
@@ -29,7 +30,10 @@ func pdfStripContent(data []byte) ([]byte, pdfContentStats, error) {
 		}
 		out.Write(tok)
 	}
-	for {
+	for n := 1; ; n++ {
+		if n&4095 == 0 && ctx.Err() != nil {
+			return nil, st, ctx.Err()
+		}
 		start, kind, end, ok := nextContentToken(data, &lx.p, &st.comments)
 		if !ok {
 			break
@@ -97,9 +101,9 @@ func pdfStripContent(data []byte) ([]byte, pdfContentStats, error) {
 func filterPropList(d *pdfDict, st *pdfContentStats) *pdfDict {
 	out := newPDFDict()
 	kept := false
-	for _, k := range d.keys {
+	for i, k := range d.keys {
 		rule, listed := pdfSchemaRule("props", k)
-		v := d.vals[k]
+		v := d.vals[i]
 		if _, isRef := v.(pdfRef); isRef || !listed || !pdfTypeOK(rule, v) {
 			st.droppedKeys++
 			continue

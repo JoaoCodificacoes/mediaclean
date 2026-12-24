@@ -159,7 +159,7 @@ func cleanODF(j *job, data []byte) ([]byte, error) {
 	})
 	typedAttrPolicy(j, "META-INF/manifest.xml", man)
 	manifestMediaTypes(j, man)
-	manOut, err := zipOutFor(mem[manIdx], serializeXML(man))
+	manOut, err := zipOutFor(j, mem[manIdx], serializeXML(man))
 	if err != nil {
 		return nil, err
 	}
@@ -322,13 +322,13 @@ func odfWriteMember(j *job, p odfMember, ctx *odfCtx) (zipOut, error) {
 			return zipOut{}, fmt.Errorf("%w: picture %q cannot be cleaned: %v", ErrUnsupported, m.name, err)
 		}
 		mergeMemberReport(j, m.name, sub.report())
-		return zipOutFor(m, cleaned)
+		return zipOutFor(j, m, cleaned)
 	case isODFPart(m.name, base):
 		cleaned, err := cleanODFPart(j, m.name, plain, ctx)
 		if err != nil {
 			return zipOut{}, err
 		}
-		return zipOutFor(m, cleaned)
+		return zipOutFor(j, m, cleaned)
 	case strings.HasPrefix(m.name, "Basic/") || strings.HasPrefix(m.name, "Scripts/"):
 		return zipOut{m: m, data: m.data, crc: m.crc, csize: m.csize, usize: m.usize}, nil
 	}
@@ -337,8 +337,8 @@ func odfWriteMember(j *job, p odfMember, ctx *odfCtx) (zipOut, error) {
 
 // zipOutFor builds the directory fields and stored bytes of a member whose
 // content is plain, with the method the original member used.
-func zipOutFor(m zipMember, plain []byte) (zipOut, error) {
-	stored, err := zipDeflate(m.method, plain)
+func zipOutFor(j *job, m zipMember, plain []byte) (zipOut, error) {
+	stored, err := zipDeflate(j, m.method, plain)
 	if err != nil {
 		return zipOut{}, err
 	}
@@ -593,10 +593,13 @@ func cleanODFBody(j *job, part string, root *xnode, ctx *odfCtx) error {
 		if v, ok := e.attrVal(nsStyle, "display-name"); ok {
 			j.keep(KindUserData, part+": style display name kept (listed): "+v, 1)
 		}
+		if v, _ := e.attrVal(nsTable, "formula"); formulaCallsOut(v) {
+			j.keep(KindScript, part+": "+callsOutNote, 1)
+		}
 	})
 	root.prune(func(c *xnode) bool {
 		switch {
-		case c.is(nsOffice, "dde-source"), c.is(nsTable, "dde-connection-decls"), c.is(nsTable, "dde-link"):
+		case c.is(nsOffice, "dde-source"), c.is(nsText, "dde-connection-decls"), c.is(nsTable, "dde-link"):
 			j.remove(KindStructure, part+": DDE link to another application removed", 1)
 			return true
 		case c.is(nsOffice, "annotation"), c.is(nsOffice, "annotation-end"):
@@ -625,7 +628,7 @@ func cleanODFBody(j *job, part string, root *xnode, ctx *odfCtx) error {
 				return true
 			}
 			j.keep(KindHidden, part+": speaker notes kept", 1)
-		case c.is(nsOffice, "scripts"), c.is(nsScript, "event-listener"):
+		case c.is(nsOffice, "scripts"), c.is(nsScript, "event-listener"), c.is(nsText, "script"):
 			if hidden {
 				j.remove(KindScript, part+": "+c.name, 1)
 				return true

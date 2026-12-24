@@ -373,6 +373,35 @@ func TestASFRewritesProcessedFramesInPlace(t *testing.T) {
 	}
 }
 
+// TestJFIFTailIsZeroedInPlace checks that the thumbnail of a JFIF header is zeroed, and the
+// header kept, in the pictures whose length must not change (ASF frames and CR3 previews).
+func TestJFIFTailIsZeroedInPlace(t *testing.T) {
+	header := []byte("JFIF\x00\x01\x02\x00\x00\x01\x00\x01")
+	seg := jpegSegment(0xE0, append(append(bytes.Clone(header), 1, 3), "CANARY773"...))
+	jpeg := append(append([]byte{0xFF, 0xD8}, seg...), 0xFF, 0xD9)
+	check := func(name string, got []byte, removed []Finding, err error) {
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(got) != len(jpeg) || !bytes.Contains(got, header) || bytes.Contains(got, []byte("CANARY")) {
+			t.Errorf("%s: got %q", name, got)
+		}
+		if _, ok := findKind(removed, KindThumbnail); !ok {
+			t.Errorf("%s: the thumbnail is not in the report", name)
+		}
+	}
+	j := newJob(context.Background(), Options{}.withDefaults(), FormatASF)
+	frame := bytes.Clone(jpeg)
+	err := jpegZeroInPlace(j, frame)
+	check("ASF", frame, j.report().Removed, err)
+
+	j = newJob(context.Background(), Options{}.withDefaults(), FormatCR3)
+	s := &cr3State{j: j, data: jpeg, out: bytes.Clone(jpeg)}
+	err = s.cleanJPEG(0, len(jpeg), "preview")
+	s.account()
+	check("CR3", s.out, j.report().Removed, err)
+}
+
 // TestASFStreamReservedZeroed checks that the four reserved bytes of a stream
 // properties object are written as zero.
 func TestASFStreamReservedZeroed(t *testing.T) {

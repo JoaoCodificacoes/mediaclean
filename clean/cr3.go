@@ -125,10 +125,13 @@ type cr3Box struct {
 	childStart int
 }
 
-func cr3Parse(data []byte, from, to int) ([]cr3Box, error) {
+func cr3Parse(j *job, data []byte, from, to int) ([]cr3Box, error) {
 	var out []cr3Box
 	p := from
 	for p < to {
+		if err := j.tick(); err != nil {
+			return nil, err
+		}
 		if to-p < 8 {
 			return nil, fmt.Errorf("%w: CR3 box header is cut short at %d", ErrMalformed, p)
 		}
@@ -192,7 +195,7 @@ func indexJPEG(b []byte) int {
 // cr3Run runs the cleaner and returns its state: the output and every claim.
 func cr3Run(j *job, data []byte) (*cr3State, error) {
 	s := &cr3State{j: j, data: data, out: append([]byte(nil), data...)}
-	top, err := cr3Parse(data, 0, len(data))
+	top, err := cr3Parse(j, data, 0, len(data))
 	if err != nil {
 		return nil, err
 	}
@@ -314,7 +317,7 @@ func (s *cr3State) moov(b cr3Box) error {
 	if err := s.claim(b.start, b.childStart); err != nil {
 		return err
 	}
-	kids, err := cr3Parse(s.data, b.childStart, b.end)
+	kids, err := cr3Parse(s.j, s.data, b.childStart, b.end)
 	if err != nil {
 		return err
 	}
@@ -370,7 +373,7 @@ func (s *cr3State) trak(b cr3Box) error {
 	if err := s.claim(b.start, b.childStart); err != nil {
 		return err
 	}
-	kids, err := cr3Parse(s.data, b.childStart, b.end)
+	kids, err := cr3Parse(s.j, s.data, b.childStart, b.end)
 	if err != nil {
 		return err
 	}
@@ -403,7 +406,7 @@ func (s *cr3State) mdia(b cr3Box) error {
 	if err := s.claim(b.start, b.childStart); err != nil {
 		return err
 	}
-	kids, err := cr3Parse(s.data, b.childStart, b.end)
+	kids, err := cr3Parse(s.j, s.data, b.childStart, b.end)
 	if err != nil {
 		return err
 	}
@@ -442,7 +445,7 @@ func (s *cr3State) minf(b cr3Box) error {
 	if err := s.claim(b.start, b.childStart); err != nil {
 		return err
 	}
-	kids, err := cr3Parse(s.data, b.childStart, b.end)
+	kids, err := cr3Parse(s.j, s.data, b.childStart, b.end)
 	if err != nil {
 		return err
 	}
@@ -482,7 +485,7 @@ func (s *cr3State) stbl(b cr3Box) error {
 	if err := s.claim(b.start, b.childStart); err != nil {
 		return err
 	}
-	kids, err := cr3Parse(s.data, b.childStart, b.end)
+	kids, err := cr3Parse(s.j, s.data, b.childStart, b.end)
 	if err != nil {
 		return err
 	}
@@ -576,7 +579,7 @@ func (s *cr3State) canon(b cr3Box) error {
 	if err := s.claim(b.start, b.childStart); err != nil {
 		return err
 	}
-	kids, err := cr3Parse(s.data, b.childStart, b.end)
+	kids, err := cr3Parse(s.j, s.data, b.childStart, b.end)
 	if err != nil {
 		return err
 	}
@@ -735,6 +738,10 @@ func (s *cr3State) tiff(b cr3Box, allow map[uint16]cr3Allow, kind Kind, what str
 	if err != nil {
 		return err
 	}
+	// The blocks found inside a colour record can all name one table.
+	if err := s.j.reuse(int64(table.to - table.from)); err != nil {
+		return err
+	}
 	if err := s.claim(from, from+8); err != nil {
 		return err
 	}
@@ -824,8 +831,13 @@ func cr3Overlaps(list []cr3Span, from, to int) bool {
 // record with the given allow list.
 func (s *cr3State) nestedTIFF(from, to int, allow map[uint16]cr3Allow, what string) error {
 	for q := from; q+8 <= to; q++ {
-		if cr3Overlaps(s.claims, q, q+8) || string(s.data[q:q+4]) != "II*\x00" {
+		// The signature is compared first: looking through the claims for every byte
+		// takes minutes on a file with many records.
+		if string(s.data[q:q+4]) != "II*\x00" || cr3Overlaps(s.claims, q, q+8) {
 			continue
+		}
+		if err := s.j.tick(); err != nil {
+			return err
 		}
 		if err := s.tiff(cr3Box{body: q, end: to}, allow, KindStructure, what); err != nil {
 			return err
@@ -979,7 +991,16 @@ func (s *cr3State) cleanJPEG(start, end int, what string) error {
 		keepSeg := (m == 0xe0 && strings.HasPrefix(string(payload), "JFIF\x00")) ||
 			(m == 0xe2 && strings.HasPrefix(string(payload), "ICC_PROFILE\x00")) ||
 			(m == 0xee && strings.HasPrefix(string(payload), "Adobe"))
-		if keepSeg {
+		if m == 0xe0 && keepSeg && len(payload) > jfifFields+2 {
+			kept++
+			tail := p + 4 + jfifFields
+			if err := s.claim(p, tail); err != nil {
+				return err
+			}
+			if err := s.zeroListed(tail, p+2+ln, KindThumbnail, what+" JFIF thumbnail zeroed"); err != nil {
+				return err
+			}
+		} else if keepSeg {
 			kept++
 			if err := s.claim(p, p+2+ln); err != nil {
 				return err

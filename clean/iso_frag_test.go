@@ -199,6 +199,21 @@ func TestFragmentedVideoSEIIsNeutralised(t *testing.T) {
 	}
 }
 
+// TestFragmentsAfterTheFirstAreCleaned: each fragment's samples are found in its own mdat.
+func TestFragmentsAfterTheFirstAreCleaned(t *testing.T) {
+	const text = "x264 - core 164 - H.264/MPEG-4 AVC codec options: ref=3 deblock=1:0:0"
+	idr := nalSample(0x65, 0x11, 36)
+	file := buildFragmentedAVC(append(lengthPrefixed(seiUnregistered(text)), idr...))
+	fragment := file[bytes.Index(file, []byte("moof"))-4:]
+	res := mustClean(t, append(bytes.Clone(file), bytes.Repeat(fragment, 2)...), Options{})
+	if bytes.Contains(res.Data, []byte("x264 - core")) {
+		t.Fatal("encoder SEI text survived in a fragment")
+	}
+	if n := bytes.Count(res.Data, idr); n != 3 {
+		t.Fatalf("picture data is in the output %d times, want 3", n)
+	}
+}
+
 // TestFragmentedAACTrackIsListedAsKept: an AAC track in a fragmented file is kept
 // and listed as encoder text, as a plain AAC track is.
 func TestFragmentedAACTrackIsListedAsKept(t *testing.T) {

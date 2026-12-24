@@ -57,7 +57,12 @@ func cleanGIF(j *job, data []byte) ([]byte, error) {
 				return nil, err
 			}
 			out = append(out, data[pos:start]...)
-			out = gifImageBlocks(j, out, data[start:end], data[start-1], int(le16(data, pos+5))*int(le16(data, pos+7)))
+			pixels := int(le16(data, pos+5)) * int(le16(data, pos+7))
+			if int64(pixels) > j.opts.MaxPixels {
+				// The screen was checked, but decoders also allocate the size of the frame.
+				return nil, fmt.Errorf("%w: GIF frame has more than %d pixels", ErrLimit, j.opts.MaxPixels)
+			}
+			out = gifImageBlocks(j, out, data[start:end], data[start-1], pixels)
 			frames++
 			pos = end
 		case 0x21:

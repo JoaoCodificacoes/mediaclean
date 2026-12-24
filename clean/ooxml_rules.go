@@ -529,9 +529,13 @@ func (p *ooxPlan) sheetRules(root *xmlNode, t *ooxTally) error {
 			}
 		case e.is(nsS, "fileSharing"):
 			t.add(true, KindAuthor, "file sharing user name", 1)
-		case e.is(nsS, "f"):
-			if hasExternalRef(e.textContent()) && err == nil {
-				err = fmt.Errorf("%w: formula refers to an external workbook", ErrUnsupported)
+		case e.is(nsS, "f"), e.is(nsS, "definedName"), e.is(nsS, "formula"), e.is(nsS, "formula1"), e.is(nsS, "formula2"):
+			f := e.textContent()
+			if (e.local == "f" && hasExternalRef(f) || formulaHasDDE(f)) && err == nil {
+				err = fmt.Errorf("%w: formula refers to an external workbook or program", ErrUnsupported)
+			}
+			if formulaCallsOut(f) {
+				t.add(false, KindScript, callsOutNote, 1)
 			}
 		}
 	})

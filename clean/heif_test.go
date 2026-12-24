@@ -699,13 +699,13 @@ func TestHEIFDetect(t *testing.T) {
 	}
 	for brand, want := range cases {
 		f := tFile{brand: brand, items: []tItem{{id: 1, typ: "hvc1", data: lenPrefixed(nal(19, []byte("S")))}}, props: [][]byte{tHvcC(hvcArray(32, nal(32, []byte("V"))))}}
-		got, err := detect(f.bytes(), Options{}.withDefaults())
+		got, err := detect(newJob(context.Background(), Options{}.withDefaults(), ""), f.bytes())
 		if err != nil || got != want {
 			t.Errorf("brand %s: detect = %s, %v; want %s", brand, got, err, want)
 		}
 	}
 	mp4 := tBox("ftyp", []byte("isom\x00\x00\x02\x00isomiso2"))
-	if got, _ := detect(mp4, Options{}.withDefaults()); got == FormatHEIC || got == FormatAVIF {
+	if got, _ := detect(newJob(context.Background(), Options{}.withDefaults(), ""), mp4); got == FormatHEIC || got == FormatAVIF {
 		t.Errorf("MP4 detected as %s", got)
 	}
 }

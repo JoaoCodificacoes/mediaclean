@@ -136,8 +136,9 @@ type cr3Sample struct {
 // cleaner decides something. Track 1 and 2 hold raw bytes that must survive.
 func cr3Generate() []byte { return cr3Build(nil) }
 
-// cr3Build is cr3Generate with extra track samples appended after the four tested ones.
-func cr3Build(extra []cr3Sample) []byte {
+// cr3Build is cr3Generate with extra track samples appended after the four tested ones
+// and records put before the metadata records.
+func cr3Build(extra []cr3Sample, records ...[]byte) []byte {
 	cmt1 := cr3TIFF([]cr3Field{
 		{0x010f, 2, 0, []byte("Canon\x00")},
 		{0x0110, 2, 0, []byte("Canon EOS M200\x00")},
@@ -179,7 +180,7 @@ func cr3Build(extra []cr3Sample) []byte {
 	udta := cr3Mk("udta", []byte("MOOVCANARY"))
 	canon = append(append([]byte{}, udta...), canon...)
 
-	var ctmd []byte
+	ctmd := bytes.Join(records, nil)
 	ctmd = append(ctmd, cr3CTMDRecord(1, []byte("TSCANARY-timing"))...)
 	nested := cr3TIFF([]cr3Field{
 		{0x0001, 3, 2, []byte{1, 0, 2, 0}},
