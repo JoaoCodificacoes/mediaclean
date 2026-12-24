@@ -194,13 +194,31 @@ func zipManyDeep(n int) []byte {
 	return atkZIP(n, func(i int) (string, []byte) { return fmt.Sprintf("%d.zip", i), inner })
 }
 
-// zipFalseSizes: a member whose sizes claim 4 GiB through ZIP64 fields.
+// zipFalseSizes: a member whose sizes claim 4 GiB.
 func zipFalseSizes(int) []byte {
 	b := zipManyEmpty(1)
 	at := bytes.Index(b, []byte("PK\x01\x02"))
 	le.PutUint32(b[at+20:], 0xFFFFFFFE)
 	le.PutUint32(b[at+24:], 0xFFFFFFFE)
 	return b
+}
+
+// zipFalse64: a member whose ZIP64 field claims sizes of 2^62 bytes.
+func zipFalse64(int) []byte {
+	b := zipManyEmpty(1)
+	at := bytes.Index(b, []byte("PK\x01\x02"))
+	end := bytes.LastIndex(b, []byte("PK\x05\x06"))
+	record := bytes.Clone(b[at:end])
+	le.PutUint32(record[20:], 0xFFFFFFFF)
+	le.PutUint32(record[24:], 0xFFFFFFFF)
+	field := le.AppendUint16(le.AppendUint16(nil, 1), 16)
+	field = le.AppendUint64(le.AppendUint64(field, 1<<62), 1<<62)
+	name := 46 + int(le.Uint16(record[28:]))
+	le.PutUint16(record[30:], uint16(len(field)))
+	record = append(record[:name:name], field...)
+	eocd := bytes.Clone(b[end:])
+	le.PutUint32(eocd[12:], uint32(len(record)))
+	return slices.Concat(b[:at], record, eocd)
 }
 
 func gzipMembers(n int) []byte { return bytes.Repeat(atkGzip(nil), n) }
@@ -299,6 +317,7 @@ func archiveAttacks() []attack {
 		{name: "zip-deep", n: 100, build: zipDeep, refuse: ErrLimit},
 		{name: "zip-many-deep", n: 400, build: zipManyDeep},
 		{name: "zip-false-sizes", build: zipFalseSizes, refuse: ErrMalformed},
+		{name: "zip-false-zip64", build: zipFalse64},
 		{name: "gzip-members", n: 60000, build: gzipMembers},
 		{name: "gzip-bomb", n: 256, build: gzipBomb, refuse: ErrLimit},
 		{name: "gzip-nested", n: 10, build: gzipNested},

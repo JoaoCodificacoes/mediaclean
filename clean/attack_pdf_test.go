@@ -2,6 +2,7 @@ package clean
 
 import (
 	"bytes"
+	"compress/lzw"
 	"fmt"
 	"strings"
 )
@@ -87,6 +88,17 @@ func pdfFormStream(filter string, data []byte) []byte {
 }
 
 func pdfFlateBomb(n int) []byte { return pdfFormStream("/FlateDecode", atkZlibZeros(n<<20)) }
+
+// pdfLZWBomb: n MiB of zeros packed with LZW.
+func pdfLZWBomb(n int) []byte {
+	var b bytes.Buffer
+	w := lzw.NewWriter(&b, lzw.MSB, 8)
+	for range n {
+		_, _ = w.Write(make([]byte, 1<<20))
+	}
+	_ = w.Close()
+	return bytes.Replace(pdfFormStream("/LZWDecode", b.Bytes()), []byte("/Filter"), []byte("/DecodeParms << /EarlyChange 0 >> /Filter"), 1)
+}
 
 // pdfChainedFlate: a stream packed with Flate n times.
 func pdfChainedFlate(n int) []byte {
@@ -182,6 +194,7 @@ func pdfAttacks() []attack {
 		{name: "pdf-shared-objects", n: 2000, build: pdfSharedObjects},
 		{name: "pdf-profile-bombs", n: 200, build: pdfProfileBombs},
 		{name: "pdf-flate-bomb", n: 256, build: pdfFlateBomb, refuse: ErrLimit},
+		{name: "pdf-lzw-bomb", n: 256, build: pdfLZWBomb, refuse: ErrLimit},
 		{name: "pdf-chained-flate", n: 8, build: pdfChainedFlate},
 		{name: "pdf-run-length", n: 60, build: pdfRunLengthBomb, refuse: ErrLimit},
 		{name: "pdf-run-length-twice", n: 60, build: pdfRunLengthTwice, refuse: ErrLimit},

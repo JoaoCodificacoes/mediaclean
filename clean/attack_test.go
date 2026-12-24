@@ -94,7 +94,12 @@ func attacks() []attack {
 	return all
 }
 
+// TestAttacks checks the time and memory of each attack. The race detector makes the code
+// about ten times slower, so CI runs this test in a step of its own without it.
 func TestAttacks(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the limits are for code without the race detector")
+	}
 	for _, a := range attacks() {
 		t.Run(a.name, func(t *testing.T) {
 			data := a.build(a.n)
