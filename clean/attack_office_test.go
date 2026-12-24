@@ -76,6 +76,14 @@ func xlsxHugeRange(int) []byte {
 	return xlsxAtk(`<dimension ref="A1:XFD1048576"/><cols><col min="1" max="16384" width="9"/></cols><sheetData><row r="1048576"><c r="XFD1048576"><v>1</v></c></row></sheetData><mergeCells count="1"><mergeCell ref="A1:XFD1048576"/></mergeCells>`)
 }
 
+// xlsxSharedStrings: a table of shared strings that is n MiB of text and declares more
+// strings than there can be.
+func xlsxSharedStrings(n int) []byte {
+	p, ov := xlsxParts()
+	p.put("xl/sharedStrings.xml", xmlDecl+`<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="4294967295" uniqueCount="4294967295"><si><t>`+strings.Repeat("a", n<<20)+`</t></si></sst>`)
+	return p.finish(ov)
+}
+
 func xlsxManyCells(n int) []byte {
 	return xlsxAtk(`<sheetData><row r="1">` + strings.Repeat(`<c r="A1"><v>1</v></c>`, n) + `</row></sheetData>`)
 }
@@ -173,6 +181,7 @@ func officeAttacks() []attack {
 		{name: "docx-part-chain", n: 5000, build: docxPartChain},
 		{name: "docx-part-bomb", n: 100, build: docxBombPart, refuse: ErrLimit},
 		{name: "xlsx-huge-range", build: xlsxHugeRange},
+		{name: "xlsx-shared-strings", n: 60, build: xlsxSharedStrings},
 		{name: "xlsx-many-cells", n: 40000, build: xlsxManyCells},
 		{name: "xlsx-formulas", n: 2000, build: xlsxFormulas},
 		{name: "odf-paragraphs", n: 45000, build: odfParagraphs},

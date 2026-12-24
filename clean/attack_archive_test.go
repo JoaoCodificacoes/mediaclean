@@ -7,6 +7,8 @@ import (
 	"compress/gzip"
 	"compress/zlib"
 	"fmt"
+	"hash/crc32"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -90,8 +92,8 @@ func zipNested(n int) []byte {
 	return b
 }
 
-// zipOverlap: n directory entries that all name the same compressed member.
-func zipOverlap(n int) []byte {
+// zipSameEntry: n directory entries that all name the same compressed member.
+func zipSameEntry(n int) []byte {
 	b := buildZIP([]zipTestEntry{{name: "a", data: make([]byte, 1<<20), method: 8}}, nil, nil)
 	at := bytes.Index(b, []byte("PK\x01\x02"))
 	end := bytes.LastIndex(b, []byte("PK\x05\x06"))
@@ -105,6 +107,54 @@ func zipOverlap(n int) []byte {
 	le.PutUint16(eocd[10:], uint16(n))
 	le.PutUint32(eocd[12:], uint32(n*len(entry)))
 	return append(out, eocd...)
+}
+
+// zipOverlap: n members with different names that share one compressed block. The data of
+// each member starts with a stored block that holds the header of the next member, so every
+// header, name, size and checksum is true.
+func zipOverlap(n int) []byte {
+	plain := make([]byte, 1<<20)
+	packed := atkDeflateZeros(len(plain))
+	var headers, records [][]byte
+	for i := n - 1; i >= 0; i-- {
+		b := atkZIPEntry(fmt.Sprintf("%04d", i), plain, packed)
+		header := b[:30+4]
+		headers = append(headers, header)
+		at := bytes.Index(b, []byte("PK\x01\x02"))
+		records = append(records, b[at:at+46+4])
+		quote := []byte{0, byte(len(header)), 0, ^byte(len(header)), 0xFF}
+		plain = append(bytes.Clone(header), plain...)
+		packed = append(append(quote, header...), packed...)
+	}
+	// packed starts with a quote of the first header; the file starts at that header.
+	out := packed[5:]
+	dir := len(out)
+	for i, r := range slices.Backward(records) {
+		le.PutUint32(r[42:], uint32((n-1-i)*(5+30+4)))
+		out = append(out, r...)
+	}
+	end := []byte("PK\x05\x06\x00\x00\x00\x00")
+	end = le.AppendUint16(le.AppendUint16(end, uint16(n)), uint16(n))
+	end = le.AppendUint32(le.AppendUint32(end, uint32(len(out)-dir)), uint32(dir))
+	return append(append(out, end...), 0, 0)
+}
+
+// atkZIPEntry is an archive with one member whose compressed bytes are given.
+func atkZIPEntry(name string, plain, packed []byte) []byte {
+	var b bytes.Buffer
+	w := zip.NewWriter(&b)
+	m, err := w.CreateRaw(&zip.FileHeader{Name: name, Method: zip.Deflate, CRC32: crc32.ChecksumIEEE(plain),
+		CompressedSize64: uint64(len(packed)), UncompressedSize64: uint64(len(plain))})
+	if err == nil {
+		_, err = m.Write(packed)
+	}
+	if err == nil {
+		err = w.Close()
+	}
+	if err != nil {
+		panic(err)
+	}
+	return b.Bytes()
 }
 
 func zipManyEmpty(n int) []byte {
@@ -241,7 +291,8 @@ func tarLinks(n int) []byte {
 func archiveAttacks() []attack {
 	return []attack{
 		{name: "zip-nested-42", n: 4, build: zipNested, refuse: ErrLimit},
-		{name: "zip-overlap", n: 10000, build: zipOverlap, refuse: ErrMalformed},
+		{name: "zip-same-entry", n: 10000, build: zipSameEntry, refuse: ErrMalformed},
+		{name: "zip-overlap", n: 250, build: zipOverlap, refuse: ErrMalformed},
 		{name: "zip-many-empty", n: 60000, build: zipManyEmpty},
 		{name: "zip-bad-gzips", n: 300, build: zipBadGzips},
 		{name: "zip-long-names", n: 100, build: zipLongNames},
