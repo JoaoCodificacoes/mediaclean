@@ -34,6 +34,9 @@ type epubCtx struct {
 	// listed holds the manifest members that the cleaner writes to the book.
 	// An unlisted member is removed, so a reference to it must not be kept.
 	listed map[string]string
+	// ids maps each identifier of the package and content documents to its
+	// generated one; see epubCollectIDs.
+	ids map[string]string
 }
 
 // cleanEPUB cleans an EPUB 2 or EPUB 3 package. The package document keeps
@@ -146,11 +149,19 @@ func cleanEPUBPass(j *job, data []byte, id string) ([]byte, error) {
 		}
 	}
 
+	ctx.ids = epubCollectIDs(j, mem, role, pkg)
+	manIDs := epubManifestIDs(pkg)
 	commonXMLClean(j, opfPath, opf)
 	xmlNamespacePolicy(j, opfPath, opf)
 	xmlVocabPolicy(j, opfPath, opf, vocabOPF)
+	epubRenameIDs(j, opfPath, opf, ctx.ids, manIDs)
+	epubPruneSpine(j, opfPath, pkg, manIDs)
+	epubTypedPolicy(j, opfPath, opf)
 	epubRenameManifestIDs(j, opfPath, pkg)
 	epubCleanOPF(j, opfPath, pkg, ident, id)
+	// The typed policies may have removed the last use of a namespace prefix, so the
+	// declarations are checked again; a second clean then finds nothing new.
+	xmlNamespacePolicy(j, opfPath, opf)
 	xmlLinkPolicy(j, opfPath, opf, linkRules{dir: path.Dir(opfPath), pkg: ctx.names})
 	opfOut := serializeXML(opf)
 
@@ -215,6 +226,7 @@ func epubMemberOut(j *job, m zipMember, opfPath string, opfOut []byte, role map[
 		}
 		commonXMLClean(j, name, root)
 		xmlNamespacePolicy(j, name, root)
+		epubTypedPolicy(j, name, root)
 		o, err := zipOutFor(m, serializeXML(root))
 		return o, err == nil, err
 	case name == "META-INF/encryption.xml":
@@ -258,6 +270,8 @@ func epubContentOut(j *job, m zipMember, mt string, obfuscated bool, oldKey, new
 		if err != nil {
 			return zipOut{}, fmt.Errorf("%s: %w", name, err)
 		}
+		epubRenameIDs(j, name, root, ctx.ids, nil)
+		epubTypedPolicy(j, name, root)
 		epubCleanNCX(j, name, root, ctx.id)
 		xmlVocabPolicy(j, name, root, vocabNCX)
 		xmlLinkPolicy(j, name, root, linkRules{dir: path.Dir(name), pkg: ctx.names})
@@ -477,6 +491,12 @@ func epubCleanOPF(j *job, name string, pkg, ident *xnode, id string) {
 			j.remove(KindProvenance, name+": collection (series or grouping metadata)", 1)
 			return true
 		}
+		// A bindings element names handlers for media types (code that runs). Once
+		// its handlers are removed it is empty, and the schema needs at least one.
+		if c.is(nsOPF, "bindings") && !hasElemChild(c) {
+			j.remove(KindScript, name+": bindings element (media type handlers) removed", 1)
+			return true
+		}
 		return false
 	})
 	md := pkg.child(nsOPF, "metadata")
@@ -641,9 +661,17 @@ func cleanEPUBXML(j *job, name string, plain []byte, mt string, ctx *epubCtx) ([
 		return false
 	})
 	xmlNamespacePolicy(j, name, root)
+	if root.docElement() == nil {
+		// The root is in a namespace this cleaner does not review (a pronunciation
+		// lexicon, a caption file, an ADE template). Removing its root would leave an
+		// empty document, so the file is refused rather than written broken.
+		return nil, fmt.Errorf("%w: EPUB document %q is in a namespace this cleaner does not review", ErrUnsupported, name)
+	}
 	if doc := root.docElement(); doc != nil && doc.ns == nsXHTML {
 		xmlVocabPolicy(j, name, root, vocabXHTML)
 	}
+	epubRenameIDs(j, name, root, ctx.ids, nil)
+	epubTypedPolicy(j, name, root)
 	lr := linkRules{dir: path.Dir(name), pkg: ctx.names}
 	xmlLinkPolicy(j, name, root, lr)
 	epubCleanScripts(j, name, root)
@@ -651,6 +679,7 @@ func cleanEPUBXML(j *job, name string, plain []byte, mt string, ctx *epubCtx) ([
 	if doc := root.docElement(); doc != nil && (doc.local == "html" && (doc.ns == nsXHTML || doc.ns == "")) {
 		epubCleanHead(j, name, doc)
 	}
+	xmlNamespacePolicy(j, name, root)
 	return serializeXML(root), nil
 }
 
@@ -730,7 +759,7 @@ func epubRenameManifestIDs(j *job, name string, pkg *xnode) {
 	}
 	changed := 0
 	pkg.eachElem(func(e *xnode) {
-		for _, attr := range []string{"idref", "fallback", "media-overlay"} {
+		for _, attr := range []string{"idref", "fallback", "media-overlay", "toc"} {
 			e.setAttrFunc("", attr, func(v string) (string, bool) {
 				if nv, ok := ids[v]; ok && nv != v {
 					changed++
@@ -1012,4 +1041,14 @@ func stripCSSComments(s []byte) ([]byte, int) {
 		}
 	}
 	return out, n
+}
+
+// hasElemChild reports whether a node has an element among its children.
+func hasElemChild(n *xnode) bool {
+	for _, c := range n.kids {
+		if c.kind == xElem {
+			return true
+		}
+	}
+	return false
 }

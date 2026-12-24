@@ -251,7 +251,9 @@ func (n *xnode) write(buf *bytes.Buffer) {
 			xmlEscape(buf, a.value, true)
 			buf.WriteByte('"')
 		}
-		if len(n.kids) == 0 {
+		// An empty text node is no content: a node left with one is written as an
+		// empty element, so a second clean writes the same bytes.
+		if !hasContentKid(n.kids) {
 			buf.WriteString("/>")
 			return
 		}
@@ -475,4 +477,15 @@ func (n *xnode) setAttrFunc(ns, local string, fn func(v string) (string, bool)) 
 			n.attrs[i].value = nv
 		}
 	}
+}
+
+// hasContentKid reports whether any child is more than an empty text node.
+func hasContentKid(kids []*xnode) bool {
+	for _, c := range kids {
+		if c.kind == xText && c.text == "" {
+			continue
+		}
+		return true
+	}
+	return false
 }

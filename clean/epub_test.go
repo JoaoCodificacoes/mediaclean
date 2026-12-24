@@ -154,7 +154,12 @@ func TestEPUBContentUnchanged(t *testing.T) {
 	files, order := epubTestFiles(t)
 	res := mustClean(t, epubPackage(t, files, order), Options{})
 	out := string(unzipAll(t, res.Data)["OEBPS/text/chap1.xhtml"])
-	for _, want := range []string{"Spine text", `href="../text/chap1.xhtml#x"`, "link", "&amp;", "é", "<title>Chapter one</title>"} {
+	// The fixture links to an identifier the package does not hold. The fragment is
+	// removed and the link to the chapter stays.
+	if !strings.Contains(out, `href="../text/chap1.xhtml"`) || strings.Contains(out, "#x") {
+		t.Errorf("link to a missing identifier not reduced to the chapter: %s", out)
+	}
+	for _, want := range []string{"Spine text", "link", "&amp;", "é", "<title>Chapter one</title>"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("chapter lost %q", want)
 		}

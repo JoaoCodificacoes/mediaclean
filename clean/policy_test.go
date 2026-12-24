@@ -315,7 +315,11 @@ func TestEPUBVocabularyInXHTML(t *testing.T) {
 			t.Errorf("chapter still holds %q", bad)
 		}
 	}
-	for _, good := range []string{`id="keep"`, `aria-label="ok"`, `title="free"`, "Wrapped text", "Spine text"} {
+	// The identifier is renamed to a generated one, so only its presence is checked.
+	if strings.Contains(out, `id="keep"`) || !strings.Contains(out, ` id="x`) {
+		t.Errorf("identifier not renamed to a generated one: %s", out)
+	}
+	for _, good := range []string{`aria-label="ok"`, `title="free"`, "Wrapped text", "Spine text"} {
 		if !strings.Contains(out, good) {
 			t.Errorf("chapter lost %q", good)
 		}

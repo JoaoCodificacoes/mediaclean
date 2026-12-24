@@ -12,6 +12,10 @@ import (
 // reported. The OpenDocument entries are the 1.2 and 1.3 namespaces. The
 // LibreOffice entries are the ones this package has reviewed: the experimental
 // loext namespace and the two OpenOffice office namespaces it writes.
+// nsSSML is the W3C speech synthesis namespace. EPUB 3 uses its ph and alphabet
+// attributes for the pronunciation of a word, which a reading system needs.
+const nsSSML = "http://www.w3.org/2001/10/synthesis"
+
 var xmlAllowedNS = map[string]bool{
 	nsXML:        true,
 	nsXLink:      true,
@@ -31,6 +35,7 @@ var xmlAllowedNS = map[string]bool{
 	nsAnim:       true,
 	nsSMILCompat: true,
 	nsSVGCompat:  true,
+	nsSSML:       true,
 	nsFO:         true,
 	nsDB:         true,
 	nsManifest:   true,
@@ -348,7 +353,7 @@ func xmlNamespacePolicy(j *job, part string, root *xnode) {
 		e.dropAttrs(func(a xattr) bool {
 			switch {
 			case a.ns == nsXMLNS:
-				return a.value != "" && !xmlAllowedNS[a.value] && !strings.Contains(used, a.local+":")
+				return a.value != "" && !xmlAllowedNS[a.value] && !prefixUsed(used, a.local)
 			case a.ns == "":
 				return strings.HasPrefix(a.local, "data-") || schemaRemovesAttr(e, a)
 			case a.ns == nsXML:
@@ -525,4 +530,27 @@ func usedText(root *xnode) string {
 	}
 	walk(root)
 	return b.String()
+}
+
+// prefixUsed reports whether a namespace prefix is written in the text: as a
+// whole name followed by a colon, such as of:=SUM(...). A longer name that ends
+// in the same letters (q: inside "Q:" or "faq:") does not count.
+func prefixUsed(text, prefix string) bool {
+	want := prefix + ":"
+	for i := 0; ; {
+		k := strings.Index(text[i:], want)
+		if k < 0 {
+			return false
+		}
+		at := i + k
+		if at == 0 || !isNameByte(text[at-1]) {
+			return true
+		}
+		i = at + len(want)
+	}
+}
+
+// isNameByte reports whether b can be part of an XML name.
+func isNameByte(b byte) bool {
+	return b == '_' || b == '-' || b == '.' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= 0x80
 }

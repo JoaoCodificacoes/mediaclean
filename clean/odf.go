@@ -117,6 +117,7 @@ func cleanODF(j *job, data []byte) ([]byte, error) {
 			odfCollectValues(j, p, ctx.values)
 		}
 	}
+	ctx.names, ctx.bookmarks = odfCollectNames(j, keptParts(parts))
 	outs := map[string]zipOut{}
 	for _, p := range parts {
 		if !p.keep || isODFPicture(p.m.name) || p.m.name == "META-INF/manifest.xml" {
@@ -143,7 +144,8 @@ func cleanODF(j *job, data []byte) ([]byte, error) {
 		}
 		outs[p.m.name] = o
 	}
-	// The manifest is pruned once the kept members are known.
+	// The manifest is pruned once the kept members are known, then its values
+	// are checked like those of the other parts.
 	man.prune(func(c *xnode) bool {
 		if !c.is(nsManifest, "file-entry") {
 			return false
@@ -155,6 +157,8 @@ func cleanODF(j *job, data []byte) ([]byte, error) {
 		j.remove(KindStructure, "manifest entry for removed member "+full, 1)
 		return true
 	})
+	typedAttrPolicy(j, "META-INF/manifest.xml", man)
+	manifestMediaTypes(j, man)
 	manOut, err := zipOutFor(mem[manIdx], serializeXML(man))
 	if err != nil {
 		return nil, err
@@ -366,6 +370,21 @@ type odfCtx struct {
 	// values holds every attribute value of the XML parts, and every fragment
 	// target. A drawing name in it is referred to, so it is not renamed.
 	values map[string]bool
+	// names maps each style, table, bookmark and field name to its generated
+	// name, and bookmarks holds the bookmark names.
+	names     map[string]string
+	bookmarks map[string]bool
+}
+
+// keptParts returns the members that are kept.
+func keptParts(parts []odfMember) []odfMember {
+	var out []odfMember
+	for _, p := range parts {
+		if p.keep {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // odfCollectValues adds the attribute values of one XML part to values. A part
@@ -408,6 +427,8 @@ func cleanODFPart(j *job, name string, plain []byte, ctx *odfCtx) ([]byte, error
 	commonXMLClean(j, name, root)
 	xmlNamespacePolicy(j, name, root)
 	xmlLinkPolicy(j, name, root, linkRules{dir: path.Dir(name), pkg: ctx.pkg, refs: ctx.refs})
+	typedAttrPolicy(j, name, root)
+	typedElemPolicy(j, name, root)
 	dropRSIDs(j, name, root)
 	switch path.Base(name) {
 	case "meta.xml":
@@ -418,6 +439,12 @@ func cleanODFPart(j *job, name string, plain []byte, ctx *odfCtx) ([]byte, error
 		if err := cleanODFBody(j, name, doc, ctx); err != nil {
 			return nil, err
 		}
+	}
+	typedConfigPolicy(j, name, root)
+	// Names are replaced after the settings and body cleaning, which match some
+	// names (the view settings) by their original value.
+	if n := renameNames(root, ctx.names, ctx.bookmarks); n > 0 {
+		j.remove(KindUserData, name+": style, table, bookmark and field names replaced with generated names", n)
 	}
 	return serializeXML(root), nil
 }

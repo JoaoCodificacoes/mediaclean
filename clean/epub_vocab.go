@@ -154,7 +154,7 @@ mode result stdDeviation kernelMatrix divisor bias targetX targetY edgeMode orde
 preserveAlpha surfaceScale diffuseConstant specularConstant specularExponent azimuth elevation pointsAtX
 pointsAtY pointsAtZ limitingConeAngle baseFrequency numOctaves seed stitchTiles xChannelSelector
 yChannelSelector tableValues slope intercept amplitude exponent radius scale z href src target
-version baseProfile media lang requiredFeatures onload`
+version baseProfile media lang requiredFeatures onload id class style xml:space`
 
 // opfElemAttrs and ncxElemAttrs use the same format as htmlElemAttrs. An element
 // not listed is unknown; an element of the DC namespace takes only dcAttrs.
