@@ -665,7 +665,7 @@ func (f *pdfFile) loadObjStm(stm int) map[int]pdfObj {
 	}
 	objs := map[int]pdfObj{}
 	for i := range nums {
-		start := int(first) + offs[i]
+		start := pdfClamp(first) + offs[i]
 		if start < 0 || start > len(data) {
 			continue
 		}
