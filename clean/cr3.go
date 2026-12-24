@@ -92,6 +92,7 @@ type cr3State struct {
 	out    []byte
 	claims []cr3Span
 	tracks []cr3Track
+	trackN int
 }
 
 func (s *cr3State) claim(from, to int) error {
@@ -204,7 +205,7 @@ func cr3Run(j *job, data []byte) (*cr3State, error) {
 		b := top[i]
 		switch b.typ {
 		case "ftyp":
-			if err := s.claim(b.start, b.end); err != nil {
+			if err := s.fixedBox(b, cr3FTYP, KindStructure, "CR3 ftyp brands set to the tested values"); err != nil {
 				return nil, err
 			}
 		case "moov":
@@ -320,7 +321,7 @@ func (s *cr3State) moov(b cr3Box) error {
 	for _, c := range kids {
 		switch {
 		case c.typ == "mvhd":
-			if err := s.dates(c); err != nil {
+			if err := s.mvhd(c); err != nil {
 				return err
 			}
 		case c.typ == "trak":
@@ -376,7 +377,9 @@ func (s *cr3State) trak(b cr3Box) error {
 	for _, c := range kids {
 		switch c.typ {
 		case "tkhd":
-			if err := s.dates(c); err != nil {
+			idx := s.trackN
+			s.trackN++
+			if err := s.tkhd(c, idx); err != nil {
 				return err
 			}
 		case "mdia":
@@ -412,10 +415,7 @@ func (s *cr3State) mdia(b cr3Box) error {
 			}
 		case "hdlr":
 			// version and flags, pre_defined, handler_type and reserved: 24 bytes. The name after them is text.
-			if c.end-c.body < 24 {
-				return fmt.Errorf("%w: CR3 hdlr is cut short", ErrMalformed)
-			}
-			if err := s.claim(c.start, c.body+24); err != nil {
+			if err := s.hdlr(c); err != nil {
 				return err
 			}
 			if err := s.zeroListed(c.body+24, c.end, KindSoftware, "CR3 hdlr handler name zeroed"); err != nil {
@@ -448,7 +448,15 @@ func (s *cr3State) minf(b cr3Box) error {
 	}
 	for _, c := range kids {
 		switch c.typ {
-		case "vmhd", "smhd", "nmhd", "gmhd", "dinf":
+		case "vmhd":
+			if err := s.fixedBox(c, cr3VMHD, KindStructure, "CR3 vmhd set to the tested value"); err != nil {
+				return err
+			}
+		case "dinf":
+			if err := s.dinf(c); err != nil {
+				return err
+			}
+		case "smhd", "nmhd", "gmhd":
 			if err := s.claim(c.start, c.end); err != nil {
 				return err
 			}
@@ -518,6 +526,18 @@ func (s *cr3State) stbl(b cr3Box) error {
 	if format != "CRAW" && format != "CTMD" {
 		return fmt.Errorf("%w: CR3 track sample format %q is not tested", ErrUnsupported, format)
 	}
+	if format == "CRAW" {
+		esz, err := u32(stsd, 8)
+		if err != nil {
+			return err
+		}
+		if uint64(stsd.body)+8+uint64(esz) != uint64(stsd.end) {
+			return fmt.Errorf("%w: CR3 CRAW sample entry does not fill the stsd box", ErrMalformed)
+		}
+		if err := s.craw(cr3Box{typ: "CRAW", start: stsd.body + 8, body: stsd.body + 16, end: stsd.end}); err != nil {
+			return err
+		}
+	}
 	if n, err := u32(stts, 4); err != nil || n != 1 {
 		return fmt.Errorf("%w: CR3 track time table is not the one-sample layout", ErrUnsupported)
 	}
@@ -584,8 +604,12 @@ func (s *cr3State) canon(b cr3Box) error {
 			if err := s.tiff(c, nil, KindGPS, "CR3 CMT4 GPS"); err != nil {
 				return err
 			}
-		case "CCTP", "CTBO":
-			if err := s.claim(c.start, c.end); err != nil {
+		case "CCTP":
+			if err := s.fixedBox(c, cr3CCTP, KindStructure, "CR3 CCTP set to the tested value"); err != nil {
+				return err
+			}
+		case "CTBO":
+			if err := s.ctbo(c); err != nil {
 				return err
 			}
 		default:

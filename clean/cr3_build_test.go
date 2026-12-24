@@ -14,7 +14,7 @@ var cr3Canaries = []string{
 	"FWCANARY", "OWNERCANARY", "AFCANARY", "GPSCANARY", "THUMBCANARY",
 	"XMPCANARY", "PRVWEXIFCANARY", "TRACKEXIFCANARY", "TSCANARY",
 	"COLOURDROPCANARY", "CNCVCANARY", "HDLRCANARY", "UNKNOWNBOXCANARY",
-	"FREEBOXCANARY", "TAILCANARY", "GAPCANARY", "AFTEREOICANARY", "CTMDTAILCANARY",
+	"FREEBOXCANARY", "CDI1CANARY", "TAILCANARY", "GAPCANARY", "AFTEREOICANARY", "CTMDTAILCANARY",
 	"UNKUUIDCANARY", "MOOVCANARY", "NESTEDCANARY", "TYPECANARY",
 }
 
@@ -171,7 +171,8 @@ func cr3Build(extra []cr3Sample) []byte {
 	blocks = append(blocks, cr3Mk("CMT4", cmt4)...)
 	blocks = append(blocks, cr3Mk("THMB", thmb)...)
 	blocks = append(blocks, cr3Mk("CNCV", []byte("CNCVCANARY"))...)
-	blocks = append(blocks, cr3Mk("CCTP", cr3FullBox(cr3BE32(0)))...)
+	blocks = append(blocks, cr3Mk("CCTP", cr3CCTP)...)
+	blocks = append(blocks, cr3Mk("CTBO", cr3CTBOBody())...)
 	blocks = append(blocks, cr3Mk("free", []byte("FREEBOXCANARY"))...)
 	blocks = append(blocks, cr3Mk("XTRA", []byte("UNKNOWNBOXCANARY"))...)
 	canon := cr3UUIDBox(cr3UUIDCMT, blocks)
@@ -222,7 +223,7 @@ func cr3Assemble(samples []cr3Sample, canon []byte) []byte {
 	xmp := cr3UUIDBox(cr3UUIDXMP, []byte("<x:xmpmeta>XMPCANARY</x:xmpmeta>"))
 	prvw := cr3UUIDBox(cr3UUIDPRVW, append(append([]byte("PRVWHEADER"), cr3JPEG("PRVWEXIFCANARY")...), []byte("AFTEREOICANARY")...))
 	unk := cr3UUIDBox("11223344556677889900aabbccddeeff", []byte("UNKUUIDCANARY"))
-	ftyp := cr3Mk("ftyp", []byte("crx \x00\x00\x00\x01crx "))
+	ftyp := cr3Mk("ftyp", []byte("crx \x00\x00\x00\x01crx isom"))
 	offsets := make([]uint64, len(samples))
 	moov := cr3Mk("moov", cr3MoovBody(samples, canon, offsets))
 	start := uint64(len(ftyp) + len(moov) + len(xmp) + len(prvw) + len(unk) + 8)
@@ -245,7 +246,9 @@ func cr3Assemble(samples []cr3Sample, canon []byte) []byte {
 // cr3MoovBody builds the moov body: mvhd, four tracks with dates set, and the
 // Canon uuid box.
 func cr3MoovBody(samples []cr3Sample, canon []byte, offsets []uint64) []byte {
-	mvhd := cr3Mk("mvhd", cr3FullBox(cr3BE32(0x11111111), cr3BE32(0x22222222), make([]byte, 80)))
+	mv := append([]byte(nil), cr3MVHD...)
+	copy(mv[4:12], append(cr3BE32(0x11111111), cr3BE32(0x22222222)...))
+	mvhd := cr3Mk("mvhd", mv)
 	out := append([]byte{}, mvhd...)
 	for i, s := range samples {
 		out = append(out, cr3TrackBox(i, s, offsets[i])...)
@@ -256,17 +259,26 @@ func cr3MoovBody(samples []cr3Sample, canon []byte, offsets []uint64) []byte {
 // cr3TrackBox builds one trak: tkhd and mdhd with dates, and the one-sample
 // sample table.
 func cr3TrackBox(i int, s cr3Sample, off uint64) []byte {
-	tkhd := cr3Mk("tkhd", cr3FullBox(cr3BE32(0x33333333), cr3BE32(0x44444444), make([]byte, 76)))
+	tk := append([]byte(nil), cr3TKHD...)
+	copy(tk[4:12], append(cr3BE32(0x33333333), cr3BE32(0x44444444)...))
+	copy(tk[12:16], cr3BE32(uint32(i+1)))
+	tkhd := cr3Mk("tkhd", tk)
 	mdhd := cr3Mk("mdhd", cr3FullBox(cr3BE32(0x55555555), cr3BE32(0x66666666), make([]byte, 12)))
 	entry := append(append(cr3BE32(8+16), []byte(s.format)...), make([]byte, 16)...)
+	if s.format == "CRAW" {
+		entry = cr3CRAWEntry()
+	}
 	stsd := cr3Mk("stsd", cr3FullBox(cr3BE32(1), entry))
 	stts := cr3Mk("stts", cr3FullBox(cr3BE32(1), cr3BE32(1), cr3BE32(1)))
 	stsc := cr3Mk("stsc", cr3FullBox(cr3BE32(1), cr3BE32(1), cr3BE32(1), cr3BE32(1)))
 	stsz := cr3Mk("stsz", cr3FullBox(cr3BE32(uint32(len(s.data))), cr3BE32(1)))
 	co64 := cr3Mk("co64", cr3FullBox(cr3BE32(1), cr3BE64(off)))
 	stbl := cr3Mk("stbl", append(append(append(append(stsd, stts...), stsc...), stsz...), co64...))
-	minf := cr3Mk("minf", stbl)
-	hdlr := cr3Mk("hdlr", append(make([]byte, 24), []byte("HDLRCANARY\x00")...))
+	dinf := cr3Mk("dinf", cr3Mk("dref", cr3DREF))
+	minf := cr3Mk("minf", append(append(cr3Mk("vmhd", cr3VMHD), dinf...), stbl...))
+	handler := append(make([]byte, 8), []byte("vide")...)
+	handler = append(handler, make([]byte, 12)...)
+	hdlr := cr3Mk("hdlr", append(handler, []byte("HDLRCANARY\x00")...))
 	mdia := cr3Mk("mdia", append(append(mdhd, hdlr...), minf...))
 	return cr3Mk("trak", append(tkhd, mdia...))
 }
@@ -274,4 +286,30 @@ func cr3TrackBox(i int, s cr3Sample, off uint64) []byte {
 // cr3Count counts the occurrences of a text in data.
 func cr3Count(data []byte, text string) int {
 	return bytes.Count(data, []byte(text))
+}
+
+// cr3CTBOBody builds the Canon offset table: five entries with their indexes and
+// zero offsets and sizes, which the cleaner accepts.
+func cr3CTBOBody() []byte {
+	out := cr3BE32(5)
+	for i := 1; i <= 5; i++ {
+		out = append(out, cr3BE32(uint32(i))...)
+		out = append(out, make([]byte, 16)...)
+	}
+	return out
+}
+
+// cr3CRAWEntry builds a raw sample entry in the tested layout: the shared visual
+// header with a 1624x1080 size, the four-byte gap and one free child.
+func cr3CRAWEntry() []byte {
+	h := append([]byte(nil), cr3CRAWHeader...)
+	copy(h[32:36], []byte{0x06, 0x58, 0x04, 0x38})
+	child := cr3Mk("free", []byte("FREEBOXCANARY"))
+	cdi := cr3Mk("CDI1", append(make([]byte, 8), []byte("CDI1CANARY")...))
+	out := append(h, []byte{0x00, 0x01, 0x00, 0x01}...)
+	out = append(out, cr3Mk("CMP1", cr3CMP1)...)
+	out = append(out, cdi...)
+	out = append(out, child...)
+	copy(out[0:4], cr3BE32(uint32(len(out))))
+	return out
 }

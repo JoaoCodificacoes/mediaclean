@@ -277,3 +277,157 @@ func TestCR3RefusesTableOverTIFFHeader(t *testing.T) {
 		t.Fatalf("table over header: want ErrMalformed naming the header, got %v", err)
 	}
 }
+
+// cr3PatchAfter overwrites bytes at a fixed offset after the first occurrence of
+// a box type (the body starts 4 bytes after the type).
+func cr3PatchAfter(t *testing.T, data []byte, typ string, at int, val []byte) []byte {
+	t.Helper()
+	i := bytes.Index(data, []byte(typ))
+	if i < 0 {
+		t.Fatalf("no %s box in the generated file", typ)
+	}
+	out := append([]byte(nil), data...)
+	copy(out[i+4+at:], val)
+	return out
+}
+
+// TestCR3RefusesCTBOOffsetOutsideFile checks that a CTBO offset that points past
+// the end of the file is refused, not kept.
+func TestCR3RefusesCTBOOffsetOutsideFile(t *testing.T) {
+	in := cr3PatchAfter(t, cr3Generate(), "CTBO", 4+4, []byte("CANARY77"))
+	_, err := Clean(context.Background(), in, Options{})
+	if !errors.Is(err, ErrMalformed) || !strings.Contains(err.Error(), "CTBO") {
+		t.Fatalf("CTBO offset: want ErrMalformed naming CTBO, got %v", err)
+	}
+}
+
+// TestCR3RefusesHandlerTypeCanary checks that an hdlr handler type that is not
+// vide, soun or meta is refused.
+func TestCR3RefusesHandlerTypeCanary(t *testing.T) {
+	in := cr3PatchAfter(t, cr3Generate(), "hdlr", 8, []byte("CANA"))
+	_, err := Clean(context.Background(), in, Options{})
+	if !errors.Is(err, ErrMalformed) || !strings.Contains(err.Error(), "handler") {
+		t.Fatalf("handler type: want ErrMalformed naming the handler, got %v", err)
+	}
+}
+
+// TestCR3RefusesTrackIDCanary checks that a tkhd track id that does not match the
+// track's position is refused.
+func TestCR3RefusesTrackIDCanary(t *testing.T) {
+	in := cr3PatchAfter(t, cr3Generate(), "tkhd", 12, []byte{0x09, 0, 0, 0})
+	_, err := Clean(context.Background(), in, Options{})
+	if !errors.Is(err, ErrMalformed) || !strings.Contains(err.Error(), "track") {
+		t.Fatalf("track id: want ErrMalformed naming the track, got %v", err)
+	}
+}
+
+// TestCR3RefusesTrackSizeCanary checks that a tkhd width holding text is refused.
+func TestCR3RefusesTrackSizeCanary(t *testing.T) {
+	in := cr3PatchAfter(t, cr3Generate(), "tkhd", 76, []byte("CANA"))
+	_, err := Clean(context.Background(), in, Options{})
+	if !errors.Is(err, ErrMalformed) || !strings.Contains(err.Error(), "size") {
+		t.Fatalf("track size: want ErrMalformed naming the size, got %v", err)
+	}
+}
+
+// TestCR3RefusesCRAWHeaderCanary checks that a planted value in the shared CRAW
+// visual header is refused, not kept.
+func TestCR3RefusesCRAWHeaderCanary(t *testing.T) {
+	data := cr3Generate()
+	i := bytes.Index(data, []byte("CRAW"))
+	if i < 0 {
+		t.Fatal("no CRAW sample entry in the generated file")
+	}
+	out := append([]byte(nil), data...)
+	copy(out[i+8:], []byte("CANARY77"))
+	_, err := Clean(context.Background(), out, Options{})
+	if !errors.Is(err, ErrMalformed) || !strings.Contains(err.Error(), "CRAW") {
+		t.Fatalf("CRAW header: want ErrMalformed naming CRAW, got %v", err)
+	}
+}
+
+// TestCR3RefusesCMP1Canary checks that a planted value in the CMP1 sensor box is
+// refused, not kept.
+func TestCR3RefusesCMP1Canary(t *testing.T) {
+	in := cr3PatchAfter(t, cr3Generate(), "CMP1", 0, []byte("CANARY77"))
+	_, err := Clean(context.Background(), in, Options{})
+	if !errors.Is(err, ErrMalformed) || !strings.Contains(err.Error(), "CMP1") {
+		t.Fatalf("CMP1: want ErrMalformed naming CMP1, got %v", err)
+	}
+}
+
+// TestCR3RefusesCMP1EnumAndSizeValues checks that a CMP1 sensor size above the
+// limit, and an enum-like byte outside the tested values, are refused.
+func TestCR3RefusesCMP1EnumAndSizeValues(t *testing.T) {
+	cases := map[string]struct {
+		at  int
+		val []byte
+	}{
+		"size":  {10, []byte("CA")},
+		"value": {25, []byte{0x99}},
+	}
+	for name, c := range cases {
+		in := cr3PatchAfter(t, cr3Generate(), "CMP1", c.at, c.val)
+		_, err := Clean(context.Background(), in, Options{})
+		if !errors.Is(err, ErrMalformed) || !strings.Contains(err.Error(), "CMP1") {
+			t.Fatalf("CMP1 %s: want ErrMalformed naming CMP1, got %v", name, err)
+		}
+	}
+}
+
+// TestCR3ReplacesFixedBoxes checks that a planted value in a fixed box (ftyp,
+// vmhd, dref, CCTP) is replaced by the tested bytes, not kept.
+func TestCR3ReplacesFixedBoxes(t *testing.T) {
+	// ftyp's major brand must stay "crx " or the file is not detected as CR3, so the
+	// planted value goes into the compatible brand at offset 8.
+	boxes := map[string]struct {
+		typ   string
+		at    int
+		value []byte
+	}{
+		"ftyp": {"ftyp", 8, cr3FTYP},
+		"vmhd": {"vmhd", 0, cr3VMHD},
+		"dref": {"dref", 0, cr3DREF},
+		"CCTP": {"CCTP", 0, cr3CCTP},
+	}
+	for name, b := range boxes {
+		in := cr3PatchAfter(t, cr3Generate(), b.typ, b.at, []byte("CANARY77"))
+		res, err := Clean(context.Background(), in, Options{})
+		if err != nil {
+			t.Fatalf("%s: clean failed: %v", name, err)
+		}
+		out := res.Data
+		if bytes.Contains(out, []byte("CANARY77")) {
+			t.Fatalf("%s: planted value survived", name)
+		}
+		if !bytes.Contains(out, b.value) {
+			t.Fatalf("%s: tested bytes not written", name)
+		}
+	}
+}
+
+// TestCR3RefusesModelPastBlock checks that a model name whose value offset points
+// past its TIFF block is refused, not read past the block.
+func TestCR3RefusesModelPastBlock(t *testing.T) {
+	in := cr3Generate()
+	// IFD entry: tag 0x0110, type 2 (ASCII), count, then the value offset.
+	at := bytes.Index(in, []byte("\x10\x01\x02\x00"))
+	if at < 0 {
+		t.Fatal("no model entry in the generated file")
+	}
+	binary.LittleEndian.PutUint32(in[at+8:], 0xfffff000)
+	_, err := Clean(context.Background(), in, Options{})
+	if !errors.Is(err, ErrMalformed) || !strings.Contains(err.Error(), "model name") {
+		t.Fatalf("model past block: want ErrMalformed naming the model, got %v", err)
+	}
+}
+
+// TestCR3SameTIFFHeadersRefusesNewHeader checks that a result holding a TIFF header
+// the input did not have is refused.
+func TestCR3SameTIFFHeadersRefusesNewHeader(t *testing.T) {
+	s := &cr3State{data: []byte("abcdefghijkl"), out: []byte("ab\x49\x49\x2a\x00ghijkl")}
+	err := s.sameTIFFHeaders()
+	if !errors.Is(err, ErrMalformed) || !strings.Contains(err.Error(), "TIFF header") {
+		t.Fatalf("new header: want ErrMalformed naming the TIFF header, got %v", err)
+	}
+}

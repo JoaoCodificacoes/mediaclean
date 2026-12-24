@@ -145,8 +145,21 @@ Kept:
   the CMT3 list.
 - The track sample descriptions (CRAW, CTMD) and the sample tables of the one-sample layout.
 
+Fixed boxes: these are checked, and their bytes are written as the tested values, so a
+planted value in them is replaced. The seven bodies share the bytes (ftyp, vmhd, dref,
+CCTP, mvhd after its dates, the tkhd fields other than the track id, width and height, the
+hdlr fixed fields, the CRAW sample header and the CMP1 body). The checks that vary:
+- hdlr: the handler type is vide, soun or meta; the rest of the fixed part is zeroed.
+- tkhd: the track id equals the track's position (1 to 4); width and height are at most 16384.
+- CTBO: five entries; each index equals its position; each offset and size lies inside the file.
+- CRAW sample entry: the visual header matches the tested bytes apart from the size and the
+  width and height (at most 16384); the four-byte gap is one of the two tested values.
+- CMP1: the tested bytes; four 16-bit sizes at most 16384; five enum-like bytes limited to the
+  values seen on the tested bodies.
+
 Removed, zeroed and listed: THMB; the XMP packet; the other Canon uuid children (CNCV, free
-and any unknown box); CMT4 (GPS, header kept); CMT1 DateTime, Artist and Copyright; the other
+and any unknown box); in each raw track's CRAW sample entry, CDI1 (with IAD1 inside it), JPEG
+and free children; CMT4 (GPS, header kept); CMT1 DateTime, Artist and Copyright; the other
 CMT2 and CMT3 entries; the creation and modification times of mvhd, tkhd and mdhd; the hdlr
 handler name; the other CTMD records (types 1, 3, 4, 5); the preview JPEG and the JPEG
 track's APP segments other than JFIF, ICC profile and Adobe; top-level free and unknown boxes;
@@ -156,8 +169,15 @@ Refused, not cleaned: big-endian TIFF blocks, a model not on the tested list, an
 layout other than one sample in one chunk, a fourth track that is not CTMD, a fifth or later
 track, a box size that runs past its parent, a TIFF value that points into its header or
 entry table, an IFD table that overlaps another TIFF header, a result that would create a
-TIFF header, a model name that runs past its block, and a sample that overlaps a region the
+TIFF header, a model name that runs past its block, a fixed box whose size or value is not
+the tested one (CTBO offsets outside the file, a hdlr type other than vide, soun or meta, a
+track id that is not its position, a width or height above 16384, a CRAW header that differs,
+a CMP1 byte or size outside the tested values), and a sample that overlaps a region the
 cleaner changes.
+
+Not done yet: the element-level zeroing of the CameraSettings (0x1) and ShotInfo (0x4) entries
+(sequence number, camera temperature, self timer, flash guide number, auto-rotate, record and
+easy mode, control mode). The maker-note tags are kept whole for now.
 
 Found on the way: in the first colour record, the bytes after IFD0 hold a next-IFD pointer
 and a further value. Clearing them changed the white balance (the gate failed on the M200).
