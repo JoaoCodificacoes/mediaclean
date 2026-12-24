@@ -31,8 +31,6 @@ const (
 	FormatPNM     Format = "PNM"
 	FormatSVG     Format = "SVG"
 	FormatSVGZ    Format = "SVGZ"
-	FormatGZIP    Format = "GZIP"
-	FormatTARGZ   Format = "TAR.GZ"
 	FormatMP4     Format = "MP4"
 	FormatMOV     Format = "MOV"
 	FormatM4A     Format = "M4A"
@@ -48,6 +46,8 @@ const (
 	FormatAIFF    Format = "AIFF"
 	FormatFLAC    Format = "FLAC"
 	FormatZIP     Format = "ZIP"
+	FormatODF     Format = "ODF"
+	FormatEPUB    Format = "EPUB"
 	FormatTorrent Format = "TORRENT"
 	FormatTAR     Format = "TAR"
 	FormatXML     Format = "XML"
@@ -65,6 +65,8 @@ const (
 	FormatHEIC    Format = "HEIC"
 	FormatAVIF    Format = "AVIF"
 	FormatCR3     Format = "CR3"
+	FormatGZIP    Format = "GZIP"
+	FormatTARGZ   Format = "TAR.GZ"
 )
 
 // Kind says what a removed or kept item is. The values are stable: callers may

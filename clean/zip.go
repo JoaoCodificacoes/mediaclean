@@ -41,6 +41,8 @@ type zipMember struct {
 	usize   uint32
 	madeBy  uint16
 	needVer uint16
+	dosTime uint16
+	dosDate uint16
 	intAttr uint16
 	extAttr uint32
 	extra   []byte
@@ -271,6 +273,8 @@ func readCentral(data []byte, pos, cdEnd int) (zipMember, int, error) {
 		madeBy:  le16(data, pos+4),
 		needVer: le16(data, pos+6),
 		flags:   le16(data, pos+8),
+		dosTime: le16(data, pos+12),
+		dosDate: le16(data, pos+14),
 		method:  le16(data, pos+10),
 		crc:     le32(data, pos+16),
 		csize:   le32(data, pos+20),

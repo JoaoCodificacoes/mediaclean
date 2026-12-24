@@ -158,7 +158,7 @@ func stdlibZIP(t *testing.T, members map[string][]byte, order []string, comment 
 }
 
 // tinyPNGWithText returns a 4x4 PNG with a tEXt chunk holding text.
-func tinyPNGWithText(t *testing.T, text string) []byte {
+func tinyPNGWithText(t testing.TB, text string) []byte {
 	t.Helper()
 	img := image.NewNRGBA(image.Rect(0, 0, 4, 4))
 	for i := range img.Pix {

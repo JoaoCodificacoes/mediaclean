@@ -46,6 +46,10 @@ func runFormat(j *job, data []byte) ([]byte, error) {
 		return cleanFLAC(j, data)
 	case FormatZIP:
 		return cleanZIP(j, data)
+	case FormatODF:
+		return cleanODF(j, data)
+	case FormatEPUB:
+		return cleanEPUB(j, data)
 	case FormatTorrent:
 		return cleanTorrent(j, data)
 	case FormatTAR:

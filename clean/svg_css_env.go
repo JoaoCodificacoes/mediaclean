@@ -19,6 +19,10 @@ type cssEnv struct {
 	// selectors name elements of any vocabulary, so the SVG element and attribute
 	// checks do not apply; external references are still refused.
 	standalone bool
+	// pkg is set for a sheet inside an EPUB package. A reference then is kept only
+	// when it names a member of that package (see standaloneRefOK). Nil for a
+	// sheet that is a file of its own.
+	pkg *linkRules
 	// drops and keeps are the findings for the report.
 	drops []cssDrop
 	keeps []string
