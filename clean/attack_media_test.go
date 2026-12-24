@@ -306,6 +306,8 @@ func mediaAttacks() []attack {
 		{name: "mp4-huge-tables", build: mp4HugeTables, refuse: ErrMalformed},
 		{name: "mp4-shared-runs", n: 20000, build: mp4SharedRuns},
 		{name: "mp4-run-offset-overflow", build: mp4RunOffsetOverflow},
+		{name: "heif-extents", n: 30000, build: heifExtents},
+		{name: "heif-ref-chain", n: 8000, build: heifRefChain},
 		{name: "mkv-many-voids", n: 90000, build: mkvManyVoids},
 		{name: "mkv-many-clusters", n: 30000, build: mkvManyClusters},
 		{name: "mkv-deep", n: 4000, build: mkvDeep},
