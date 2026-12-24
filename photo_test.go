@@ -183,7 +183,7 @@ func TestPhotoTruncatedNeverPanics(t *testing.T) {
 
 func decodeOut(t *testing.T, data []byte) image.Image {
 	t.Helper()
-	img, err := decodeImage(formatJPEG, data)
+	img, err := decodeImage(formatJPEG, bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}

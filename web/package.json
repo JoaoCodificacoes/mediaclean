@@ -1,6 +1,6 @@
 {
   "name": "mediaclean",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Checks and shrinks photos, GIFs and short video clips in the browser before upload.",
   "license": "MIT",
   "type": "module",

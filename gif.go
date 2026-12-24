@@ -28,12 +28,12 @@ func processGIF(ctx context.Context, l Limits, data []byte) (Result, error) {
 	if err := checkCtx(ctx); err != nil {
 		return Result{}, err
 	}
-	g, err := gif.DecodeAll(bytes.NewReader(data))
-	if err != nil {
-		return Result{}, refuse(ReasonBadType)
-	}
+	g, decodeErr := gif.DecodeAll(ctxReader{ctx, bytes.NewReader(data)})
 	if err := checkCtx(ctx); err != nil {
 		return Result{}, err
+	}
+	if decodeErr != nil {
+		return Result{}, refuse(ReasonBadType)
 	}
 	out, err := encodeGIF(g, int(l.GIFStoredBytes))
 	if err != nil {
