@@ -991,7 +991,16 @@ func (s *cr3State) cleanJPEG(start, end int, what string) error {
 		keepSeg := (m == 0xe0 && strings.HasPrefix(string(payload), "JFIF\x00")) ||
 			(m == 0xe2 && strings.HasPrefix(string(payload), "ICC_PROFILE\x00")) ||
 			(m == 0xee && strings.HasPrefix(string(payload), "Adobe"))
-		if keepSeg {
+		if m == 0xe0 && keepSeg && len(payload) > jfifFields+2 {
+			kept++
+			tail := p + 4 + jfifFields
+			if err := s.claim(p, tail); err != nil {
+				return err
+			}
+			if err := s.zeroListed(tail, p+2+ln, KindThumbnail, what+" JFIF thumbnail zeroed"); err != nil {
+				return err
+			}
+		} else if keepSeg {
 			kept++
 			if err := s.claim(p, p+2+ln); err != nil {
 				return err
