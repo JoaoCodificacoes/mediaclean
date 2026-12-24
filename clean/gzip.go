@@ -63,7 +63,11 @@ func gzipInflateMembers(j *job, data []byte) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%w: bad gzip stream", ErrMalformed)
 		}
-		out = append(out, body...)
+		if out == nil {
+			out = body // nearly every file has one member; a copy of it could be 64 MiB
+		} else {
+			out = append(out, body...)
+		}
 		rest = rest[len(rest)-br.Len():]
 		if len(rest) < 2 || rest[0] != 0x1F || rest[1] != 0x8B {
 			break

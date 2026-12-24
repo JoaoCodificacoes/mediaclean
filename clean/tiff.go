@@ -479,7 +479,8 @@ func (p *tiffParser) checkStrips(n *tiffIFD) error {
 		return err
 	}
 	// Pages can share one table, and each of its strips is then checked and written again.
-	if err := p.j.reuse(int64(8 * len(offs))); err != nil {
+	// A strip takes two numbers here and two in the list of covered bytes.
+	if err := p.j.reuse(int64(32 * len(offs))); err != nil {
 		return err
 	}
 	for i := range offs {
