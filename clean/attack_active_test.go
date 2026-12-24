@@ -262,7 +262,7 @@ func activeOffice() []activeCase {
 		{name: "word field INCLUDEPICTURE", data: field(`INCLUDEPICTURE "` + atkURL + `" \d`)}, {name: "word field INCLUDETEXT", data: field(`INCLUDETEXT "` + atkURL + `"`)},
 		{name: "word field IMPORT", data: field(`IMPORT "` + atkURL + `"`)}, {name: "word field LINK", data: field(`LINK Excel.Sheet "ATKMARK"`)},
 		{name: "word field with a nested address", data: atkDOCX("word/document.xml", atkDocHead+`<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>INCLUDEPICTURE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>QUOTE "http://127.0.0.1:9/"</w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:instrText> "ATKMARK"</w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:body></w:document>`)}, {name: "word field switch first", data: field(`INCLUDEPICTURE \d "` + atkURL + `"`)}, {name: "word field without space", data: field(`DDEAUTO"cmd" "ATKMARK"`)},
-		{name: "word field DATABASE", data: field(`DATABASE \d "ATKMARK"`)}, {name: "word field EMBED", data: field(`EMBED ATKMARK`)},
+		{name: "word field DATABASE", data: field(`DATABASE \d "ATKMARK"`)}, {name: "word field RD", data: field(`RD "` + atkURL + `"`)}, {name: "word field EMBED", data: field(`EMBED ATKMARK`)},
 		{name: "word DDE split over runs", data: atkDOCX("word/document.xml", atkDocHead+`<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>DD</w:instrText></w:r><w:r><w:instrText>EAUTO ATKMARK</w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:body></w:document>`)},
 		{name: "word template", data: atkDOCX("word/_rels/settings.xml.rels", rels([4]string{"rId1", relBase + "attachedTemplate", atkURL, "External"}, [4]string{"rId2", relBase + "printerSettings", "printerSettings1.bin", ""}))},
 		{name: "word frame", data: rel("frame", atkURL, "External")}, {name: "word sub-document", data: rel("subDocument", atkURL, "External")},
@@ -317,7 +317,9 @@ func activeOffice() []activeCase {
 		`<svg xmlns="http://www.w3.org/2000/svg"><image href="` + atkURL + `"/></svg>`, `<svg xmlns="http://www.w3.org/2000/svg"><script href="` + atkURL + `"/></svg>`,
 		`<math xmlns="http://www.w3.org/1998/Math/MathML"><maction href="javascript:ATKMARK"><mi>x</mi></maction></math>`,
 		`<p style="background:url(` + atkURL + `)">x</p>`, `<style>@import '` + atkURL + `';</style>`, `<link rel="stylesheet" href="` + atkURL + `"/>`,
-		`<applet code="ATKMARK"/>`, `<table background="` + atkURL + `"><tr><td/></tr></table>`, `<marquee onstart="ATKMARK()">x</marquee>`,
+		`<body background="` + atkURL + `"/>`, `<body background="file:///C:/ATKMARK.png"/>`, `<applet code="ATKMARK"/>`,
+		`<q cite="file:///C:/Users/ATKMARK/a.html">x</q>`, `<blockquote cite="C:\ATKMARK\a.html"><p>x</p></blockquote>`,
+		`<ins cite="\\ATKMARK\share\a">x</ins>`, `<img src="" alt="" longdesc="file:///home/ATKMARK/a"/>`, `<p itemscope="" itemid="/home/ATKMARK">x</p>`, `<table background="` + atkURL + `"><tr><td/></tr></table>`, `<marquee onstart="ATKMARK()">x</marquee>`,
 	} {
 		out = append(out, activeCase{name: fmt.Sprintf("epub %d %s", i, b), data: epubAtk("OEBPS/text/chap1.xhtml", `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head><body>`+b+`</body></html>`)})
 	}

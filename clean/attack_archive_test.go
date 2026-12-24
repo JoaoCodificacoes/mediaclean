@@ -194,6 +194,13 @@ func zipManyDeep(n int) []byte {
 	return atkZIP(n, func(i int) (string, []byte) { return fmt.Sprintf("%d.zip", i), inner })
 }
 
+// zipManyTiny: archives of thousands of tiny pictures, each of which is packed again.
+func zipManyTiny(n int) []byte {
+	svg := atkSVG("", "")
+	inner := atkZIP(3000, func(i int) (string, []byte) { return fmt.Sprintf("%d.svg", i), svg })
+	return atkZIP(n, func(i int) (string, []byte) { return fmt.Sprintf("%d.zip", i), inner })
+}
+
 // zipFalseSizes: a member whose sizes claim 4 GiB.
 func zipFalseSizes(int) []byte {
 	b := zipManyEmpty(1)
@@ -315,6 +322,7 @@ func archiveAttacks() []attack {
 		{name: "zip-bad-gzips", n: 300, build: zipBadGzips},
 		{name: "zip-long-names", n: 100, build: zipLongNames},
 		{name: "zip-deep", n: 100, build: zipDeep, refuse: ErrLimit},
+		{name: "zip-many-tiny", n: 40, build: zipManyTiny},
 		{name: "zip-many-deep", n: 400, build: zipManyDeep},
 		{name: "zip-false-sizes", build: zipFalseSizes, refuse: ErrMalformed},
 		{name: "zip-false-zip64", build: zipFalse64},

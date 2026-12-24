@@ -267,6 +267,16 @@ func (lr linkRules) rewriteHTMLAttrs(j *job, part string, n *xnode) {
 			return !ok || loadsOnOpen(n, a)
 		case "srcset", "imagesrcset":
 			return !lr.srcsetOK(n, a.value)
+		case "background":
+			full, ok := linkAllowed(a.value, lr.dir, lr.pkg)
+			if ok && full != "" && lr.refs != nil {
+				lr.refs[full] = true
+			}
+			return !ok || loadsOnOpen(n, a)
+		case "manifest":
+			return true // only browsers used it, to download the files it names
+		case "cite", "longdesc", "profile", "itemid":
+			return localPath(a.value)
 		}
 		return false
 	}, func(a xattr) {
@@ -274,8 +284,16 @@ func (lr linkRules) rewriteHTMLAttrs(j *job, part string, n *xnode) {
 		if a.local == "srcdoc" {
 			kind = KindScript
 		}
-		j.remove(kind, part+": attribute "+a.local+" of "+n.name+" removed (it loads, contacts or runs something)", 1)
+		j.remove(kind, part+": attribute "+a.local+" of "+n.name+" removed (it loads, contacts or runs something, or names a local file)", 1)
 	})
+}
+
+// localPath reports whether a value names a file on a computer or a local network. Other
+// values that linkAllowed does not know, such as urn:isbn, name something public.
+func localPath(v string) bool {
+	v = strings.TrimSpace(v)
+	scheme, _ := urlScheme(v)
+	return scheme == "file" || len(scheme) == 1 || strings.HasPrefix(v, "/") || strings.Contains(v, `\`)
 }
 
 // srcsetOK reports whether every picture that a srcset attribute names is a member of

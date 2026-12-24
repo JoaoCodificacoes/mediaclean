@@ -213,7 +213,7 @@ func judgeInstruction(text string) (string, string) {
 		if hasSwitch(fields, "\\p") {
 			return " FILENAME " + removeSwitch(fields[1:], "\\p"), "FILENAME field path switch removed (result kept)"
 		}
-	case "INCLUDETEXT", "INCLUDEPICTURE", "INCLUDE", "LINK", "DDE", "DDEAUTO", "EMBED", "IMPORT", "DATABASE":
+	case "INCLUDETEXT", "INCLUDEPICTURE", "INCLUDE", "LINK", "DDE", "DDEAUTO", "EMBED", "IMPORT", "DATABASE", "RD":
 		// These load their target when the document opens or is updated. The target can
 		// follow a switch or be the result of a field inside this one, so it is not looked at.
 		if strings.TrimSpace(text) == name {

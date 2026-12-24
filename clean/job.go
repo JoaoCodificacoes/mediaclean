@@ -63,7 +63,17 @@ type jobShared struct {
 	// members needs. Neither is in use while a member is being cleaned.
 	inflater  io.ReadCloser
 	deflaters map[int]*flate.Writer
+	// packed is the number of parts deflate has compressed.
+	packed int
 }
+
+// The levels above the fastest clear 650 KB of tables for each part, which takes far longer
+// than a part of a few bytes itself. An archive of archives can hold a million of them, so
+// after slowParts parts the small ones use the fastest level.
+const (
+	slowParts = 10000
+	smallPart = 4096
+)
 
 // inflate returns a reader of the deflate stream in data, valid until the next call.
 func (s *jobShared) inflate(data []byte) io.Reader {
@@ -78,6 +88,9 @@ func (s *jobShared) inflate(data []byte) io.Reader {
 // deflate compresses plain at the given level. A reused writer gives the same bytes as
 // a new one.
 func (j *job) deflate(level int, plain []byte) ([]byte, error) {
+	if j.shared.packed++; j.shared.packed > slowParts && len(plain) < smallPart {
+		level = flate.BestSpeed
+	}
 	var buf bytes.Buffer
 	w := j.shared.deflaters[level]
 	if w == nil {
@@ -271,7 +284,8 @@ func (j *job) checkNodes() error {
 }
 
 // tick is called once per box, chunk, segment or entry. It stops the work when
-// the caller's context is done or a limit was reached, and it checks the entry limit, so a file with millions of tiny entries cannot run unbounded.
+// the caller's context is done or a limit was reached, and it checks
+// the entry limit, so a file with millions of tiny entries cannot run unbounded.
 func (j *job) tick() error {
 	if j.shared.limit != nil {
 		return j.shared.limit

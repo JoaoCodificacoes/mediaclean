@@ -6,9 +6,9 @@ memory by `clean/attack_*_test.go`; none is a real exploit, and active content i
 
 ## How it is measured
 
-- `TestAttacks`: 157 large or deep files. Each must end in a safe output or a typed refusal within 10 s
+- `TestAttacks`: 158 large or deep files. Each must end in a safe output or a typed refusal within 10 s
   and 700 MiB of heap. It runs without the race detector, in 37 s.
-- `TestActiveContent`: about 475 small files with active content or a second format. The marker must be
+- `TestActiveContent`: about 485 small files with active content or a second format. The marker must be
   gone, or listed under Kept, and a second clean must give the same bytes. The output is unpacked first.
 - `TestFieldSweep`: extreme numbers written over the bytes of a small file of each format.
 - `TestCancelStops`: `Clean` returns soon after its context is done.
@@ -20,7 +20,7 @@ memory by `clean/attack_*_test.go`; none is a real exploit, and active content i
 
 | Class | Tried | Result | Slowest | Most memory |
 |---|---|---|---|---|
-| ZIP | nested 42.zip style, members that share data (all sizes and checksums true), one member listed 10000 times, false sizes, ZIP64 sizes of 2^62, 60000 empty members, 60000-byte names, damaged gzip members, 32 levels of archives | cleaned or refused | 4.3 s (3.0 MB, deep archives) | 223 MB |
+| ZIP | nested 42.zip style, members that share data (all sizes and checksums true), one member listed 10000 times, false sizes, ZIP64 sizes of 2^62, 60000 empty members, 60000-byte names, damaged gzip members, 32 levels of archives, 420000 tiny members in archives of archives | cleaned or refused | 7.9 s (3.4 MB, tiny members) | 223 MB |
 | gzip | 1000 times expansion, nested, many members, long header fields | cleaned or refused | 0.24 s | 315 MB |
 | TAR | sparse file of 60 GB, sparse map, PAX records, links, empty members | cleaned or refused | 0.08 s | 56 MB |
 | TIFF, BigTIFF | shared strips and values, overlapping and looping IFDs, thousands of pages, counts near 2^32, JPEG strips | cleaned or refused | 0.26 s | 238 MB |
@@ -87,11 +87,11 @@ Raise them for such files.
 
 | Class | Tried | Result |
 |---|---|---|
-| Word | DDE, INCLUDE, LINK, IMPORT, EMBED and DATABASE fields, also split, nested and with switches first; remote templates, frames, pictures and OLE; script links; ActiveX; alternative chunks | removed or refused; macros are kept and listed |
+| Word | DDE, INCLUDE, LINK, IMPORT, EMBED, DATABASE and RD fields, also split, nested and with switches first; remote templates, frames, pictures and OLE; script links; ActiveX; alternative chunks | removed or refused; macros are kept and listed |
 | Excel | DDE formulas | refused |
 | Excel, ODS | WEBSERVICE, IMAGE, DDE, RTD, CALL and similar functions | kept and listed as script |
 | OpenDocument | DDE declarations and sources, scripts, remote pictures and frames | removed; scripts are kept and listed |
-| EPUB | script links, remote sources, `srcset`, `srcdoc`, `formaction`, `ping`, meta refresh | removed; script elements are kept and listed |
+| EPUB | script links, remote sources, `srcset`, `srcdoc`, `formaction`, `ping`, `background`, `manifest`, meta refresh; local paths in `cite`, `longdesc`, `profile` and `itemid` | removed; script elements are kept and listed |
 | PDF | JavaScript, Launch, OpenAction, AA, embedded files, names written as `/J#61vaScript`, content replaced by an update | removed or refused |
 | SVG | scripts, event attributes, foreignObject, `javascript:` and `data:` with spaces and entities, remote `href` | removed or refused |
 | XML | scripts, XInclude, XSLT | kept and listed: the vocabulary is not known |
