@@ -116,7 +116,7 @@ func cleanPlain(j *job, data []byte, top []isoBox, moov isoBox) ([]byte, error) 
 	if len(keptTracks) == 0 {
 		return nil, fmt.Errorf("%w: no track is kept", ErrMalformed)
 	}
-	rel, total, err := planPayload(kept, mdats)
+	rel, total, err := planPayload(j, kept, mdats)
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +147,7 @@ func cleanPlain(j *job, data []byte, top []isoBox, moov isoBox) ([]byte, error) 
 	// Pass one builds the moov with placeholder offsets to learn its size. The
 	// offsets only change values, never widths, so pass two has the same size.
 	// Pass one uses a scratch job so no finding is counted twice.
-	scratch := newJob(j.ctx, j.opts, j.format)
+	scratch := j.trial()
 	placeholder := make([][]uint64, len(keptTracks))
 	for i := range keptTracks {
 		placeholder[i] = make([]uint64, len(keptTracks[i].chunks))
@@ -187,10 +187,8 @@ func cleanPlain(j *job, data []byte, top []isoBox, moov isoBox) ([]byte, error) 
 
 // findSpanData returns the bytes of chunk c from the input.
 func findSpanData(data []byte, mdats []span, c chunkRef) ([]byte, bool) {
-	for _, m := range mdats {
-		if m.contains(c.off, c.size) {
-			return data[c.off : c.off+c.size], true
-		}
+	if _, ok := spanWith(mdats, c); ok {
+		return data[c.off : c.off+c.size], true
 	}
 	return nil, false
 }

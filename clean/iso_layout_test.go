@@ -2,6 +2,7 @@ package clean
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"testing"
 )
@@ -86,7 +87,7 @@ func checkPlan(t *testing.T, chunks []chunkRef, mdats []span, input []byte) {
 			valid = false
 		}
 	}
-	rel, total, err := planPayload([][]chunkRef{chunks}, mdats)
+	rel, total, err := planPayload(newJob(context.Background(), Options{}.withDefaults(), FormatMP4), [][]chunkRef{chunks}, mdats)
 	if !valid {
 		if !errors.Is(err, ErrMalformed) {
 			t.Fatalf("chunks %v in spans %v: err = %v, want ErrMalformed", chunks, mdats, err)

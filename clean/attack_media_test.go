@@ -298,9 +298,14 @@ func asfManyObjects(n int) []byte {
 
 func mediaAttacks() []attack {
 	return []attack{
+		{name: "mp4-uniform-sizes", n: 60, build: mp4UniformSizes},
+		{name: "mp4-overlapping-chunks", n: 3000, build: mp4OverlappingChunks},
+		{name: "mp4-many-mdats", n: 90000, build: mp4ManyMdats},
 		{name: "mp4-deep-boxes", n: 50000, build: mp4DeepBoxes},
 		{name: "mp4-many-boxes", n: 90000, build: mp4ManyBoxes},
 		{name: "mp4-huge-tables", build: mp4HugeTables, refuse: ErrMalformed},
+		{name: "mp4-shared-runs", n: 20000, build: mp4SharedRuns},
+		{name: "mp4-run-offset-overflow", build: mp4RunOffsetOverflow},
 		{name: "mkv-many-voids", n: 90000, build: mkvManyVoids},
 		{name: "mkv-many-clusters", n: 30000, build: mkvManyClusters},
 		{name: "mkv-deep", n: 4000, build: mkvDeep},

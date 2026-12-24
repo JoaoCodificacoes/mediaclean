@@ -3,6 +3,7 @@ package clean
 import (
 	"encoding/binary"
 	"fmt"
+	"sort"
 )
 
 // Fragmented files (moof and mdat pairs, DASH and phone recordings) are cleaned
@@ -210,14 +211,12 @@ func assembleFragmented(ftyp, moov []byte, pieces []fragPiece) ([]byte, error) {
 		pos += len(p.bytes)
 	}
 	mapOld := func(old int64) (int64, error) {
-		for _, s := range spans {
-			if s.isMoof {
-				if old == int64(s.oldStart) {
-					return int64(s.newStart), nil
-				}
-				continue
-			}
-			if old >= int64(s.oldStart) && old < int64(s.oldEnd) {
+		// The spans are in file order, so the last one that starts at or before old is
+		// the only one that can hold it.
+		i := sort.Search(len(spans), func(i int) bool { return int64(spans[i].oldStart) > old }) - 1
+		if i >= 0 {
+			s := spans[i]
+			if old == int64(s.oldStart) || !s.isMoof && old < int64(s.oldEnd) {
 				return int64(s.newStart) + old - int64(s.oldStart), nil
 			}
 		}
@@ -447,16 +446,16 @@ func neutraliseTrun(j *job, tr []byte, base int64, cursor *int64, defSize uint32
 	if total == 0 {
 		return nil
 	}
-	for i := range pieces {
-		p := &pieces[i]
-		if p.typ != "mdat" || start < int64(p.oldStart) {
-			continue
-		}
-		if start+int64(total) > int64(p.oldEnd) {
-			break
-		}
-		at := start - int64(p.oldStart)
-		return neutraliseSamples(j, p.bytes[at:at+int64(total)], sizes, t.codec, t.nalSize)
+	// Runs can name the same samples, and each run reads them again.
+	if err := j.reuse(int64(total)); err != nil {
+		return err
 	}
-	return fmt.Errorf("%w: fragment samples are outside the kept media data", ErrMalformed)
+	i := sort.Search(len(pieces), func(i int) bool { return int64(pieces[i].oldStart) > start }) - 1
+	// The size is compared with what is left after start, as start comes from the file
+	// and adding to it could wrap around.
+	if i < 0 || pieces[i].typ != "mdat" || start > int64(pieces[i].oldEnd) || int64(total) > int64(pieces[i].oldEnd)-start {
+		return fmt.Errorf("%w: fragment samples are outside the kept media data", ErrMalformed)
+	}
+	at := start - int64(pieces[i].oldStart)
+	return neutraliseSamples(j, pieces[i].bytes[at:at+int64(total)], sizes, t.codec, t.nalSize)
 }
