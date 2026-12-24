@@ -154,7 +154,7 @@ type zipOut struct {
 // resource limit, a cancelled context or a CRC failure refuses the archive.
 func cleanZIPMember(j *job, m zipMember) (zipOut, error) {
 	keep := func(reason string) zipOut {
-		j.keep(KindUnknownBlock, "ZIP member kept without cleaning ("+reason+"): "+m.name, 1)
+		j.keep(KindUnknownBlock, "ZIP member kept without cleaning ("+reason+"): "+reportName(m.name), 1)
 		return zipOut{m: m, data: m.data, crc: m.crc, csize: m.csize, usize: m.usize}
 	}
 	plain, err := zipInflate(j, m)
@@ -395,6 +395,7 @@ func reportZIPMetadata(j *job, m zipMember) {
 // mergeMemberReport adds a member's findings to the archive report, with the
 // member name in the location.
 func mergeMemberReport(j *job, name string, r Report) {
+	name = reportName(name)
 	for _, f := range r.Removed {
 		g := f
 		g.Location = "member " + name + ": " + f.Location
@@ -405,6 +406,20 @@ func mergeMemberReport(j *job, name string, r Report) {
 		g.Location = "member " + name + ": " + f.Location
 		j.addKept(g)
 	}
+}
+
+// maxReportName is the longest member name written in full in a report. File systems
+// allow 255 bytes.
+const maxReportName = 255
+
+// reportName shortens a very long member name. The name is repeated for every finding
+// in the member, so an archive of small archives with 60000-byte names made a report of
+// gigabytes.
+func reportName(name string) string {
+	if len(name) <= maxReportName {
+		return name
+	}
+	return name[:maxReportName] + "..."
 }
 
 // zipInflate returns the uncompressed bytes of m. It returns nil with no error

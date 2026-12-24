@@ -13,7 +13,7 @@ import (
 // resource limit, a cancelled context or an internal error returns an error.
 func cleanMember(j *job, label, name string, plain []byte) (out []byte, cleaned bool, err error) {
 	keep := func(reason string) ([]byte, bool, error) {
-		j.keep(KindUnknownBlock, label+" kept without cleaning ("+reason+"): "+name, 1)
+		j.keep(KindUnknownBlock, label+" kept without cleaning ("+reason+"): "+reportName(name), 1)
 		return nil, false, nil
 	}
 	out, sub, err := cleanEmbedded(j, plain)

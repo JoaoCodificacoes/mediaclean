@@ -244,6 +244,7 @@ func archiveAttacks() []attack {
 		{name: "zip-overlap", n: 10000, build: zipOverlap, refuse: ErrMalformed},
 		{name: "zip-many-empty", n: 60000, build: zipManyEmpty},
 		{name: "zip-bad-gzips", n: 300, build: zipBadGzips},
+		{name: "zip-long-names", n: 100, build: zipLongNames},
 		{name: "zip-deep", n: 100, build: zipDeep, refuse: ErrLimit},
 		{name: "zip-many-deep", n: 400, build: zipManyDeep},
 		{name: "zip-false-sizes", build: zipFalseSizes, refuse: ErrMalformed},
