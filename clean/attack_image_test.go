@@ -399,6 +399,7 @@ func imageAttacks() []attack {
 		{name: "png-huge-sides", build: pngHugeSides, refuse: ErrLimit},
 		{name: "png-many-chunks", n: 90000, build: pngManyChunks},
 		{name: "gif-many-frames", n: 90000, build: gifManyFrames},
+		{name: "gif-huge-frame", build: gifHugeFrame, refuse: ErrLimit},
 		{name: "gif-huge-screen", build: gifHugeScreen, refuse: ErrLimit},
 		{name: "jpeg-many-scans", n: 40000, build: jpegManyScans},
 		{name: "jpeg-many-markers", n: 90000, build: jpegManyMarkers},
