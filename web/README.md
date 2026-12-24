@@ -15,7 +15,7 @@ Always run the Go package on the server before you store or show an upload.**
 
 - Photos are redrawn as JPEG, which shrinks them and drops metadata.
 - GIFs pass through unchanged, with their metadata.
-- An MP4 with H.264 video and AAC or no audio, within the limits, is rewritten:
+- A video (MP4 or MOV) with H.264 and AAC or no audio, within the limits, is rewritten as MP4:
   its packets are copied without re-encoding and the container is written again.
   Titles, dates, camera and location tags, extra tracks and unknown boxes are not
   carried over, and rotation is kept. The rewrite does not need an encoder.

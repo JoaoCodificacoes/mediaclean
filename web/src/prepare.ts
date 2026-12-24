@@ -10,7 +10,7 @@ import { prepareVideo } from './video.js';
  *
  * - Photos are redrawn as JPEG, which shrinks them and drops metadata.
  * - GIFs are passed through unchanged, because re-encoding would alter animation.
- * - An MP4 that already fits the limits is rewritten with its packets copied, so no
+ * - An H.264 and AAC video that already fits the limits is rewritten as MP4 with its packets copied, so no
  *   metadata, extra track or unknown box reaches the caller. Other videos (MP4, MOV,
  *   WebM) are converted to an MP4 that fits the limits, retrying at lower bitrates.
  *

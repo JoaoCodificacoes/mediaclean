@@ -51,7 +51,8 @@ const generate = (name, args) => {
   if (!existsSync(file)) execFileSync('ffmpeg', ['-v', 'error', '-y', ...args, file]);
   return name;
 };
-const big = generate('big-1080p-10s.mov', ['-f', 'lavfi', '-i', 'testsrc=size=1920x1080:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=300:sample_rate=48000',
+// Noise keeps the encoder at its bitrate, so the file is over 5 MB and has to be converted.
+const big = generate('big-1080p-10s.mov', ['-f', 'lavfi', '-i', 'testsrc=size=1920x1080:rate=30,noise=alls=40:allf=t', '-f', 'lavfi', '-i', 'sine=frequency=300:sample_rate=48000',
   '-t', '10', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-b:v', '12M', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-f', 'mov']);
 // 25 s: longer than the 20 s limit, so it is refused by default and trimmed with clipOverlong 'trim'.
 const long = generate('long-25s.mp4', ['-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
@@ -148,6 +149,7 @@ const sourcePassthrough = fixtureBytes('h264-aac-2s.mp4');
 const passthroughOut = results.passthrough.ok ? bytesOfResult(results.passthrough) : null;
 const passthroughPackets = passthroughOut && (await packetsOf(passthroughOut, 'video')).join() === (await packetsOf(sourcePassthrough, 'video')).join()
   && (await packetsOf(passthroughOut, 'audio')).join() === (await packetsOf(sourcePassthrough, 'audio')).join();
+if (passthroughOut) writeFileSync(join(outDir, 'rewritten.mp4'), passthroughOut);
 check('H.264+AAC MP4 is rewritten, not returned as the original bytes, with packets unchanged',
   results.passthrough.ok && results.passthrough.type === 'clip' && !passthroughOut.equals(sourcePassthrough) && passthroughPackets,
   { size: results.passthrough.size });
@@ -156,6 +158,7 @@ check('H.264+AAC MP4 is rewritten, not returned as the original bytes, with pack
 results.metadata = await run('gps-title-aac-2s.mp4', {});
 const metadataSource = fixtureBytes('gps-title-aac-2s.mp4');
 const metadataOut = results.metadata.ok ? bytesOfResult(results.metadata) : Buffer.alloc(0);
+if (results.metadata.ok) writeFileSync(join(outDir, 'rewritten-metadata.mp4'), metadataOut);
 const metadataText = metadataOut.toString('latin1');
 const metadataPackets = results.metadata.ok && (await packetsOf(metadataOut, 'video')).join() === (await packetsOf(metadataSource, 'video')).join()
   && (await packetsOf(metadataOut, 'audio')).join() === (await packetsOf(metadataSource, 'audio')).join();
@@ -166,6 +169,7 @@ check('title, comment and GPS are absent from the output; video and audio packet
 // Rotation: a sideways phone clip keeps its rotation matrix.
 results.rotated = await run('rotated-aac-2s.mp4', {});
 if (results.rotated.ok) {
+  writeFileSync(join(outDir, 'rewritten-rotated.mp4'), bytesOfResult(results.rotated));
   const sourceProbe = await probe(fixtureBytes('rotated-aac-2s.mp4'));
   const outProbe = await probe(bytesOfResult(results.rotated));
   check('a rotated clip keeps its rotation matrix and display size', JSON.stringify(outProbe.video.matrix) === JSON.stringify(sourceProbe.video.matrix) && outProbe.video.width === sourceProbe.video.width && outProbe.video.height === sourceProbe.video.height, { source: sourceProbe.video, output: outProbe.video });
@@ -217,11 +221,17 @@ check('a conversion that stays over maxBytes is retried twice and refused too_la
   !results.retriesExhausted.ok && results.retriesExhausted.code === 'too_large' && results.retriesExhausted.restarts === 2, results.retriesExhausted);
 
 results.big = await run(big, {});
-check('1080p clip is converted to a short side of 720 and fits 5 MB', results.big.ok && results.big.size <= 5_000_000, { ...results.big, base64: undefined });
+const bigProbe = results.big.ok ? await probe(bytesOfResult(results.big)) : null;
+check('a 1080p clip over 5 MB is converted to 1280x720 and fits 5 MB', fixtureBytes(big).length > 5_000_000 && results.big.size <= 5_000_000 && bigProbe?.video.width === 1280 && bigProbe.video.height === 720, { ...results.big, base64: undefined });
 if (results.big.ok) writeFileSync(join(outDir, 'converted-big.mp4'), bytesOfResult(results.big));
 
 results.mov720 = await run('h264-aac-720p-3s.mov', {});
-check('QuickTime H.264+AAC is converted to MP4 (720p, AAC copied)', results.mov720.ok && results.mov720.type === 'clip' && results.mov720.mime === 'video/mp4', { ...results.mov720, base64: undefined });
+const movSource = fixtureBytes('h264-aac-720p-3s.mov');
+const movOut = results.mov720.ok ? bytesOfResult(results.mov720) : null;
+const movCopied = movOut !== null && (await probe(movOut)).mp4
+  && (await packetsOf(movOut, 'video')).join() === (await packetsOf(movSource, 'video')).join()
+  && (await packetsOf(movOut, 'audio')).join() === (await packetsOf(movSource, 'audio')).join();
+check('QuickTime H.264+AAC is rewritten as MP4 with packets unchanged', movCopied && results.mov720.type === 'clip' && results.mov720.mime === 'video/mp4', { ...results.mov720, base64: undefined });
 if (results.mov720.ok) writeFileSync(join(outDir, 'converted-720p.mp4'), bytesOfResult(results.mov720));
 
 results.tooLarge = await run('h264-aac-720p-3s.mov', { maxBytes: 20_000 });

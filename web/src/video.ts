@@ -54,10 +54,10 @@ export function soundPlan(facts: SoundFacts): SoundPlan {
 }
 
 /**
- * Accepts a video as it is when it is an MP4 with H.264 video and AAC or no audio, within
- * the limits. The bytes are rewritten, not returned: the packets are copied without
- * re-encoding and every box, tag and extra track that is not needed to play is left
- * out. Anything else is converted to an MP4 that fits, trimmed to clipMaxDuration when
+ * Rewrites a video with H.264 pictures and AAC or no audio, within the limits, as a fresh
+ * MP4: the packets are copied without re-encoding and every box, tag and extra track that
+ * is not needed to play is left out. The source container does not matter, so an H.264
+ * .mov from a phone keeps its quality. Anything else is converted to an MP4 that fits, trimmed to clipMaxDuration when
  * clipOverlong is 'trim'.
  *
  * mediabunny is imported here and nowhere else, so photo-only callers never load it.
@@ -80,14 +80,12 @@ export async function prepareVideo(
     if (overlong && limits.clipOverlong === 'refuse') throw new FileRefused('too_long');
     throwIfAborted(signal);
 
-    const [format, videoCodec, audioCodec] = await Promise.all([
-      input.getFormat(),
+    const [videoCodec, audioCodec] = await Promise.all([
       video.getCodec(),
       audio ? audio.getCodec() : Promise.resolve(null),
     ]);
     const longSide = Math.max(video.displayWidth, video.displayHeight);
     const fits =
-      format === mb.MP4 &&
       videoCodec === 'avc' &&
       (audio === null || audioCodec === 'aac') &&
       longSide <= limits.clipMaxDimension &&

@@ -95,8 +95,8 @@ Browser limits (all optional; defaults shown): `maxBytes` 5,000,000,
 720, `clipMaxDuration` 20 s, `clipOverlong` `'refuse'`, `clipAudioFallback`
 `'refuse'`. `defaultOptions` exports them.
 
-An MP4 with H.264 video and AAC or no audio, within the limits, is rewritten
-rather than returned as it was. Its packets are copied without re-encoding, and
+A video (MP4 or MOV, for example) with H.264 pictures and AAC or no audio, within
+the limits, is rewritten as a new MP4 rather than returned as it was. Its packets are copied without re-encoding, and
 the container is written again, so the title, dates, camera and GPS tags, extra
 tracks and unknown boxes do not reach the caller. Rotation is kept. Other videos
 are converted to H.264 MP4 with the short side at most 720 and never enlarged.
