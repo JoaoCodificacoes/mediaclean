@@ -92,19 +92,32 @@ try {
 
 Browser limits (all optional; defaults shown): `maxBytes` 5,000,000,
 `photoSide` 2048, `photoQuality` 0.85, `clipMaxDimension` 1920, `clipHeight`
-720, `clipMaxDuration` 20 s. `defaultOptions` exports them.
+720, `clipMaxDuration` 20 s, `clipOverlong` `'refuse'`, `clipAudioFallback`
+`'refuse'`. `defaultOptions` exports them.
 
-A video that is already H.264 with AAC or no audio, within the limits, is sent
-unchanged. Otherwise it is converted to H.264 MP4 with the short side at most
-720 and never enlarged. A clip longer than the duration limit is refused, not
-trimmed. A clip whose sound cannot be kept, or that this browser cannot decode
-or encode, is refused as `bad_clip`.
+A video (MP4 or MOV, for example) with H.264 pictures and AAC or no audio, within
+the limits, is rewritten as a new MP4 rather than returned as it was. Its packets are copied without re-encoding, and
+the container is written again, so the title, dates, camera and GPS tags, extra
+tracks and unknown boxes do not reach the caller. Rotation is kept. Other videos
+are converted to H.264 MP4 with the short side at most 720 and never enlarged.
+A conversion over `maxBytes` is tried again at 70% and then 40% of the bitrate
+budget; `too_large` is raised only after the last try.
 
-**Browser limits.** The conversion uses WebCodecs, so it is limited to what the
+A clip longer than `clipMaxDuration` is refused as `too_long`. With
+`clipOverlong: 'trim'` its first `clipMaxDuration` seconds are kept and converted.
+Keep `clipMaxDuration` at or below 20.5 s, the server's limit, which is measured on
+every track.
+
+Sound that this browser cannot decode or encode is refused as `bad_clip`. With
+`clipAudioFallback: 'drop'` the clip is returned without its sound. A picture that
+cannot be decoded or encoded is always refused as `bad_clip`.
+
+**Browser limits.** Conversions use WebCodecs, so they are limited to what the
 browser can encode. Only H.264 video and AAC audio are produced. AAC audio is not
-encoded in every browser: if it is missing, a clip with other audio is refused.
-No WebAssembly AAC encoder is included, so the package works under a Content
-Security Policy that forbids WebAssembly.
+encoded in every browser: if it is missing, a clip whose sound must be encoded is
+refused, or dropped with `clipAudioFallback: 'drop'`. The rewrite needs no encoder
+and runs in any browser. No WebAssembly AAC encoder is included, so the package
+works under a Content Security Policy that forbids WebAssembly.
 
 **Licence.** The browser package depends on `mediabunny` 1.66.8, which is
 licensed under MPL-2.0. It is loaded only when a file is a video, with a dynamic
