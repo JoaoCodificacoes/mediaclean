@@ -299,3 +299,54 @@ func (s *cr3State) cmp1(c cr3Box) error {
 	}
 	return s.claim(c.start, c.end)
 }
+
+// cr3CameraSettingsZero are the CameraSettings (tag 0x1) elements zeroed: SelfTimer
+// (2), RecordMode (9) and EasyMode (11) are named by exiftool; the others are not
+// named in its table. Element 0 is the array length and is never zeroed.
+var cr3CameraSettingsZero = []int{2, 6, 8, 9, 11, 21, 30, 31, 36, 37, 38, 43, 44, 45}
+
+// cr3ShotInfoZero are the ShotInfo (tag 0x4) elements zeroed: SequenceNumber (9),
+// CameraTemperature (12), FlashGuideNumber (13), ControlMode (18) and AutoRotate (27)
+// are named by exiftool; the others are not named in its table.
+var cr3ShotInfoZero = []int{9, 11, 12, 13, 18, 22, 25, 27, 30, 31, 32}
+
+// zeroMakerElements zeroes the listed elements of the CameraSettings and ShotInfo
+// arrays in the Canon maker note IFD0 (CMT3). Each element that holds a non-zero
+// value is listed. The LibRaw gate decides which elements may go.
+func (s *cr3State) zeroMakerElements(c cr3Box) error {
+	ents, _, err := cr3ReadIFD(s.data, c.body, c.end)
+	if err != nil {
+		return err
+	}
+	for _, e := range ents {
+		var list []int
+		var name string
+		switch e.tag {
+		case 0x0001:
+			list, name = cr3CameraSettingsZero, "CameraSettings"
+		case 0x0004:
+			list, name = cr3ShotInfoZero, "ShotInfo"
+		default:
+			continue
+		}
+		if e.typ != 3 {
+			continue
+		}
+		base := c.body + int(e.val)
+		for _, idx := range list {
+			if uint32(idx) >= e.count {
+				continue
+			}
+			off := base + 2*idx
+			if off < c.body || off+2 > c.end {
+				return fmt.Errorf("%w: CR3 maker note %s element %d is outside its block", ErrMalformed, name, idx)
+			}
+			if s.data[off] == 0 && s.data[off+1] == 0 {
+				continue
+			}
+			clear(s.out[off : off+2])
+			s.j.remove(KindStructure, fmt.Sprintf("CR3 CMT3 %s element %d zeroed", name, idx), 1)
+		}
+	}
+	return nil
+}

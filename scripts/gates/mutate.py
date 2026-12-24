@@ -609,6 +609,10 @@ MUTATIONS = [
     ('CR3 CMP1 enum check removed', 'clean/cr3_fixed.go',
      'if !ok {',
      'if false && !ok {'),
+    ('CR3 maker element zeroing removed', 'clean/cr3.go',
+     'if err := s.zeroMakerElements(c); err != nil {', 'if err := error(nil); err != nil {'),
+    ('CR3 ShotInfo array length zeroed', 'clean/cr3_fixed.go',
+     'var cr3ShotInfoZero = []int{9,', 'var cr3ShotInfoZero = []int{0, 9,'),
 ]
 
 def go_test(dst):

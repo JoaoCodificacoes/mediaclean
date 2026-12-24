@@ -600,6 +600,9 @@ func (s *cr3State) canon(b cr3Box) error {
 			if err := s.tiff(c, cr3MakerAllow, KindStructure, "CR3 CMT3 Canon maker note"); err != nil {
 				return err
 			}
+			if err := s.zeroMakerElements(c); err != nil {
+				return err
+			}
 		case "CMT4":
 			if err := s.tiff(c, nil, KindGPS, "CR3 CMT4 GPS"); err != nil {
 				return err

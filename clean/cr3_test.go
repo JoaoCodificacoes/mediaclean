@@ -431,3 +431,64 @@ func TestCR3SameTIFFHeadersRefusesNewHeader(t *testing.T) {
 		t.Fatalf("new header: want ErrMalformed naming the TIFF header, got %v", err)
 	}
 }
+
+// TestCR3ZeroesNonPictureMakerElements checks that the listed CameraSettings and
+// ShotInfo elements are zeroed, and that element 0 (the array length) and an
+// unlisted element keep their values.
+func TestCR3ZeroesNonPictureMakerElements(t *testing.T) {
+	vals := make([]byte, 2*32)
+	for i := 0; i < 32; i++ {
+		vals[2*i] = 0x11
+		vals[2*i+1] = 0x01
+	}
+	block := cr3TIFF([]cr3Field{{0x0004, 3, 32, vals}})
+	j := newJob(context.Background(), Options{}.withDefaults(), FormatCR3)
+	s := &cr3State{j: j, data: block, out: append([]byte(nil), block...)}
+	if err := s.zeroMakerElements(cr3Box{typ: "CMT3", start: 0, body: 0, end: len(block)}); err != nil {
+		t.Fatal(err)
+	}
+	elem := func(i int) []byte { return s.out[cr3ValOffset(t, block, 0x0004)+2*i:][:2] }
+	for _, i := range []int{9, 12, 18, 27} {
+		if got := elem(i); got[0] != 0 || got[1] != 0 {
+			t.Fatalf("ShotInfo element %d kept: % x", i, got)
+		}
+	}
+	if got := elem(0); got[0] != 0x11 {
+		t.Fatalf("ShotInfo element 0 (array length) was changed: % x", got)
+	}
+	if got := elem(3); got[0] != 0x11 {
+		t.Fatalf("ShotInfo element 3 (not listed) was changed: % x", got)
+	}
+}
+
+// cr3ValOffset returns the offset of the out-of-line value of an entry in a block.
+func cr3ValOffset(t *testing.T, block []byte, tag uint16) int {
+	t.Helper()
+	ents, _, err := cr3ReadIFD(block, 0, len(block))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		if e.tag == tag {
+			return int(e.val)
+		}
+	}
+	t.Fatalf("no entry %#x", tag)
+	return 0
+}
+
+// TestCR3ZeroesShotInfoInCleanedFile checks through Clean that the SequenceNumber
+// element of the generated ShotInfo is gone from the output.
+func TestCR3ZeroesShotInfoInCleanedFile(t *testing.T) {
+	in := cr3Generate()
+	if !bytes.Contains(in, []byte{0xef, 0xbe}) {
+		t.Fatal("generated ShotInfo has no sequence number value")
+	}
+	res, err := Clean(context.Background(), in, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(res.Data, []byte{0xef, 0xbe}) {
+		t.Fatal("ShotInfo sequence number survived")
+	}
+}

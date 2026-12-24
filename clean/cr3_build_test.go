@@ -153,7 +153,7 @@ func cr3Build(extra []cr3Sample) []byte {
 		{0x8830, 2, 0, []byte("TYPECANARY\x00")}, // tag 0x8830 is allowed only as type 3
 	})
 	cmt3 := cr3TIFF([]cr3Field{
-		{0x0004, 3, 2, []byte{0x2a, 0, 0x2b, 0}},
+		{0x0004, 3, 12, cr3ShotInfo()},
 		{0x0007, 2, 0, []byte("FWCANARY\x00\x00")},
 		{0x0009, 2, 0, []byte("OWNERCANARY\x00")},
 		{0x0010, 4, 1, []byte{0x01, 0x00, 0x00, 0x80}},
@@ -312,4 +312,16 @@ func cr3CRAWEntry() []byte {
 	out = append(out, child...)
 	copy(out[0:4], cr3BE32(uint32(len(out))))
 	return out
+}
+
+// cr3ShotInfo is a 12-element ShotInfo array: the length, then values. Element 9
+// (SequenceNumber) holds 0xbeef, which the cleaner must zero.
+func cr3ShotInfo() []byte {
+	v := make([]byte, 2*12)
+	for i := 0; i < 12; i++ {
+		v[2*i] = 0x2a
+	}
+	v[0] = 12
+	v[2*9], v[2*9+1] = 0xef, 0xbe
+	return v
 }
