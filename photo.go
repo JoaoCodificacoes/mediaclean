@@ -8,6 +8,7 @@ import (
 	"image/draw"
 	"image/jpeg"
 	"image/png"
+	"io"
 
 	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/webp"
@@ -31,12 +32,15 @@ func processPhoto(ctx context.Context, l Limits, format string, data []byte) (Re
 	if err := checkCtx(ctx); err != nil {
 		return Result{}, err
 	}
-	src, err := decodeImage(format, data)
-	if err != nil {
+	if format == formatJPEG && bytes.Count(data, []byte{0xFF, 0xDA}) > maxJPEGScans {
 		return Result{}, refuse(ReasonBadType)
 	}
+	src, decodeErr := decodeImage(format, ctxReader{ctx, bytes.NewReader(data)})
 	if err := checkCtx(ctx); err != nil {
 		return Result{}, err
+	}
+	if decodeErr != nil {
+		return Result{}, refuse(ReasonBadType)
 	}
 	scaled := shrinkOnBlack(l, src)
 	if err := checkCtx(ctx); err != nil {
@@ -59,6 +63,23 @@ func processPhoto(ctx context.Context, l Limits, format string, data []byte) (Re
 		Width:       int32(b.Dx()),
 		Height:      int32(b.Dy()),
 	}, nil
+}
+
+// maxJPEGScans is the most scans a JPEG may have. Encoders write about ten. A scan of a
+// few bytes makes the decoder visit the whole picture again.
+const maxJPEGScans = 500
+
+// ctxReader fails when its context is done, so that a decoder stops at its next read.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // decodeCost is the most bytes per pixel that decoding this photo allocates.
@@ -114,8 +135,7 @@ func decodeConfig(format string, data []byte) (image.Config, error) {
 }
 
 // decodeImage decodes the full photo in the named format.
-func decodeImage(format string, data []byte) (image.Image, error) {
-	r := bytes.NewReader(data)
+func decodeImage(format string, r io.Reader) (image.Image, error) {
 	switch format {
 	case formatJPEG:
 		return jpeg.Decode(r)
