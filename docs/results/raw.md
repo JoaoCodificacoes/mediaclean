@@ -101,6 +101,91 @@ zeroed, that a second pass changes nothing, and the hostile cases (IFD loop, hug
 count, huge value count, offset near 2^32, overlapping strip). FuzzCR2 is in
 clean/fuzz_cr2_test.go; DNG seeds are in FuzzTIFF.
 
+## Canon CR3 (cleaned, in place)
+
+CR3 is an ISO-BMFF file. The cleaner works on an allow list. Each box is decided: kept
+(a known structure that is parsed), zeroed and listed (an unknown or dropped box), or
+refused. Each TIFF block keeps only the entries whose tag, type and count are on the list.
+Every byte of the output is either claimed by a decision or zeroed and counted, so no
+unreferenced bytes survive. The file size does not change, and no offset moves.
+
+The CRAW image tracks are copied byte for byte.
+
+Tested on seven Canon bodies, each with the LibRaw gate's nine facts identical, rendered
+output included (`scripts/gates/dng_libraw.py`): EOS M200 `_MG_2233.CR3` (0585a468), EOS R10
+`IMG_6310.CR3`, EOS R6 Mark III `IMG_4241.CR3`, EOS R50 V `IMG_0034.CR3`, EOS R100
+`_MG_2195.CR3`, EOS 90D `Canon-90D-RAW-ISO-100.CR3`, EOS 200D Mark II `_MG_3608.CR3`.
+A file of any other model is refused, because its layout has not been tested.
+
+Tag counts from `exiftool -ee -a -u -G1 -s`, before and after cleaning:
+
+| Body | Before | After |
+| --- | --- | --- |
+| EOS M200 | 641 | 410 |
+| EOS R10 | 695 | 411 |
+| EOS R6 Mark III | 694 | 410 |
+| EOS R50 V | 670 | 412 |
+| EOS R100 | 640 | 409 |
+| EOS 90D | 666 | 408 |
+| EOS 200D Mark II | 643 | 408 |
+
+Many of the remaining tags are dates and track fields that now read as zero, and the
+track tags of the timed-metadata track. No serial number, owner, firmware, artist,
+copyright, GPS or date value is left in the tested bodies.
+
+Kept:
+- Make and model (CMT1 0x10f, 0x110), size, orientation, resolution.
+- Exif capture tags (CMT2, allow list): exposure, aperture, ISO, focal length, flash,
+  lens, colour space and image size.
+- Maker-note tags (CMT3): CameraSettings 0x1, ShotInfo 0x4, model ID 0x10, ProcessingInfo
+  0xa0, SensorInfo 0xe0 (sensor size and crop, needed by the R6 Mark III).
+- The three colour records of CTMD (types 0x01010007-9) and their TIFF entries on the list
+  (0xa406, 0x4001, 0x4005, 0x000d, 0x4015, 0x4033, 0x402e). The gate reads these for the
+  white balance. Record 0x01010007 also holds a nested maker-note TIFF block, cleaned with
+  the CMT3 list.
+- The track sample descriptions (CRAW, CTMD) and the sample tables of the one-sample layout.
+
+Fixed boxes: these are checked, and their bytes are written as the tested values, so a
+planted value in them is replaced. The seven bodies share the bytes (ftyp, vmhd, dref,
+CCTP, mvhd after its dates, the tkhd fields other than the track id, width and height, the
+hdlr fixed fields, the CRAW sample header and the CMP1 body). The checks that vary:
+- hdlr: the handler type is vide, soun or meta; the rest of the fixed part is zeroed.
+- tkhd: the track id equals the track's position (1 to 4); width and height are at most 16384.
+- CTBO: five entries; each index equals its position; each offset and size lies inside the file.
+- CRAW sample entry: the visual header matches the tested bytes apart from the size and the
+  width and height (at most 16384); the four-byte gap is one of the two tested values.
+- CMP1: the tested bytes; four 16-bit sizes at most 16384; five enum-like bytes limited to the
+  values seen on the tested bodies.
+
+Removed, zeroed and listed: THMB; the XMP packet; the other Canon uuid children (CNCV, free
+and any unknown box); in each raw track's CRAW sample entry, CDI1 (with IAD1 inside it), JPEG
+and free children; CMT4 (GPS, header kept); CMT1 DateTime, Artist and Copyright; the other
+CMT2 and CMT3 entries; the creation and modification times of mvhd, tkhd and mdhd; the hdlr
+handler name; the other CTMD records (types 1, 3, 4, 5); the preview JPEG and the JPEG
+track's APP segments other than JFIF, ICC profile and Adobe; top-level free and unknown boxes;
+and every byte that no box or table refers to.
+
+Refused, not cleaned: big-endian TIFF blocks, a model not on the tested list, any track
+layout other than one sample in one chunk, a fourth track that is not CTMD, a fifth or later
+track, a box size that runs past its parent, a TIFF value that points into its header or
+entry table, an IFD table that overlaps another TIFF header, a result that would create a
+TIFF header, a model name that runs past its block, a fixed box whose size or value is not
+the tested one (CTBO offsets outside the file, a hdlr type other than vide, soun or meta, a
+track id that is not its position, a width or height above 16384, a CRAW header that differs,
+a CMP1 byte or size outside the tested values), and a sample that overlaps a region the
+cleaner changes.
+
+Not done yet: the element-level zeroing of the CameraSettings (0x1) and ShotInfo (0x4) entries
+(sequence number, camera temperature, self timer, flash guide number, auto-rotate, record and
+easy mode, control mode). The maker-note tags are kept whole for now.
+
+Found on the way: in the first colour record, the bytes after IFD0 hold a next-IFD pointer
+and a further value. Clearing them changed the white balance (the gate failed on the M200).
+The pointer now moves with the kept entries and is not followed. The same record also holds
+a nested maker-note TIFF block that IFD0 does not reference; it is cleaned with the CMT3 list.
+The R6 Mark III needs SensorInfo (0xe0) for its crop. The gate passes without FileInfo (0x93)
+and AF data (0x26) on the tested bodies.
+
 ## NEF (refused)
 
 | Sample | Result |
@@ -189,7 +274,6 @@ cleaner refuses each one, and the reason is the one shown.
 
 | Maker and format | Sample (SHA-256 prefix) | Current result and reason |
 |---|---|---|
-| Canon CR3 | `Canon EOS M200 _MG_2233.CR3` (0585a468) | refused by ftyp brand `crx`. Before this, it was cleaned as MP4: the Canon uuid box (CMT1-4, THMB) was removed and LibRaw changed camera white balance, colour matrix and render. A CR3 cleaner must keep the Canon metadata; not done. |
 | Panasonic RW2 | `DMC-GH4 P1010607.RW2` (3764eb2f) | refused: Panasonic RW2 raw file (magic IIU). Not analysed. |
 | Olympus ORF | `E-10 P7198607.ORF` (2bfdade7) | refused: Olympus ORF raw file. The big-endian header MMOR was missed before and is now recognised. Not analysed. |
 | Pentax PEF | `K-5 II s _JAK3781.PEF` (e579e736) | refused: sensor (CFA) raw file. The reason was the JPEG strip before; the camera check now comes first. Not analysed. |
@@ -197,9 +281,8 @@ cleaner refuses each one, and the reason is the one shown.
 | Nikon NRW | `Coolpix P7000 RAW_NIKON_P7000.NRW` (09165ec1) | refused: sensor (CFA) raw file. The NEF reason is assumed, not tested: Nikon's serial number and shutter count are the white-balance key on the D200 and D2Xs (see the NEF section). |
 
 Reasons in one line each: Nikon NEF is refused because its serial number and shutter count
-decode the white balance; NRW is refused on that assumption. Canon CR3 is refused because removing its Canon metadata box
-changes the decoded image. The others are refused because they have not been analysed,
-so no safe set of kept fields is known. Sony ARW is cleaned for the twenty bodies above. No other raw maker has been cleaned except DNG and CR2.
+decode the white balance; NRW is refused on that assumption. Canon CR3 is cleaned for seven bodies (above). The others are refused because they have not been analysed,
+so no safe set of kept fields is known. Sony ARW is cleaned for the twenty bodies above. Raw makers cleaned: DNG, CR2, Sony ARW (twenty bodies) and Canon CR3 (seven bodies).
 
 ## Limits
 

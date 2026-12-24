@@ -169,14 +169,14 @@ is refused with a typed error; nothing is passed through unchecked.
 | DNG (`.dng`) | serial number, unique IDs, original file name, dates, owner | image structure and the tags a decoder needs | — | raw.md |
 | Canon CR2 (`.cr2`) | bytes no live structure uses (zeroed and counted) | Canon structures in place, so offsets stay valid | — | raw.md |
 | Sony ARW (`.arw`, twenty camera models listed in raw.md) | serial number, dates, GPS, owner, preview pictures, unknown maker data | sensor data unchanged; the camera model, colour, crop and lens correction values a decoder needs, listed | any other Sony model | raw.md |
+| Canon CR3 (`.cr3`) | serial number, owner, artist, copyright, dates, GPS, firmware, XMP, thumbnail; every box, entry and byte not on the keep list | raw picture data, unchanged; the preview without its metadata; exposure, lens and colour settings | camera models that were not tested; more than one picture or an unknown layout | raw.md |
 | XML (`.xml`) | metadata vocabularies (XMP, RDF, IPTC, Adobe, Inkscape, Sodipodi), comments | element structure and attributes not in those vocabularies | non-UTF-8 encoding | xml-css.md |
 | CSS (`.css`) | comments; `url()` and `@import` that point to local files, home folders or `//host` | rules and declarations; `http` and `https` addresses, listed | malformed rules (dropped and reported) | xml-css.md |
 
-Refused, not cleaned: XPS and OXPS (`.xps`, `.oxps`); OOXML (`.docx`, `.xlsx`, `.pptx`) and OpenDocument
-(`.odt`, `.ods`, `.odp`) packages, and EPUB, all of which are ZIP packages; iWork packages (`.pages`,
-`.numbers`, `.key`), because their authors and history sit in `.iwa` data this version does not parse and a plain
-ZIP cleaner would keep them and report success; raw Panasonic RW2, Canon CR3, Nikon NEF (sensor data
-the cleaner does not decode) and the other RAW makers listed in raw.md. Each of these returns a typed error.
+Refused, not cleaned: XPS and OXPS (`.xps`, `.oxps`); iWork packages (`.pages`, `.numbers`, `.key`), because
+their authors and history sit in `.iwa` data this version does not parse; raw ADTS AAC; the audio formats APE,
+WavPack, Musepack, OptimFROG and TAK; and raw photos from other makers and camera models, such as Panasonic RW2,
+Nikon NEF, Olympus ORF, Pentax PEF, Samsung SRW and Fujifilm RAF (see raw.md). Each of these returns a typed error.
 
 Not supported: RAR, and any format not in the table above. The cleaner refuses such a file with a typed error.
 
