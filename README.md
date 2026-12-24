@@ -168,7 +168,7 @@ is refused with a typed error; nothing is passed through unchecked.
 | DNG (`.dng`) | serial number, unique IDs, original file name, dates, owner | image structure and the tags a decoder needs | — | raw.md |
 | Canon CR2 (`.cr2`) | bytes no live structure uses (zeroed and counted) | Canon structures in place, so offsets stay valid | — | raw.md |
 | XML (`.xml`) | metadata vocabularies (XMP, RDF, IPTC, Adobe, Inkscape, Sodipodi), comments | element structure and attributes not in those vocabularies | non-UTF-8 encoding | xml-css.md |
-| CSS (`.css`) | comments; external `url()` and `@import` | rules and declarations that stay local | malformed rules (dropped and reported) | xml-css.md |
+| CSS (`.css`) | comments; `url()` and `@import` that point to local files, home folders or `//host` | rules and declarations; `http` and `https` addresses, listed | malformed rules (dropped and reported) | xml-css.md |
 
 Refused, not cleaned: XPS and OXPS (`.xps`, `.oxps`); OOXML (`.docx`, `.xlsx`, `.pptx`) and OpenDocument
 (`.odt`, `.ods`, `.odp`) packages, and EPUB, all of which are ZIP packages; iWork packages (`.pages`,
