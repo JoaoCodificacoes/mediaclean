@@ -599,7 +599,7 @@ func cleanODFBody(j *job, part string, root *xnode, ctx *odfCtx) error {
 	})
 	root.prune(func(c *xnode) bool {
 		switch {
-		case c.is(nsOffice, "dde-source"), c.is(nsTable, "dde-connection-decls"), c.is(nsTable, "dde-link"):
+		case c.is(nsOffice, "dde-source"), c.is(nsText, "dde-connection-decls"), c.is(nsTable, "dde-link"):
 			j.remove(KindStructure, part+": DDE link to another application removed", 1)
 			return true
 		case c.is(nsOffice, "annotation"), c.is(nsOffice, "annotation-end"):
@@ -628,7 +628,7 @@ func cleanODFBody(j *job, part string, root *xnode, ctx *odfCtx) error {
 				return true
 			}
 			j.keep(KindHidden, part+": speaker notes kept", 1)
-		case c.is(nsOffice, "scripts"), c.is(nsScript, "event-listener"):
+		case c.is(nsOffice, "scripts"), c.is(nsScript, "event-listener"), c.is(nsText, "script"):
 			if hidden {
 				j.remove(KindScript, part+": "+c.name, 1)
 				return true
