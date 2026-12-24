@@ -33,12 +33,17 @@ func (e *cssEnv) valueOK(v string) bool {
 	if d != v && strings.Contains(lower, "data:") {
 		return false
 	}
-	// A namespace URI is text the reader may fetch, so @namespace with a string or
-	// a URL is refused. A bare prefix is kept.
-	if strings.HasPrefix(cssTrim(lower), "@namespace") && (strings.ContainsAny(d, "\"':")) {
-		return false
+	// In an EPUB package, @namespace with a string or a URL is refused. A standalone
+	// sheet keeps it when its URI is a web address or a package-free reference, as
+	// the URI is checked below like any other reference.
+	targets := append(urlTargets(d), cssFunctionArgs(d)...)
+	if strings.HasPrefix(cssTrim(lower), "@namespace") {
+		if e.pkg != nil && strings.ContainsAny(d, "\"':") {
+			return false
+		}
+		targets = append(targets, quotedStrings(d)...)
 	}
-	for _, t := range append(urlTargets(d), cssFunctionArgs(d)...) {
+	for _, t := range targets {
 		if !e.standaloneRefOK(t) {
 			return false
 		}
@@ -46,12 +51,14 @@ func (e *cssEnv) valueOK(v string) bool {
 	return true
 }
 
-// standaloneRefOK is the one reference rule of the CSS filter. A reference with
-// any URL scheme (http, https, file and the rest) or a protocol-relative, home or
-// drive path is refused. A data: URI is left to cssDataURIs, which
-// has cleaned it. A fragment is kept. In an EPUB package (e.pkg set) a relative
-// path is kept only when it names a member of that package. Otherwise, for a
-// sheet that is a file of its own, a relative path is kept as written.
+// standaloneRefOK is the one reference rule of the CSS filter. A standalone sheet
+// keeps http and https addresses and lists them: a stylesheet on a web site needs
+// them, and the cleaner does not fetch them. In an EPUB package (e.pkg set) they
+// are refused, and a relative path is kept only when it names a member of that
+// package. Any other URL scheme (file: and the rest), a protocol-relative, home or
+// drive path is refused in both. A data: URI is left to cssDataURIs, which has
+// cleaned it. A fragment is kept. For a standalone sheet a relative path is kept as
+// written.
 func (e *cssEnv) standaloneRefOK(t string) bool {
 	t = cssTrim(t)
 	lower := asciiLower(t)
@@ -59,6 +66,12 @@ func (e *cssEnv) standaloneRefOK(t string) bool {
 	case t == "" || t[0] == '#':
 		return true
 	case strings.HasPrefix(lower, "data:"):
+		return true
+	case strings.HasPrefix(lower, "http://"), strings.HasPrefix(lower, "https://"):
+		if e.pkg != nil {
+			return false
+		}
+		e.keep("CSS reference to an http or https address kept and listed (the cleaner does not fetch it)")
 		return true
 	case strings.HasPrefix(t, `\`), strings.HasPrefix(t, "//"), strings.HasPrefix(t, "~"):
 		return false

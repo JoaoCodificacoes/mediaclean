@@ -74,12 +74,14 @@ corpus has none; speaker notes are kept and listed, as before), encrypted packag
   other element with a disallowed target is removed with its content. Reports name the element,
   never the target.
 - CSS policy (`cssSheetFiltered`, the filter standalone CSS uses; `epubStyleAttr` for style
-  attributes). A remote reference is removed with its rule or declaration, and listed: http, https,
-  `//host`, `file:` and any other URL scheme, in `url()`, `@import`, `@font-face` `src`, `image()`,
-  `image-set()` and `src()`, and in `@namespace` with a URL or a string. An escaped `url(` (`u\72l(`)
-  and an escaped `data:` are refused the same way. A reference to a member of the package stays, and a
-  data: picture is cleaned. Comments are removed from CSS files, `style` elements and `style`
-  attributes. A sheet or attribute that does not parse is emptied and listed.
+  attributes). Standalone CSS keeps http and https addresses and lists them, as main does. In an EPUB
+  package they are removed with their rule or declaration and listed, in `url()`, `@import`,
+  `@font-face` `src`, `image()`, `image-set()`, `src()` and `@namespace`. Any other URL scheme
+  (`file:`), `//host`, home paths and remote `@namespace` strings are removed in both. An escaped
+  `url(` (`u\72l(`) gets the same result as the plain form. An escaped `data:` is removed, while a plain
+  `data:` picture is cleaned; the two differ there, on purpose. A reference to a member of the package
+  stays. Comments are removed from CSS files, `style` elements and `style` attributes. A sheet or
+  attribute that does not parse is emptied and listed.
 - XML comments, processing instructions (except the XML declaration) and DOCTYPE declarations are
   removed. Nesting is limited to 256 and a part may hold 100,000 nodes.
 
@@ -372,11 +374,12 @@ Hashes are of the files as downloaded. The licence column is what the source pac
   - FuzzODF: 123,938, 102,182 and 89,131 executions; no failing input.
   - FuzzEPUB: 95,575, 119,507 and 110,844 executions; no failing input.
   - FuzzODFXML: 2,555,952, 2,758,574 and 2,519,635 executions; no failing input.
-- Mutations, final build (`MUTATE_PATHS=clean/css,clean/epub,clean/odf,clean/xml_policy,clean/svg_css
-  python3 -I scripts/gates/mutate.py`): 63 selected, 60 CAUGHT, 3 SURVIVED. The three survivors do not
-  change the output, because another step does the same work: the manifest is rebuilt, so its media
-  types are not read from the input (the rebuild is caught); the second namespace policy call after the
-  root check runs anyway; the `http-equiv` enum already removes `refresh`, and with it the reload.
+- Mutations (`python3 -I scripts/gates/mutate.py` with `MUTATE_PATHS`). Paths `clean/odf`, `clean/epub`,
+  `clean/xml_policy`, `clean/svg_css` and `clean/css`: 63 selected, 60 CAUGHT, 3 SURVIVED. Paths `clean/css`,
+  `clean/epub`, `clean/svg_css` after the standalone http rule was restored: 36 selected, 35 CAUGHT, 1 SURVIVED.
+  The survivors do not change the output. The manifest is rebuilt, so its media types are never read; a
+  second namespace policy call does the same work; `http-equiv` already removes `refresh`, and with it the
+  reload; in a package sheet a quoted `@namespace` string is refused by the package rule anyway.
 - Earlier stall (FuzzODF and FuzzEPUB executed 2 to 7 inputs in 60 seconds, exit 0): the fuzzer spends up to
   60 seconds minimizing each new input by default. The same behaviour showed in FuzzPDF, a different format,
   so the stall is not in the cleaners. With minimization off, as above, the runs execute normally.

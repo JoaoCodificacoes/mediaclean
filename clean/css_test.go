@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"strings"
 	"testing"
 )
 
@@ -53,29 +52,28 @@ func TestCSSRelativeURLsKept(t *testing.T) {
 	}
 }
 
-// TestCSSHTTPURLsRemoved checks http and https targets are removed, both in an
-// @import and in a declaration, and the rules around them stay. The report lists
-// each removal, so a reader sees the remote address was in the file.
-func TestCSSHTTPURLsRemoved(t *testing.T) {
+// TestCSSHTTPURLsKeptAndListed checks http and https targets are kept, and the
+// report lists them as kept, because the cleaner does not fetch them.
+func TestCSSHTTPURLsKeptAndListed(t *testing.T) {
 	res := mustCSS(t, `@import url(https://example.com/CANARY7731.css);
 .a { background: url(https://example.com/CANARY7731.png); }
 .b { background: url(http://example.com/CANARY7731.png); }
 .c { color: green; }
 `)
-	if bytes.Contains(res.Data, []byte("CANARY7731")) || bytes.Contains(res.Data, []byte("example.com")) {
-		t.Fatalf("an http or https target was kept:\n%s", res.Data)
+	if !bytes.Contains(res.Data, []byte("url(https://example.com/CANARY7731.png)")) || !bytes.Contains(res.Data, []byte("url(http://example.com/CANARY7731.png)")) {
+		t.Fatalf("an http or https target was dropped:\n%s", res.Data)
 	}
-	if !bytes.Contains(res.Data, []byte(".c{color:green}")) {
-		t.Fatalf("the rule around the remote targets was dropped:\n%s", res.Data)
+	if !bytes.Contains(res.Data, []byte("@import url(https://example.com/CANARY7731.css)")) {
+		t.Fatalf("an https @import was dropped:\n%s", res.Data)
 	}
-	removed := 0
-	for _, r := range res.Report.Removed {
-		if strings.Contains(r.Location, "external") || strings.Contains(r.Location, "CSS") {
-			removed += r.Count
+	kept := 0
+	for _, k := range res.Report.Kept {
+		if bytes.Contains([]byte(k.Location), []byte("http")) {
+			kept += k.Count
 		}
 	}
-	if removed < 3 {
-		t.Fatalf("remote references listed %d times, want at least 3: %+v", removed, res.Report.Removed)
+	if kept != 3 {
+		t.Fatalf("kept http references listed %d times, want 3: %+v", kept, res.Report.Kept)
 	}
 }
 

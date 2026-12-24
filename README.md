@@ -168,14 +168,16 @@ is refused with a typed error; nothing is passed through unchecked.
 | DNG (`.dng`) | serial number, unique IDs, original file name, dates, ownership names | image structure and the tags a decoder needs | — | raw.md |
 | Canon CR2 (`.cr2`) | bytes no live structure uses (zeroed and counted) | Canon structures in place, so offsets stay valid | — | raw.md |
 | XML (`.xml`) | metadata vocabularies (XMP, RDF, IPTC, Adobe, Inkscape, Sodipodi), comments | element structure and attributes not in those vocabularies | non-UTF-8 encoding | xml-css.md |
-| CSS (`.css`) | comments; remote `url()`, `@import`, `@font-face` sources and `@namespace` (http, https, `file:` and other schemes, and escaped forms) | rules and declarations that stay local, package members, and data: pictures | malformed rules (dropped and reported) | xml-css.md |
+| CSS (`.css`) | comments; `url()` and `@import` that point to local files, home folders or `//host` | rules and declarations; `http` and `https` addresses, listed | malformed rules (dropped and reported) | xml-css.md |
 | OpenDocument (`.odt`, `.ods`, `.odp`, `.odg`, `.ott`, `.ots`, `.otp`, `.otg`) | document metadata, saved view and printer settings, thumbnails, annotations, names the schema does not define; remote pictures, links and form targets that load on open; scripts and macros with `RemoveHiddenContent` | content and styles, pictures, hyperlinks (listed) | encrypted packages; other OpenDocument types (chart, formula, database, master document, web page); hidden sheets, slides and text that `RemoveHiddenContent` cannot remove | odf-epub.md |
-| EPUB 2 and 3 (`.epub`) | package metadata not needed by a reader, collection data, bindings with no element, comments; remote images, scripts, forms and style references; remote `base` and meta refresh; identifiers renamed | spine, reading order and links to elements, pictures, fonts, local CSS | PLS, TTML and Adobe page-template documents (namespaces not reviewed); documents that do not parse; encrypted files | odf-epub.md |
+| EPUB 2 and 3 (`.epub`) | package metadata not needed by a reader, collection data, bindings with no element, comments; remote images, scripts, forms and style references, and remote `url()` and `@import` in its CSS; remote `base` and meta refresh; identifiers renamed | spine, reading order and links to elements, pictures, fonts, local CSS | PLS, TTML and Adobe page-template documents (namespaces not reviewed); documents that do not parse; encrypted files | odf-epub.md |
 
-Refused, not cleaned: XPS and OXPS (`.xps`, `.oxps`); OOXML (`.docx`, `.xlsx`, `.pptx`) packages, which are ZIP packages; iWork packages (`.pages`,
+Refused, not cleaned: XPS and OXPS (`.xps`, `.oxps`); OOXML (`.docx`, `.xlsx`, `.pptx`) packages, which are ZIP packages;
+WMV and WMA (ASF) (`.wmv`, `.wma`); raw ADTS AAC; the rare audio formats APE, WavPack, Musepack, OptimFROG and TAK;
+iWork packages (`.pages`,
 `.numbers`, `.key`), because their authors and history sit in `.iwa` data this version does not parse and a plain
 ZIP cleaner would keep them and report success; raw Sony ARW, Panasonic RW2, Canon CR3, Nikon NEF (sensor data
-the cleaner does not decode) and the other RAW makers listed in raw.md. Each of these returns a typed error.
+the cleaner does not decode), the other RAW makers listed in raw.md, and ORF, PEF, SRW and RAF. Each of these returns a typed error.
 
 Not supported: RAR, and any format not in the table above. The cleaner refuses such a file with a typed error.
 
