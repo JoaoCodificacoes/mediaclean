@@ -6,7 +6,7 @@
 
   <groupId>io.github.joaocodificacoes</groupId>
   <artifactId>mediaclean</artifactId>
-  <version>0.5.0</version>
+  <version>0.5.1</version>
   <packaging>jar</packaging>
 
   <name>MediaClean</name>

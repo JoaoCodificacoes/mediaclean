@@ -57,6 +57,32 @@ func jpegIsBaseline(data []byte) bool {
 	return false
 }
 
+// jpegScans counts the scans of the main picture. Bytes inside a segment, such as an
+// embedded thumbnail, and bytes after the end of the picture do not count.
+func jpegScans(data []byte) int {
+	n := 0
+	for i := 2; i+4 <= len(data); {
+		if data[i] != 0xFF {
+			i++
+			continue
+		}
+		switch marker := data[i+1]; {
+		case marker == 0xFF: // fill byte before a marker
+			i++
+			continue
+		case marker == 0x00, marker >= 0xD0 && marker <= 0xD7: // scan data or a restart
+			i += 2
+			continue
+		case marker == 0xD9:
+			return n
+		case marker == 0xDA:
+			n++
+		}
+		i += 2 + (int(data[i+2])<<8 | int(data[i+3]))
+	}
+	return n
+}
+
 // exifOrientation reads the orientation tag from an APP1 payload, if it holds
 // an Exif block. ok is false when the tag is missing or out of range.
 func exifOrientation(seg []byte) (int, bool) {

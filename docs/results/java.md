@@ -178,7 +178,7 @@ Corpus refusals by class: 138 unsupported format, 16 malformed file (as the CLI 
 
 ## Package
 
-Location: `java/`. Maven coordinate `io.github.joaocodificacoes:mediaclean:0.5.0`.
+Location: `java/`. Maven coordinate `io.github.joaocodificacoes:mediaclean:0.5.1`.
 Runtime dependency: `com.dylibso.chicory:runtime` 1.7.5 (Apache-2.0), with `wasm` 1.7.5
 transitively. The build-time compiler plugin `chicory-compiler-maven-plugin` 1.7.5 turns the
 module into classes during the build; the compiler is not needed at run time. Java 17 release,
