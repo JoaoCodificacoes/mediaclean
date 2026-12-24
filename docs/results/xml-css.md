@@ -30,7 +30,7 @@ Standalone mode keeps ordinary rules, properties, selectors and at-rules. It rem
 - every comment, with a licence comment (`/*! */`) reported as a comment too;
 - a sourceMappingURL, because it sits in a comment;
 - an `@import` that is not a relative path, http or https URL (KindProvenance);
-- a url() or image-set() string, and the declaration or rule holding it, when the target leaves the sheet's place (KindProvenance): `file:`, another URL scheme, a Windows drive path, a UNC path, a protocol-relative URL (`//host`), `~`, or an absolute path into `/home/`, `/Users/` or `/root/`. A declaration with one removed reference is removed whole.
+- a url(), image(), image-set() or src() string, and the declaration or rule holding it, when the target leaves the sheet's place (KindProvenance): `file:`, another URL scheme, a Windows drive path, a UNC path, a protocol-relative URL (`//host`), `~`, or an absolute path into `/home/`, `/Users/` or `/root/`. A declaration with one removed reference is removed whole.
 
 It keeps, and lists under Kept:
 - relative paths (the picture or font beside the sheet), fragments (`url(#id)`) and root-relative paths (`/img/x.png`);
@@ -61,7 +61,7 @@ Real files come from this machine, read-only, copied to a scratch directory outs
 | XML, other encodings | chardet test set (EUC-JP files declared as EUC-JP) | 7 | 7 refused (EUC-JP, not UTF-8 or UTF-16) |
 | XML as UTF-16 | the real XML files above (UTF-8 files re-encoded, both byte orders) | 140 | 138 pass; 2 refused (RDF metadata root, as above) |
 | CSS | Pandoc, node modules, a Go module, the cloud SDK, a Tailwind source sheet, a LaTeX2HTML sheet | 29 | 29 pass, pixels identical in Chromium |
-| Adversarial | coordinator's `a.css` (external, local and data URIs) and `bom.xml` | 2 | `a.css` pass (the removed `file:` target is not drawn, so pixels are the same); `bom.xml` pass |
+| Adversarial | the hand-written `a.css` (external, local and data URIs) and `bom.xml` | 2 | `a.css` pass (the removed `file:` target is not drawn, so pixels are the same); `bom.xml` pass |
 
 Removals over the XML-with-metadata set (9 cleaned files): 26 metadata elements or attributes (XMP), 28 comments. Removals over the CSS set (29 files): 50 comments (14 files, including licence comments), 105 provenance drops (external or local references, 7 files), 30 unknown blocks (9 files).
 

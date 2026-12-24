@@ -8,11 +8,15 @@ import (
 // job carries one Clean call: its options, its context and the findings made
 // so far. A job is used by one goroutine only and is discarded after the call.
 type job struct {
-	ctx     context.Context
-	opts    Options
-	format  Format
-	removed []Finding
-	kept    []Finding
+	// localRef, when set, reports whether a reference value names a member of
+	// the package the file is in. The EPUB cleaner sets it for the SVG content
+	// it cleans, so a picture the book holds is not cut out of its SVG.
+	localRef func(v string) bool
+	ctx      context.Context
+	opts     Options
+	format   Format
+	removed  []Finding
+	kept     []Finding
 	// ridx and kidx index removed and kept by kind and location, so a merge is
 	// a map lookup. A linear search made an archive of many unknown members
 	// quadratic.
@@ -49,6 +53,7 @@ func (j *job) child(format Format) (*job, error) {
 	c := newJob(j.ctx, j.opts, format)
 	c.depth = j.depth + 1
 	c.shared = j.shared
+	c.localRef = j.localRef
 	return c, nil
 }
 

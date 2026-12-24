@@ -1,0 +1,73 @@
+# Losses that cleaning makes on purpose, each with its reason. FORMAT is odt, ods,
+# odf (any OpenDocument type), epub or any. KEY_PATTERN matches the keys that oxloss_gate.py reports.
+# Anything not listed here fails the gate. The same reasons are in
+# docs/results/odf-epub.md.
+
+# Document metadata: author, dates, editing history, generator, statistics, keywords,
+# rights, identifiers, series. Metadata is what the cleaner is for; the title and the
+# language of a document are kept.
+any creator* Author, contributor and file-as names are personal metadata; removed
+any contributor* Contributor names are personal metadata; removed
+any initial-creator Original author of an ODF document; personal metadata; removed
+any date Dates (creation, modification, print) are metadata; removed
+any date@event Event label of a date (publication, modification); metadata; removed
+any creation-date Creation date of an ODF document; metadata; removed
+any print-date Print date of an ODF document; metadata; removed
+any printed-by Name of the person who printed the document; personal metadata; removed
+any editing-* Editing cycles and duration record the editing history; removed
+any generator Name of the producing application and build; metadata; removed
+any rights* Copyright statement and its language; metadata; removed
+any subject Subject keywords; metadata; removed
+any description Description of the book; metadata; removed
+any publisher Publisher name; metadata; removed
+any source* Source of the work and its id; metadata; removed
+any format Media type of the work (dc:format); metadata; removed
+any identifier@scheme Scheme of an identifier; metadata attribute; removed with the OPF metadata
+any language@type Type of a language tag (dcterms:RFC4646); metadata attribute; removed
+any meta Metadata elements other than the title and language; removed
+any meta@* Attributes of removed metadata elements (property, refines, scheme, lang, id, name); removed
+any publisher@id Identifier of a removed publisher element; removed with it
+any creator@id Identifier of a removed creator element; removed with it
+any user-defined* User-defined document properties (meta:user-defined); metadata; removed
+any document-statistic* Word, page and object counts are metadata; removed
+any document-*@transformation Stylesheet that generated the metadata (odf2rdf); removed with the metadata
+any collection* Series and grouping metadata (EPUB collection); an index or preview declaration is lost too (open point)
+any link@refines Refines of a removed OPF metadata element; removed with it
+any link@href OPF metadata links (license and other metadata); stylesheet links are kept and checked by package_links
+any link@rel Relation of a removed OPF metadata link; removed with it
+any link@media-type Media type of a removed OPF metadata link; removed with it
+any text-properties@paragraph-rsid Revision identifier (rsid) of the editing session; removed on purpose
+any text-properties@rsid Revision identifier (rsid) of the editing session; removed on purpose
+
+# Saved view and printer settings: cursor, zoom, window and sheet selection, printer
+# name and setup, and settings holding a path. This is session state, not content.
+odf config-item* Saved view and printer settings (documented in odf-epub.md, settings section)
+
+# Package members that are not content: thumbnails, RDF and XMP metadata, UI
+# configuration, the layout cache, and members the package does not list.
+any member:Thumbnails/* Preview thumbnail of the document; removed (documented)
+any member:/rdf Manifest RDF metadata; removed (documented)
+any member:*/xmp XMP metadata packet; removed with the metadata
+any member:Configurations2/* User interface configuration; removed (documented)
+any member:/- Layout cache, rebuilt by the application; removed (documented)
+any member:*/smil Media overlay not listed in the package manifest; removed as unlisted
+any member:*/xhtml Content document not listed in the package manifest; removed as unlisted
+
+# Active content and behaviour that runs code or actions on an event: removed with
+# the other handlers and listeners.
+epub trigger@event XML Events trigger (runs an action on an event); removed as active content
+epub trigger@observer XML Events trigger observer; removed as active content
+epub mediaType@* Figure gallery binding that runs a handler for a media type; removed as active content
+epub base@href Remote base address: relative links would go to a website; removed on purpose
+epub a@href Relative links that resolved against the removed remote base; no local target
+
+# Open decisions: the cleaner removes these, the coordinator decides whether they stay.
+epub title SVG title (accessible name) removed with the SVG title and description; see report
+epub desc SVG description removed with the SVG title and description; see report
+epub text NCX navInfo label (informational, not part of navigation); removed
+epub svg@baseProfile SVG profile hint; the drawing does not depend on it; removed
+
+# Containers left with no children or attributes because their content was removed.
+# The schema allows these to be empty, so they are not emptied values.
+odf meta{} office:meta container left empty after its metadata was removed (the schema allows it empty)
+odf text-properties{} style text properties left empty after the rsid was removed (all attributes are optional)

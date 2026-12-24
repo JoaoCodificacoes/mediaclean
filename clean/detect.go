@@ -13,7 +13,12 @@ import (
 // declared type are never consulted. Signatures are checked in order from the
 // most specific to the least; an ID3 tag is skipped before audio is recognised.
 func detect(data []byte, o Options) (Format, error) {
+	if err := rareAudioRefusal(data); err != nil {
+		return "", err
+	}
 	switch {
+	case bytes.HasPrefix(data, oleMagic):
+		return "", oleError(data)
 	case bytes.HasPrefix(data, []byte{0xFF, 0xD8, 0xFF}):
 		return FormatJPEG, nil
 	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
@@ -36,6 +41,8 @@ func detect(data []byte, o Options) (Format, error) {
 		return FormatAIFF, nil
 	case bytes.HasPrefix(data, []byte("fLaC")):
 		return FormatFLAC, nil
+	case detectASF(data):
+		return FormatASF, nil
 	case bytes.HasPrefix(data, []byte("OggS")):
 		return detectOgg(newJob(context.Background(), o, FormatOGG), data)
 	case bytes.HasPrefix(data, []byte{0x1A, 0x45, 0xDF, 0xA3}):
@@ -53,13 +60,13 @@ func detect(data []byte, o Options) (Format, error) {
 	case len(data) >= 2 && data[0] == 0x1F && data[1] == 0x8B:
 		return detectGzip(data, o)
 	case len(data) >= 12 && string(data[4:8]) == "ftyp" && string(data[8:12]) == "crx ":
-		return "", fmt.Errorf("%w: Canon CR3 raw file is not cleaned: its Canon metadata box (CMT1-4, THMB) holds the white balance and maker-note data, and removing it changes the decoded image", ErrUnsupported)
+		return FormatCR3, nil
 	case isHEIFBrand(data):
 		return detectHEIF(data), nil
 	case isISOBMFF(data):
 		return detectISOBMFF(data), nil
 	case bytes.HasPrefix(data, []byte("PK\x03\x04")), bytes.HasPrefix(data, []byte("PK\x05\x06")):
-		return FormatZIP, nil
+		return detectZIPPackage(data), nil
 	case bytes.HasPrefix(data, []byte("%PDF-")):
 		return FormatPDF, nil
 	case bytes.HasPrefix(data, []byte("ID3")):
@@ -264,6 +271,9 @@ func detectAfterID3(data []byte) (Format, error) {
 		return "", fmt.Errorf("%w: bad ID3 tag size", ErrMalformed)
 	}
 	rest := data[n:]
+	if err := rareAudioRefusal(rest); err != nil {
+		return "", err
+	}
 	if bytes.HasPrefix(rest, []byte("fLaC")) {
 		return FormatFLAC, nil
 	}
@@ -331,4 +341,59 @@ func xmlRootName(s []byte) string {
 func skipBOMSpace(data []byte) []byte {
 	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	return bytes.TrimLeft(data, " \t\r\n")
+}
+
+// detectZIPPackage names a ZIP archive that is an OpenDocument or EPUB package.
+// Both must start with a stored member named mimetype whose content is the
+// media type. When the local header carries a data descriptor, its sizes are
+// zero, so the content ends at the next signature instead. Any other archive is
+// a plain ZIP, and the ZIP cleaner decides about its document markers.
+func detectZIPPackage(data []byte) Format {
+	if len(data) < 38 || le16(data, 8) != 0 || le16(data, 26) != 8 || string(data[30:38]) != "mimetype" {
+		return FormatZIP
+	}
+	start := 30 + 8 + int(le16(data, 28))
+	if start > len(data) {
+		return FormatZIP
+	}
+	size := int(le32(data, 18))
+	if le16(data, 6)&8 != 0 {
+		end := bytes.Index(data[start:], []byte("PK\x07\x08"))
+		if end < 0 {
+			end = bytes.Index(data[start:], []byte("PK\x03\x04"))
+		}
+		if end < 0 {
+			return FormatZIP
+		}
+		size = end
+	}
+	if size < 0 || start > len(data) || size > len(data)-start {
+		return FormatZIP
+	}
+	mime := string(data[start : start+size])
+	switch {
+	case mime == "application/epub+zip":
+		return FormatEPUB
+	case odfMIME[mime]:
+		return FormatODF
+	}
+	return FormatZIP
+}
+
+// oleMagic starts every OLE compound file (the container of legacy Office
+// documents and of encrypted Office Open XML).
+var oleMagic = []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}
+
+// oleError explains why an OLE compound file cannot be cleaned. An encrypted
+// Office file has an EncryptionInfo stream, whose name is stored as UTF-16LE in
+// the directory. Other OLE files (legacy Word, Excel, PowerPoint) are not cleaned.
+func oleError(data []byte) error {
+	name := make([]byte, 0, 2*len("EncryptionInfo"))
+	for _, r := range "EncryptionInfo" {
+		name = append(name, byte(r), 0)
+	}
+	if bytes.Contains(data, name) {
+		return fmt.Errorf("%w: Office file is encrypted", ErrEncrypted)
+	}
+	return fmt.Errorf("%w: OLE compound file (legacy Office format)", ErrUnsupported)
 }

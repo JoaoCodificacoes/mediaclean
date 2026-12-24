@@ -65,7 +65,9 @@ Clean(Clean(x)) == Clean(x); hostile input; fuzz target.
 - Mutation runner (`scripts/gates/mutate.py`, `MUTATE_ONLY=Ogg`): 6 of 6 CAUGHT. Entries:
   comment packet kept; serial number kept; trailing bytes not reported; unrecognised codec
   accepted; granule position zeroed; page checksum not recomputed.
-- Fuzz: `FuzzOgg`, fresh cache, three runs of 60 s: 3,714,459, 3,902,151 and 3,978,027 executions, no failures.
+- Fuzz: `FuzzOgg`, coverage-guided (built with `-fuzz=Fuzz`), fresh cache, three runs of 60 s: 444,953,
+  414,034 and 513,637 executions, no failures. The earlier counts (3.7 to 4.0 million) were built without
+  coverage guidance and are not reported.
 - `scripts/verify.sh quick` passes.
 
 ## Known limits

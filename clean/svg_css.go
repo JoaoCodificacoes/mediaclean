@@ -575,7 +575,7 @@ func cssSheetChecked(text string, env *cssEnv) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	second := &cssEnv{allVars: env.allVars, vars: env.vars, standalone: env.standalone}
+	second := &cssEnv{allVars: env.allVars, vars: env.vars, standalone: env.standalone, pkg: env.pkg}
 	again, err := cssSheet(out, second)
 	if err != nil || again != out || len(second.drops) > 0 {
 		return "", errCSSUnstable

@@ -1,0 +1,6 @@
+compatibilityMode
+differentiateMultirowTableHeaders
+doNotFlipMirrorIndents
+enableOpenTypeFeatures
+overrideTableStyleFontSizeAndJustification
+useWord2013TrackBottomHyphenation

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"unicode/utf16"
 )
 
 // Smart objects and placed layers. Four tagged blocks refer to a file or carry a
@@ -319,19 +318,25 @@ func psdCheckText(b []byte, pos int, key string, st *psdSmartState) (int, error)
 		return 0, err
 	}
 	n := int(binary.BigEndian.Uint32(b[pos : pos+4]))
-	units := make([]uint16, n)
-	for i := range units {
-		units[i] = binary.BigEndian.Uint16(b[pos+4+2*i:])
+	// Text is ASCII for a GUID: a unit above 127 cannot be part of one, so the
+	// loop stops there and the value is refused below.
+	text := make([]byte, 0, n)
+	for i := 0; i < n; i++ {
+		u := binary.BigEndian.Uint16(b[pos+4+2*i:])
+		if u > 127 {
+			text = append(text, '?')
+			continue
+		}
+		text = append(text, byte(u))
 	}
-	text := string(utf16.Decode(units))
 	if len(text) > 0 && text[len(text)-1] == 0 {
 		text = text[:len(text)-1]
 	}
-	if !psdIsGUID(text) {
+	if !psdIsGUID(string(text)) {
 		return 0, smartRefusal{msg: fmt.Sprintf("text value of key %q is not a GUID", key)}
 	}
 	if key == "Idnt" || key == "placed" {
-		st.ids = append(st.ids, text)
+		st.ids = append(st.ids, string(text))
 	}
 	return end, nil
 }

@@ -38,12 +38,18 @@ func runFormat(j *job, data []byte) ([]byte, error) {
 		return cleanWAV(j, data)
 	case FormatAVI:
 		return cleanAVI(j, data)
+	case FormatASF:
+		return cleanASF(j, data)
 	case FormatAIFF:
 		return cleanAIFF(j, data)
 	case FormatFLAC:
 		return cleanFLAC(j, data)
 	case FormatZIP:
 		return cleanZIP(j, data)
+	case FormatODF:
+		return cleanODF(j, data)
+	case FormatEPUB:
+		return cleanEPUB(j, data)
 	case FormatTorrent:
 		return cleanTorrent(j, data)
 	case FormatTAR:
@@ -64,6 +70,8 @@ func runFormat(j *job, data []byte) ([]byte, error) {
 		return cleanPSD(j, data)
 	case FormatHEIC, FormatAVIF:
 		return cleanHEIF(j, data)
+	case FormatCR3:
+		return cleanCR3(j, data)
 	}
 	return nil, fmt.Errorf("%w: no cleaner for %q", ErrUnsupported, j.format)
 }

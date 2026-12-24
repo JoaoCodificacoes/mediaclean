@@ -1,0 +1,230 @@
+element	attribute	decision	reason
+Map	Name	removed	custom XML mapping: its part is removed with the package, so the attribute would point at nothing
+Map	RootElement	removed	custom XML mapping: its part is removed with the package, so the attribute would point at nothing
+Map	SchemaID	removed	custom XML mapping: its part is removed with the package, so the attribute would point at nothing
+MapInfo	SelectionNamespaces	removed	custom XML mapping: its part is removed with the package, so the attribute would point at nothing
+OLEObject	DrawAspect	removed	OLE or external data: the file is refused when such an element is present, so this only applies to removed parts
+OLEObject	ObjectID	removed	OLE or external data: the file is refused when such an element is present, so this only applies to removed parts
+OLEObject	ProgID	removed	OLE or external data: the file is refused when such an element is present, so this only applies to removed parts
+OLEObject	ShapeID	removed	OLE or external data: the file is refused when such an element is present, so this only applies to removed parts
+OLEObject	Type	removed	OLE or external data: the file is refused when such an element is present, so this only applies to removed parts
+Schema	ID	removed	custom XML mapping: its part is removed with the package, so the attribute would point at nothing
+Schema	Namespace	removed	custom XML mapping: its part is removed with the package, so the attribute would point at nothing
+Schema	SchemaRef	removed	custom XML mapping: its part is removed with the package, so the attribute would point at nothing
+Sources	SelectedStyle	kept	software name of the producer (not personal): kept
+activeWritingStyle	appName	kept	software name of the producer (not personal): kept
+aliases	val	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+altName	val	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+attachedSchema	val	removed	custom XML mapping: its part is removed with the package, so the attribute would point at nothing
+attr	name	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+barDir	val	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+basedOn	val	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+blip	cstate	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+bookmarkStart	name	neutralised	bookmark name: renamed to a hash by the bookmark rule
+bottom	style	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+brkBinSub	val	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+buChar	char	kept	bullet or list text: kept (it is shown on the page)
+buFont	typeface	kept	font name: kept and listed (font names are needed to render text)
+c	t	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+cNvPr	descr	kept	alt text written by the author: kept and listed
+cNvPr	name	neutralised	picture or shape name: replaced by "Object N" by the leak rule
+cSld	name	neutralised	slide name: removed by the leak rule
+cTn	evtFilter	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+cat	type	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+cellStyle	name	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+choose	name	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+chr	val	kept	bullet or list text: kept (it is shown on the page)
+clrScheme	name	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+cmd	type	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+col	style	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+colormenu	fillcolor	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+colormenu	shadowcolor	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+colormenu	strokecolor	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+colormru	colors	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+colorsDef	uniqueId	kept	identifier or URI of a namespace, extension or SmartArt definition (public, structural): kept
+comment	author	neutralised	author name: the author rule replaces it with a stable label
+compatSetting	name	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+compatSetting	uri	kept	identifier or URI of a namespace, extension or SmartArt definition (public, structural): kept
+connection	name	removed	OLE or external data: the file is refused when such an element is present, so this only applies to removed parts
+constr	for	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+constr	forName	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+constr	refFor	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+constr	refForName	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+cs	typeface	kept	font name: kept and listed (font names are needed to render text)
+custShow	name	kept	author-chosen name shown to readers: kept and listed
+cxn	presId	kept	identifier or URI of a namespace, extension or SmartArt definition (public, structural): kept
+dataBinding	prefixMappings	removed	custom XML mapping: its part is removed with the package, so the attribute would point at nothing
+dataBinding	xpath	removed	custom XML mapping: its part is removed with the package, so the attribute would point at nothing
+dataModelExt	minVer	kept	identifier or URI of a namespace, extension or SmartArt definition (public, structural): kept
+dataValidation	error	kept	validation or prompt message written by the author: content of the workbook, kept and listed
+dataValidation	errorTitle	kept	validation or prompt message written by the author: content of the workbook, kept and listed
+dataValidation	prompt	kept	validation or prompt message written by the author: content of the workbook, kept and listed
+dataValidation	promptTitle	kept	validation or prompt message written by the author: content of the workbook, kept and listed
+dateFormat	val	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+decimalSymbol	val	kept	bullet or list text: kept (it is shown on the page)
+definedName	name	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+del	author	neutralised	author name: the author rule replaces it with a stable label
+docPartGallery	val	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+docPr	descr	kept	alt text written by the author: kept and listed
+docPr	name	neutralised	picture or shape name: replaced by "Object N" by the leak rule
+docVar	name	removed	document variable name: on the canary list (document variables)
+document	PreserveAttributes	removed	Office internal preservation list: not needed to render and not a document property
+documentProtection	hash	removed	password hash or salt of document protection: a credential-derived value, not needed to render
+documentProtection	salt	removed	password hash or salt of document protection: a credential-derived value, not needed to render
+ea	typeface	kept	font name: kept and listed (font names are needed to render text)
+else	name	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+encoding	val	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+endSync	evt	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+entryMacro	val	neutralised	macro name: entry and exit macros are removed by the macro rule
+exitMacro	val	neutralised	macro name: entry and exit macros are removed by the macro rule
+ext	uri	kept	identifier or URI of a namespace, extension or SmartArt definition (public, structural): kept
+f	eqn	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+fgColor	tint	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+fileVersion	appName	kept	software name of the producer (not personal): kept
+fld	type	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+fldChar	fldCharType	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+fldSimple	instr	neutralised	field instruction: judged by the field rule (local targets removed, result kept)
+fmtScheme	name	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+font	name	kept	font name: kept and listed (font names are needed to render text)
+font	script	kept	font name: kept and listed (font names are needed to render text)
+font	typeface	kept	font name: kept and listed (font names are needed to render text)
+fontScheme	name	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+forEach	axis	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+forEach	name	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+format	val	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+gd	name	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+graphicData	uri	kept	identifier or URI of a namespace, extension or SmartArt definition (public, structural): kept
+group	alt	kept	alt text written by the author: kept and listed
+h	position	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+h	xrange	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+h	yrange	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+headEnd	len	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+headEnd	type	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+headEnd	w	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+hlinkClick	action	kept	hyperlink action or target frame: kept (a fixed keyword)
+hyperlink	anchor	neutralised	bookmark name: renamed to a hash by the bookmark rule
+hyperlink	tgtFrame	kept	hyperlink action or target frame: kept (a fixed keyword)
+hyperlink	tooltip	kept	author-chosen name shown to readers: kept and listed
+iconSet	iconSet	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+if	name	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+imagedata	croptop	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+imagedata	title	kept	alt text written by the author: kept and listed
+ins	author	neutralised	author name: the author rule replaces it with a stable label
+lang	bidi	kept	language tag not matched by the grammar: kept, a plain tag
+lang	eastAsia	kept	language tag not matched by the grammar: kept, a plain tag
+lang	val	kept	language tag not matched by the grammar: kept, a plain tag
+latin	typeface	kept	font name: kept and listed (font names are needed to render text)
+layoutDef	uniqueId	kept	identifier or URI of a namespace, extension or SmartArt definition (public, structural): kept
+layoutNode	name	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+layoutNode	styleLbl	kept	SmartArt layout style label name: a structural name, kept and listed
+left	style	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+lid	val	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+line	from	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+line	to	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+link	val	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+listSeparator	val	kept	bullet or list text: kept (it is shown on the page)
+lsdException	name	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+lvlText	val	kept	bullet or list text: kept (it is shown on the page)
+majorTickMark	val	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+mathFont	val	kept	font name: kept and listed (font names are needed to render text)
+name	val	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+next	val	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+numFmt	formatCode	kept	number format code: kept (it sets how numbers are shown)
+numStyleLink	val	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+numberingChange	author	neutralised	author name: the author rule replaces it with a stable label
+numberingChange	original	removed	old text of a numbering revision: revision history
+oleObj	name	removed	OLE or external data: the file is refused when such an element is present, so this only applies to removed parts
+oleObj	progId	removed	OLE or external data: the file is refused when such an element is present, so this only applies to removed parts
+oleObject	progId	removed	OLE or external data: the file is refused when such an element is present, so this only applies to removed parts
+outerShdw	algn	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+oval	fillcolor	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+oval	strokecolor	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+pPrChange	author	neutralised	author name: the author rule replaces it with a stable label
+pStyle	val	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+param	type	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+path	connectlocs	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+path	textboxrect	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+ph	type	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+prSet	csTypeId	kept	identifier or URI of a namespace, extension or SmartArt definition (public, structural): kept
+prSet	loTypeId	kept	identifier or URI of a namespace, extension or SmartArt definition (public, structural): kept
+prSet	phldrT	kept	identifier or URI of a namespace, extension or SmartArt definition (public, structural): kept
+prSet	presName	kept	identifier or URI of a namespace, extension or SmartArt definition (public, structural): kept
+prSet	presStyleLbl	kept	identifier or URI of a namespace, extension or SmartArt definition (public, structural): kept
+prSet	qsCatId	kept	identifier or URI of a namespace, extension or SmartArt definition (public, structural): kept
+prSet	qsTypeId	kept	identifier or URI of a namespace, extension or SmartArt definition (public, structural): kept
+presOf	axis	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+protectedRange	name	kept	author-chosen name shown to readers: kept and listed
+prstDash	val	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+pt	formatCode	kept	number format code: kept (it sets how numbers are shown)
+queryTable	name	removed	OLE or external data: the file is refused when such an element is present, so this only applies to removed parts
+r	id	kept	identifier or URI of a namespace, extension or SmartArt definition (public, structural): kept
+rFont	val	kept	font name: kept and listed (font names are needed to render text)
+rFonts	ascii	kept	font name: kept and listed (font names are needed to render text)
+rFonts	cs	kept	font name: kept and listed (font names are needed to render text)
+rFonts	eastAsia	kept	font name: kept and listed (font names are needed to render text)
+rFonts	hAnsi	kept	font name: kept and listed (font names are needed to render text)
+rPrChange	author	neutralised	author name: the author rule replaces it with a stable label
+rStyle	val	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+right	style	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+rule	fact	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+rule	max	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+rule	val	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+schemaRef	uri	removed	custom XML mapping: its part is removed with the package, so the attribute would point at nothing
+shadow	color	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+shape	alt	kept	alt text written by the author: kept and listed
+shape	href	removed	link address that may name a local file: VML href is not checked by the hyperlink rules
+shape	id	kept	identifier or URI of a namespace, extension or SmartArt definition (public, structural): kept
+sheet	name	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+sheetPr	codeName	neutralised	code name: removed unless the workbook is macro enabled, by the code name rule
+signatureline	suggestedsigner	removed	signature requisition: suggested signer names are personal data
+signatureline	suggestedsigner2	kept	signer title line (a job role, not a person); LibreOffice draws it on the signature block, so removing it changes the page
+signatureline	suggestedsigneremail	removed	signature requisition: suggested signer names are personal data
+smartTag	element	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+smartTag	uri	kept	identifier or URI of a namespace, extension or SmartArt definition (public, structural): kept
+smartTagType	name	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+smartTagType	namespaceuri	kept	identifier or URI of a namespace, extension or SmartArt definition (public, structural): kept
+stroke	dashstyle	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+style	styleId	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+styleDef	uniqueId	kept	identifier or URI of a namespace, extension or SmartArt definition (public, structural): kept
+styleLbl	name	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+styleLink	val	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+sym	font	kept	font name: kept and listed (font names are needed to render text)
+symbol	val	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+tab	leader	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+table	displayName	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+table	name	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+tableColumn	name	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+tableColumn	uniqueName	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+tableStyleInfo	name	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+tableStyles	defaultPivotStyle	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+tableStyles	defaultTableStyle	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+tailEnd	len	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+tailEnd	type	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+tailEnd	w	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+tblStyle	styleName	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+tblStyle	val	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+tblStylePr	type	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+tblW	type	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+tcW	type	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+textPr	sourceFile	removed	file path or host of a web publish item: names where the file came from
+textbox	style	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+textpath	string	kept	author-chosen name shown to readers: kept and listed
+textpath	style	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+theme	name	kept	name of a sheet, table, column, style, theme or scheme: kept and listed (formulas and styles need these names)
+themeFontLang	bidi	kept	language tag not matched by the grammar: kept, a plain tag
+themeFontLang	eastAsia	kept	language tag not matched by the grammar: kept, a plain tag
+themeFontLang	val	kept	language tag not matched by the grammar: kept, a plain tag
+tile	algn	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+top	style	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+view	val	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+webPublishItem	destinationFile	removed	file path or host of a web publish item: names where the file came from
+webPublishItem	divId	removed	file path or host of a web publish item: names where the file came from
+webPublishItem	sourceType	kept	web publish source kind: an enumeration, kept (list gap)
+workbookPr	codeName	neutralised	code name: removed unless the workbook is macro enabled, by the code name rule
+worksheet	PreserveAttributes	removed	Office internal preservation list: not needed to render and not a document property
+xMode	val	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+xmlCellPr	uniqueName	removed	custom XML mapping: its part is removed with the package, so the attribute would point at nothing
+xmlColumnPr	xpath	removed	custom XML mapping: its part is removed with the package, so the attribute would point at nothing
+xmlPr	xpath	removed	custom XML mapping: its part is removed with the package, so the attribute would point at nothing
+yMode	val	kept	enumeration value not in the name list (value observed in real files): kept, a list gap
+prSet	phldrT	kept	placeholder text the reader sees in an empty diagram shape: kept and listed

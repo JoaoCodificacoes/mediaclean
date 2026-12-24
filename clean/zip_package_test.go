@@ -10,8 +10,6 @@ import (
 // cleaner does not understand, so a success result would be a false promise.
 func TestZIPDocumentPackagesAreRefused(t *testing.T) {
 	cases := map[string][]string{
-		"OOXML":                  {"[Content_Types].xml", "docProps/core.xml"},
-		"OOXML, other case":      {"docProps/core.xml", "[content_types].XML"},
 		"ODF or EPUB":            {"mimetype", "meta.xml"},
 		"EPUB without mimetype":  {"META-INF/container.xml", "content.opf"},
 		"ODF without mimetype":   {"content.xml", "META-INF/manifest.xml"},

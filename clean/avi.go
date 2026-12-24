@@ -425,7 +425,7 @@ func upperASCII(s string) string {
 
 func aviIsMPEG4(c string) bool {
 	switch c {
-	case "XVID", "DIVX", "DX50", "MP4V", "FMP4", "3IVX", "3IV2", "MP42":
+	case "XVID", "DIVX", "DX50", "MP4V", "FMP4", "3IVX", "3IV2", "MP42", "M4S2", "MP4S":
 		return true
 	}
 	return false
