@@ -422,6 +422,8 @@ func imageAttacks() []attack {
 		{name: "psd-deep-descriptor", n: 100000, build: psdDeepDescriptor},
 		{name: "cr2-repeated-jpeg", n: 20000, build: cr2RepeatedJPEG},
 		{name: "cr2-many-entries", n: 65000, build: cr2ManyEntries},
+		{name: "cr3-many-boxes", n: 1 << 20, build: cr3ManyBoxes},
+		{name: "cr3-many-records", n: 40000, build: cr3ManyRecords},
 		{name: "jp2-many-boxes", n: 90000, build: jp2ManyBoxes},
 		{name: "j2k-huge-tiles", n: 30000, build: j2kHugeTiles},
 		{name: "jxl-huge-sides", build: jxlHugeSides},
