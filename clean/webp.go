@@ -79,12 +79,14 @@ func cleanWebP(j *job, data []byte) ([]byte, error) {
 			hasVP8X = true
 			vp8x = append([]byte(nil), c.body...)
 		case "VP8 ", "VP8L":
+			j.keep(KindStructure, "WebP picture data (kept as it is; not searched for hidden bytes)", 1)
 			sawImage = true
 			body = appendRIFFChunk(body, c.typ, c.body)
 		case "ALPH", "ANIM":
 			body = appendRIFFChunk(body, c.typ, c.body)
 		case "ANMF":
 			sawImage = true
+			j.keep(KindStructure, "WebP picture data (kept as it is; not searched for hidden bytes)", 1)
 			frame, err := cleanANMF(j, c.body)
 			if err != nil {
 				return nil, err

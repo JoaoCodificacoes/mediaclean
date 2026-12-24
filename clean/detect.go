@@ -3,7 +3,10 @@ package clean
 import (
 	"bytes"
 	"context"
+	"encoding/xml"
 	"fmt"
+	"io"
+	"strings"
 )
 
 // detect names the format of data from its bytes. The file name and any
@@ -61,6 +64,11 @@ func detect(data []byte, o Options) (Format, error) {
 		return FormatPDF, nil
 	case bytes.HasPrefix(data, []byte("ID3")):
 		return detectAfterID3(data)
+	case isAudioFrame(data):
+		// Checked before TAR: an MPEG frame can hold a ustar marker at offset 257
+		// (the cleaned output of an ID3-tagged MP3 starts with the frame).
+		f, _ := detectAudioFrame(data)
+		return f, nil
 	case isSVGText(data):
 		return FormatSVG, nil
 	case detectXML(data):
@@ -265,6 +273,12 @@ func detectAfterID3(data []byte) (Format, error) {
 	return "", fmt.Errorf("%w: no audio after ID3 tag", ErrUnsupported)
 }
 
+// isAudioFrame reports whether data starts with an MPEG audio or ADTS frame sync.
+func isAudioFrame(data []byte) bool {
+	_, ok := detectAudioFrame(data)
+	return ok
+}
+
 // detectAudioFrame recognises an MPEG audio frame (MP3, layer III) or an ADTS
 // AAC frame from the frame sync bits at the start of data.
 func detectAudioFrame(data []byte) (Format, bool) {
@@ -281,9 +295,10 @@ func detectAudioFrame(data []byte) (Format, bool) {
 	return "", false
 }
 
-// isSVGText reports whether data looks like an SVG document: after an optional
-// BOM and white space it starts with an XML declaration, a comment, a DOCTYPE
-// or an <svg> element, and an <svg element appears near the start.
+// isSVGText reports whether data is or looks like an SVG document: its root element
+// is svg, with any prefix, in any case and after any length of comments, or an <svg
+// element appears near the start. The SVG cleaner refuses what is not SVG after all.
+// Missing one would be worse: the XML cleaner keeps scripts as the user's data.
 func isSVGText(data []byte) bool {
 	s := skipBOMSpace(data)
 	if len(s) == 0 || s[0] != '<' {
@@ -293,7 +308,23 @@ func isSVGText(data []byte) bool {
 	if len(head) > 4096 {
 		head = head[:4096]
 	}
-	return bytes.Contains(head, []byte("<svg"))
+	return bytes.Contains(head, []byte("<svg")) || strings.EqualFold(xmlRootName(s), "svg")
+}
+
+// xmlRootName returns the local name of the first element, or "" when the text
+// before it is not XML.
+func xmlRootName(s []byte) string {
+	dec := xml.NewDecoder(bytes.NewReader(s))
+	dec.CharsetReader = func(_ string, in io.Reader) (io.Reader, error) { return in, nil }
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return ""
+		}
+		if t, ok := tok.(xml.StartElement); ok {
+			return t.Name.Local
+		}
+	}
 }
 
 // skipBOMSpace drops a UTF-8 byte order mark and leading white space.

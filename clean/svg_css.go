@@ -192,10 +192,11 @@ func cssDecode(s string) string {
 		}
 		if j > i {
 			v, _ := strconv.ParseUint(s[i:j], 16, 32)
-			if v == 0 || v > 0x10FFFF {
-				v = 0xFFFD
+			r := rune(0xFFFD)
+			if v > 0 && v <= 0x10FFFF {
+				r = rune(v)
 			}
-			b.WriteRune(rune(v))
+			b.WriteRune(r)
 			if j < len(s) && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n') {
 				j++
 			}

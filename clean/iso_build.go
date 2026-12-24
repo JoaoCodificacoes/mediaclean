@@ -1,8 +1,10 @@
 package clean
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
+	"strings"
 )
 
 // The box builders copy the allow-listed boxes of a moov byte for byte and
@@ -89,7 +91,13 @@ func buildTrak(j *job, data []byte, trak isoBox, t *isoTrack, offs []uint64, kep
 			}
 			payload = appendBox(payload, "mdia", mb)
 		case "udta":
-			removeChildren(j, data, k, "track user data")
+			if ub := trackUDTA(j, data, k); len(ub) > 0 {
+				payload = appendBox(payload, "udta", ub)
+			}
+		case "tapt":
+			if ab := trackAperture(j, data, k); len(ab) > 0 {
+				payload = appendBox(payload, "tapt", ab)
+			}
 		case "meta":
 			j.remove(KindProvenance, "track metadata box", 1)
 		default:
@@ -255,7 +263,24 @@ func handlerBox(j *job, data []byte, k isoBox) []byte {
 		j.remove(KindProvenance, "hdlr component manufacturer field", 1)
 	}
 	out[at], out[at+1], out[at+2], out[at+3] = 0, 0, 0, 0
+	// The name after the component fields is a display string (for example the
+	// track's handler name). Players select tracks by the handler type, not by it.
+	name := at + 12
+	if name < len(out) && !allZero(out[name:]) {
+		j.remove(KindProvenance, "hdlr handler name", 1)
+		clear(out[name:])
+	}
 	return out
+}
+
+// allZero reports whether every byte of b is zero.
+func allZero(b []byte) bool {
+	for _, c := range b {
+		if c != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // sampleDescriptionBox copies an stsd box and clears the fields that name the
@@ -376,6 +401,64 @@ func zeroTimes(j *job, p []byte, name string) []byte {
 		j.remove(KindDates, name+" creation and modification times", 1)
 	}
 	return out
+}
+
+// trackAperture keeps the display sizes (clef, prof, enof) of a picture whose pixels
+// are not square. Each is a full box of two numbers; anything else is dropped.
+func trackAperture(j *job, data []byte, box isoBox) []byte {
+	kids, err := parseBoxes(j, data, box.start+box.hdr, box.end, 2)
+	if err != nil {
+		j.remove(KindUnknownBlock, "track display aperture (unreadable, dropped)", 1)
+		return nil
+	}
+	var keep []byte
+	for _, k := range kids {
+		known := k.typ == "clef" || k.typ == "prof" || k.typ == "enof"
+		if !known || k.end-k.start-k.hdr != 12 {
+			j.remove(KindUnknownBlock, "track display aperture item", 1)
+			continue
+		}
+		j.keep(KindStructure, "track display aperture", 1)
+		keep = append(keep, data[k.start:k.end]...)
+	}
+	return keep
+}
+
+// trackRole reports whether the payload of a kind box is one of the roles that DASH
+// defines. Both of its fields are free text, so no other value is kept.
+func trackRole(p []byte) bool {
+	const scheme = "\x00\x00\x00\x00urn:mpeg:dash:role:2011\x00"
+	if !bytes.HasPrefix(p, []byte(scheme)) {
+		return false
+	}
+	switch strings.TrimSuffix(string(p[len(scheme):]), "\x00") {
+	case "main", "alternate", "supplementary", "commentary", "dub", "caption", "subtitle", "sign",
+		"description", "enhanced-audio-intelligibility", "emergency", "easyreader", "karaoke",
+		"forced-subtitle", "metadata":
+		return true
+	}
+	return false
+}
+
+// trackUDTA keeps the kind boxes of a track's user data. A kind box names the
+// track's role (for example "main" or "commentary"), which players use to choose
+// tracks. The other items are removed and listed as removeChildren does.
+func trackUDTA(j *job, data []byte, box isoBox) []byte {
+	kids, err := parseBoxes(j, data, box.start+box.hdr, box.end, 2)
+	if err != nil {
+		j.remove(KindUnknownBlock, "track user data (unreadable, dropped)", 1)
+		return nil
+	}
+	var keep []byte
+	for _, k := range kids {
+		if k.typ == "kind" && trackRole(data[k.start+k.hdr:k.end]) {
+			j.keep(KindStructure, "track role (kind)", 1)
+			keep = append(keep, data[k.start:k.end]...)
+			continue
+		}
+		j.remove(mediaKindForUDTA(k.typ), "track user data item", 1)
+	}
+	return keep
 }
 
 // removeChildren lists each child of a container box that is removed with it,

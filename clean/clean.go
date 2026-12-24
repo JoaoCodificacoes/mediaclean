@@ -170,7 +170,17 @@ var (
 // Clean checks data, removes hidden data and returns the cleaned file with a
 // report. The input is never modified. An error means nothing is returned:
 // data that cannot be cleaned completely is refused.
-func Clean(ctx context.Context, data []byte, opts Options) (Result, error) {
+func Clean(ctx context.Context, data []byte, opts Options) (res Result, err error) {
+	defer func() {
+		// A hostile file that finds a bug must not stop the program that called. The
+		// file is refused, and the tests let the panic through so the bug is seen.
+		if r := recover(); r != nil {
+			if panicsEscape {
+				panic(r)
+			}
+			res, err = Result{}, fmt.Errorf("%w: internal error while reading the file", ErrMalformed)
+		}
+	}()
 	o := opts.withDefaults()
 	if int64(len(data)) > o.MaxInputBytes {
 		return Result{}, fmt.Errorf("%w: input is %d bytes, limit is %d", ErrLimit, len(data), o.MaxInputBytes)
@@ -192,9 +202,11 @@ func Clean(ctx context.Context, data []byte, opts Options) (Result, error) {
 		// A cleaner that did not notice the deadline must not report success after it.
 		return Result{}, err
 	}
-	res := Result{Data: out, Format: format, Report: j.report()}
-	return res, nil
+	return Result{Data: out, Format: format, Report: j.report()}, nil
 }
+
+// panicsEscape is set by the tests, so that a panic fails them.
+var panicsEscape = false
 
 // Inspect reports what Clean would remove and keep, without returning the
 // cleaned bytes.
