@@ -64,6 +64,11 @@ func detect(data []byte, o Options) (Format, error) {
 		return FormatPDF, nil
 	case bytes.HasPrefix(data, []byte("ID3")):
 		return detectAfterID3(data)
+	case isAudioFrame(data):
+		// Checked before TAR: an MPEG frame can hold a ustar marker at offset 257
+		// (the cleaned output of an ID3-tagged MP3 starts with the frame).
+		f, _ := detectAudioFrame(data)
+		return f, nil
 	case isSVGText(data):
 		return FormatSVG, nil
 	case detectXML(data):
@@ -266,6 +271,12 @@ func detectAfterID3(data []byte) (Format, error) {
 		return f, nil
 	}
 	return "", fmt.Errorf("%w: no audio after ID3 tag", ErrUnsupported)
+}
+
+// isAudioFrame reports whether data starts with an MPEG audio or ADTS frame sync.
+func isAudioFrame(data []byte) bool {
+	_, ok := detectAudioFrame(data)
+	return ok
 }
 
 // detectAudioFrame recognises an MPEG audio frame (MP3, layer III) or an ADTS
