@@ -213,6 +213,9 @@ func (lr linkRules) rewrite(j *job, part string, n *xnode) []*xnode {
 		j.remove(KindProvenance, part+": meta refresh loads another page on open, removed", 1)
 		return nil
 	}
+	if n.ns == nsXHTML {
+		lr.rewriteHTMLAttrs(j, part, n)
+	}
 	if isAnchor(n) {
 		lr.badLink(n) // records the in-package members the anchor refers to
 		n.dropAttrs(func(a xattr) bool {
@@ -247,6 +250,47 @@ func (lr linkRules) rewrite(j *job, part string, n *xnode) []*xnode {
 	}
 	n.kids = kids
 	return []*xnode{n}
+}
+
+// rewriteHTMLAttrs removes the XHTML attributes that load, contact or run something and
+// are not a plain link: the element works without them.
+func (lr linkRules) rewriteHTMLAttrs(j *job, part string, n *xnode) {
+	n.dropAttrs(func(a xattr) bool {
+		if a.ns != "" {
+			return false
+		}
+		switch a.local {
+		case "srcdoc", "ping":
+			return true
+		case "formaction":
+			_, ok := linkAllowed(a.value, lr.dir, lr.pkg)
+			return !ok || loadsOnOpen(n, a)
+		case "srcset", "imagesrcset":
+			return !lr.srcsetOK(n, a.value)
+		}
+		return false
+	}, func(a xattr) {
+		kind := KindProvenance
+		if a.local == "srcdoc" {
+			kind = KindScript
+		}
+		j.remove(kind, part+": attribute "+a.local+" of "+n.name+" removed (it loads, contacts or runs something)", 1)
+	})
+}
+
+// srcsetOK reports whether every picture that a srcset attribute names is a member of
+// the package. The list has an address and a size for each picture, with commas between.
+func (lr linkRules) srcsetOK(n *xnode, list string) bool {
+	for _, word := range strings.Fields(list) {
+		word = strings.Trim(word, ",")
+		if word == "" || strings.Trim(word[:len(word)-1], "0123456789.") == "" && strings.IndexByte("wxh", word[len(word)-1]) >= 0 {
+			continue
+		}
+		if _, ok := linkAllowed(word, lr.dir, lr.pkg); !ok || loadsOnOpen(n, xattr{value: word}) {
+			return false
+		}
+	}
+	return true
 }
 
 // xmlLinkPolicy applies the link policy to every element of the document.
