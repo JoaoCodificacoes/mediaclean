@@ -372,6 +372,11 @@ Hashes are of the files as downloaded. The licence column is what the source pac
   - FuzzODF: 123,938, 102,182 and 89,131 executions; no failing input.
   - FuzzEPUB: 95,575, 119,507 and 110,844 executions; no failing input.
   - FuzzODFXML: 2,555,952, 2,758,574 and 2,519,635 executions; no failing input.
+- Mutations, final build (`MUTATE_PATHS=clean/css,clean/epub,clean/odf,clean/xml_policy,clean/svg_css
+  python3 -I scripts/gates/mutate.py`): 63 selected, 60 CAUGHT, 3 SURVIVED. The three survivors do not
+  change the output, because another step does the same work: the manifest is rebuilt, so its media
+  types are not read from the input (the rebuild is caught); the second namespace policy call after the
+  root check runs anyway; the `http-equiv` enum already removes `refresh`, and with it the reload.
 - Earlier stall (FuzzODF and FuzzEPUB executed 2 to 7 inputs in 60 seconds, exit 0): the fuzzer spends up to
   60 seconds minimizing each new input by default. The same behaviour showed in FuzzPDF, a different format,
   so the stall is not in the cleaners. With minimization off, as above, the runs execute normally.
