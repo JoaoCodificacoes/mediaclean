@@ -74,8 +74,13 @@ func cleanZIP(j *job, data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	// XPS packages also carry [Content_Types].xml, so the document refusal is
+	// checked first. Office packages are not in documentPackage.
 	if kind := documentPackage(arc.members); kind != "" {
 		return nil, fmt.Errorf("%w: %s document (a ZIP package this version cannot clean)", ErrUnsupported, kind)
+	}
+	if isOOXMLPackage(arc.members) {
+		return cleanOOXML(j, data, arc)
 	}
 	if len(arc.comment) > 0 {
 		j.remove(KindComment, "ZIP archive comment", 1)
@@ -98,6 +103,17 @@ func cleanZIP(j *job, data []byte) ([]byte, error) {
 	return zipWrite(out, arc.zip64)
 }
 
+// isOOXMLPackage reports whether the archive has the [Content_Types].xml part of
+// an Office Open XML document. Such a package is cleaned by ooxml.go.
+func isOOXMLPackage(members []zipMember) bool {
+	for _, m := range members {
+		if asciiUpperEqual(m.name, "[CONTENT_TYPES].XML") {
+			return true
+		}
+	}
+	return false
+}
+
 // documentPackage names the document format whose marker member is at the root of
 // the archive, or returns "" for a plain archive. Such a file keeps its author,
 // dates and history in members the plain ZIP cleaner leaves alone, so it must
@@ -114,8 +130,6 @@ func documentPackage(members []zipMember) string {
 	for _, m := range members {
 		name := strings.ToLower(m.name)
 		switch {
-		case name == "[content_types].xml":
-			return "Office Open XML"
 		case name == "mimetype", name == "meta-inf/container.xml", name == "meta-inf/manifest.xml":
 			return "OpenDocument or EPUB"
 		case name == "index.zip", strings.HasPrefix(name, "index/") && strings.HasSuffix(name, ".iwa"):
@@ -438,7 +452,13 @@ func zipDeflate(method uint16, plain []byte) ([]byte, error) {
 		return plain, nil
 	}
 	var buf bytes.Buffer
-	w, err := flate.NewWriter(&buf, flate.BestCompression)
+	// The best level costs several times the default on large parts (media of
+	// tens of megabytes) and saves little on them, so large parts use the default.
+	level := flate.BestCompression
+	if len(plain) > 1<<20 {
+		level = flate.DefaultCompression
+	}
+	w, err := flate.NewWriter(&buf, level)
 	if err != nil {
 		return nil, err
 	}

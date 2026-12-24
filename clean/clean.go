@@ -23,31 +23,45 @@ type Format string
 
 // The formats handled in v0.2.0.
 const (
-	FormatJPEG    Format = "JPEG"
-	FormatPNG     Format = "PNG"
-	FormatGIF     Format = "GIF"
-	FormatWebP    Format = "WEBP"
-	FormatBMP     Format = "BMP"
-	FormatPNM     Format = "PNM"
-	FormatSVG     Format = "SVG"
-	FormatSVGZ    Format = "SVGZ"
-	FormatMP4     Format = "MP4"
-	FormatMOV     Format = "MOV"
-	FormatM4A     Format = "M4A"
-	FormatM4V     Format = "M4V"
-	FormatM4B     Format = "M4B"
-	Format3GP     Format = "3GP"
-	FormatF4V     Format = "F4V"
-	FormatMP3     Format = "MP3"
-	FormatAAC     Format = "AAC"
-	FormatWAV     Format = "WAV"
-	FormatAVI     Format = "AVI"
-	FormatASF     Format = "ASF"
-	FormatAIFF    Format = "AIFF"
-	FormatFLAC    Format = "FLAC"
-	FormatZIP     Format = "ZIP"
-	FormatODF     Format = "ODF"
-	FormatEPUB    Format = "EPUB"
+	FormatJPEG  Format = "JPEG"
+	FormatPNG   Format = "PNG"
+	FormatGIF   Format = "GIF"
+	FormatWebP  Format = "WEBP"
+	FormatBMP   Format = "BMP"
+	FormatPNM   Format = "PNM"
+	FormatSVG   Format = "SVG"
+	FormatSVGZ  Format = "SVGZ"
+	FormatMP4   Format = "MP4"
+	FormatMOV   Format = "MOV"
+	FormatM4A   Format = "M4A"
+	FormatM4V   Format = "M4V"
+	FormatM4B   Format = "M4B"
+	Format3GP   Format = "3GP"
+	FormatF4V   Format = "F4V"
+	FormatMP3   Format = "MP3"
+	FormatAAC   Format = "AAC"
+	FormatWAV   Format = "WAV"
+	FormatAVI   Format = "AVI"
+	FormatASF   Format = "ASF"
+	FormatAIFF  Format = "AIFF"
+	FormatFLAC  Format = "FLAC"
+	FormatZIP   Format = "ZIP"
+	FormatODF   Format = "ODF"
+	FormatEPUB  Format = "EPUB"
+	FormatGZIP  Format = "GZIP"
+	FormatTARGZ Format = "TAR.GZ"
+	// Office Open XML documents: the ZIP cleaner reports them under these names.
+	FormatDOCX Format = "DOCX"
+	FormatDOCM Format = "DOCM"
+	FormatDOTX Format = "DOTX"
+	FormatXLSX Format = "XLSX"
+	FormatXLSM Format = "XLSM"
+	FormatXLTX Format = "XLTX"
+	FormatPPTX Format = "PPTX"
+	FormatPPTM Format = "PPTM"
+	FormatPPSX Format = "PPSX"
+	FormatPOTX Format = "POTX"
+
 	FormatTorrent Format = "TORRENT"
 	FormatTAR     Format = "TAR"
 	FormatXML     Format = "XML"
@@ -65,8 +79,6 @@ const (
 	FormatHEIC    Format = "HEIC"
 	FormatAVIF    Format = "AVIF"
 	FormatCR3     Format = "CR3"
-	FormatGZIP    Format = "GZIP"
-	FormatTARGZ   Format = "TAR.GZ"
 )
 
 // Kind says what a removed or kept item is. The values are stable: callers may
@@ -205,7 +217,8 @@ func Clean(ctx context.Context, data []byte, opts Options) (res Result, err erro
 		// A cleaner that did not notice the deadline must not report success after it.
 		return Result{}, err
 	}
-	return Result{Data: out, Format: format, Report: j.report()}, nil
+	res = Result{Data: out, Format: j.format, Report: j.report()}
+	return res, nil
 }
 
 // panicsEscape is set by the tests, so that a panic fails them.

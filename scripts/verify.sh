@@ -5,6 +5,8 @@
 #   scripts/verify.sh gates             gate self-test only: bad outputs must fail
 #   scripts/verify.sh planted           generated files with a canary in every field (needs ffmpeg, exiftool, Pillow)
 #   scripts/verify.sh corpus [format]   clean every file in $MEDIACLEAN_CORPUS and run the gates
+#   scripts/verify.sh ooxml             OOXML loss and second-clean gates: on $MEDIACLEAN_CORPUS if set,
+#                                       otherwise their selftests (no corpus needed)
 #
 # MEDIACLEAN_CORPUS is a local directory of real files (never committed). Each
 # subdirectory is one format family: ffmpeg-samples/v02, exiftool-src/..., etc.
@@ -35,6 +37,20 @@ run_gates() {
   python3 -I scripts/gates/pdf_corpus.py --selftest
   python3 -I scripts/gates/jp2_pixels.py --selftest
   python3 -I scripts/gates/jxl_pixels.py --selftest
+  python3 -I scripts/gates/ooxml_lost.py --selftest
+}
+
+run_ooxml() {
+  TMP_BIN="$(mktemp -d)"
+  trap 'rm -rf "$TMP_BIN"' EXIT
+  go build -o "$TMP_BIN/mediaclean" ./cmd/mediaclean
+  if [ -n "${MEDIACLEAN_CORPUS:-}" ] && [ -d "$MEDIACLEAN_CORPUS" ]; then
+    python3 -I scripts/gates/ooxml_lost.py run "$MEDIACLEAN_CORPUS" "$TMP_BIN/mediaclean"
+    python3 -I scripts/gates/ooxml_twice.py run "$MEDIACLEAN_CORPUS" "$TMP_BIN/mediaclean"
+  else
+    python3 -I scripts/gates/ooxml_lost.py --selftest
+    python3 -I scripts/gates/ooxml_twice.py selftest "$TMP_BIN/mediaclean"
+  fi
 }
 
 run_planted() {
@@ -51,6 +67,7 @@ run_corpus() {
   trap 'rm -rf "$TMP_BIN"' EXIT
   go build -o "$TMP_BIN/mediaclean" ./cmd/mediaclean
   python3 -I scripts/gates/corpus.py "$MEDIACLEAN_CORPUS" "$TMP_BIN/mediaclean" "$filter"
+  run_ooxml
 }
 
 case "$cmd" in
@@ -58,5 +75,6 @@ case "$cmd" in
   gates) run_gates ;;
   planted) run_planted ;;
   corpus) run_corpus "${2:-}" ;;
-  *) echo "usage: scripts/verify.sh quick|gates|planted|corpus [format]"; exit 1 ;;
+  ooxml) run_ooxml ;;
+  *) echo "usage: scripts/verify.sh quick|gates|planted|corpus [format]|ooxml"; exit 1 ;;
 esac
