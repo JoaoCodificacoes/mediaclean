@@ -168,18 +168,15 @@ is refused with a typed error; nothing is passed through unchecked.
 | PSD, PSB (`.psd`, `.psb`) | XMP, IPTC, Exif, thumbnails, URLs, history, file info, resource names | layer structure, pixels, colour profile; smart objects only when the whole structure is checked | descriptor values outside the checked list | tiff-psd.md |
 | DNG (`.dng`) | serial number, unique IDs, original file name, dates, owner | image structure and the tags a decoder needs | — | raw.md |
 | Canon CR2 (`.cr2`) | bytes no live structure uses (zeroed and counted) | Canon structures in place, so offsets stay valid | — | raw.md |
+| Sony ARW (`.arw`, twenty camera models listed in raw.md) | serial number, dates, GPS, owner, preview pictures, unknown maker data | sensor data unchanged; the camera model, colour, crop and lens correction values a decoder needs, listed | any other Sony model | raw.md |
 | XML (`.xml`) | metadata vocabularies (XMP, RDF, IPTC, Adobe, Inkscape, Sodipodi), comments | element structure and attributes not in those vocabularies | non-UTF-8 encoding | xml-css.md |
 | CSS (`.css`) | comments; `url()` and `@import` that point to local files, home folders or `//host` | rules and declarations; `http` and `https` addresses, listed | malformed rules (dropped and reported) | xml-css.md |
 
 Refused, not cleaned: XPS and OXPS (`.xps`, `.oxps`); OOXML (`.docx`, `.xlsx`, `.pptx`) and OpenDocument
 (`.odt`, `.ods`, `.odp`) packages, and EPUB, all of which are ZIP packages; iWork packages (`.pages`,
 `.numbers`, `.key`), because their authors and history sit in `.iwa` data this version does not parse and a plain
-ZIP cleaner would keep them and report success; raw Sony ARW, Panasonic RW2, Canon CR3, Nikon NEF (sensor data
+ZIP cleaner would keep them and report success; raw Panasonic RW2, Canon CR3, Nikon NEF (sensor data
 the cleaner does not decode) and the other RAW makers listed in raw.md. Each of these returns a typed error.
-
-<!-- In progress, not in this release: left out until each family has a result file.
-     Office (OOXML), OpenDocument, EPUB, raw ADTS AAC, rare audio
-     (APE, WavPack, Musepack, OptimFROG, TAK), and the other RAW makers (ORF, PEF, SRW, RAF). -->
 
 Not supported: RAR, and any format not in the table above. The cleaner refuses such a file with a typed error.
 

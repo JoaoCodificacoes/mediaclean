@@ -121,6 +121,66 @@ data). The cause was not traced; compressed NEFs may read their curve from the m
 Encrypted maker notes: the older bodies are not encrypted here. The newer High Efficiency
 files are not decodable by this LibRaw, so their encryption could not be checked.
 
+## Sony ARW (cleaned for twenty bodies)
+
+Cleaned in place (`clean/arw.go`, `clean/arw_sr2.go`). A body is accepted only when the LibRaw gate
+(nine facts) passes on its cleaned output, on fresh output. Passing bodies (samples from
+raw.pixls.us, CC0): DSC-HX95, DSC-RX100M7, DSLR-A700, DSLR-A900; ILCE-1, ILCE-6000, ILCE-6300,
+ILCE-6400, ILCE-6600, ILCE-6700, ILCE-7C, ILCE-7M2, ILCE-7M3, ILCE-7M4, ILCE-7RM2, ILCE-7RM3,
+ILCE-7RM4, ILCE-7RM5, ILCE-7SM3, ILCE-9. Covered: packed (32767), uncompressed (1), lossless
+compressed with tiles (compression 7: ILCE-6700, 7M4, 7RM5).
+
+Refused by name: DSLR-A100 (the raw pointer 0x14a does not lead to a sub-IFD). Any other Sony body is
+refused until its layout is tested.
+
+What is kept, beyond the LibRaw identity:
+- Raw IFD: image structure, the raw strip or the tiles (0x142 to 0x145), black and white level
+  (0x7310, 0x7313), the raw type and format (0x7000, 0x7001, 0x7011, 0x7020), the image size and
+  crop (0x7038, 0x74c7, 0x74c8, 0xc61f, 0xc620), the CFA pattern (0x828d, 0x828e), 0x7316 and the
+  lens correction tables 0x7031 to 0x7037 (these describe the lens used). Each is kept only with
+  a numeric type and a small size; the CFA pattern 0x828e may be BYTE with at most 16 bytes.
+- SR2 sub-IFD: only known picture tags with the expected type and count (the table in
+  `clean/arw_sr2.go`, from exiftool's Sony SR2SubIFD names and the twenty gated samples): black
+  level 0x7310, white balance 0x7312 and 0x7313 and presets 0x7820 to 0x782d, colour matrix 0x7800,
+  white level 0x787f, lens corrections 0x797d, 0x7980 and 0x7982 (these describe the lens used).
+  Unknown tags are dropped even when they hold numbers (counters, serials, lens IDs). The 0x7302
+  and 0x7303 tags are not kept: no tested body has them, so their type and count are unknown.
+- Maker note: only the model ID (0xb001, a SHORT code). Every other maker-note tag is zeroed. The model ID is kept only with its SHORT type.
+- IFD0: make, model, orientation, structure and the pointers.
+
+What is dropped: software and dates, the Exif tags except the maker-note pointer, the GPS block,
+IFD1, the SR2 string tags, the other SR2Private entries (0x7202, 0x7220, 0x7240 to 0x7251, which
+on the A900 include an MRW-style block with a firmware ID), and every unclaimed byte.
+
+The maker-note bisection (ILCE-7M4) found 0xb001 as the one maker-note tag LibRaw needs. The
+newer bodies failed raw_visible and rendered only until the tile claim and that tag were fixed.
+
+Bisection (`ddmin` over the non-structural tags of the raw IFD, IFD0 and Exif of the four
+bodies): the decoder needs IFD0 tag 0xc634 (the SR2Private table), raw-IFD tags 0x7010 and
+0xc61d, and, inside the SR2 sub-IFD, only 0x7313 (white balance). Black level (0x7310) and
+white balance (0x7313) are also kept in the raw IFD.
+
+SR2Private (tag 0xc634): the sub-IFD is encrypted with the published Sony keystream. The key
+is stored in the file (tag 0x7221) and is the same constant (1144201745) on all four bodies, so
+it is not a serial number or a shutter count. Decrypted, the sub-IFD holds numeric calibration
+data only: no ASCII entries were found on any body. The cleaner keeps the block, zeroes every
+sub-IFD tag except 0x7313 and re-encrypts it.
+
+Kept: make, model, orientation and the image structure; the raw strip; the raw-IFD tags above;
+the SR2 block as structure: the three SR2Private entries that locate and decrypt the sub-IFD
+(0x7200, 0x7201, 0x7221) and a sub-IFD holding only white balance (0x7313). Dropped and zeroed
+from the SR2Private table: 0x7202, 0x7220, 0x7240, 0x7241, 0x7242, 0x7250 (on the A900 this is
+an MRW-style block with the firmware ID and camera settings) and 0x7251. The LibRaw gate passed
+with all of these zeroed, so none of them is needed. Zeroed: the software string, the Exif date and other Exif tags, the
+Sony maker note (the pointer stays, its bytes are zeroed), the GPS block, IFD1 and every
+unclaimed byte; the tail is cut. Dangling-looking pointers are intentional: the maker-note
+pointer keeps pointing at zeroed bytes.
+
+Tests: `TestARW*` (canaries in software, Exif date, maker note, GPS, a gap, the tail, a raw-IFD
+string and an encrypted SR2 string; decoding entries and white balance kept; refusal of an
+unlisted body; idempotence; hostile offsets; mutation sweep). `FuzzARW` ran three fresh 60 s
+passes after one fix (a zero-entry SR2 sub-IFD is valid; the first run found it).
+
 ## Other makers: decisions (refused)
 
 Each maker below was tried on one real sample (raw.pixls.us, the CC0 index; per-file
@@ -130,7 +190,6 @@ cleaner refuses each one, and the reason is the one shown.
 | Maker and format | Sample (SHA-256 prefix) | Current result and reason |
 |---|---|---|
 | Canon CR3 | `Canon EOS M200 _MG_2233.CR3` (0585a468) | refused by ftyp brand `crx`. Before this, it was cleaned as MP4: the Canon uuid box (CMT1-4, THMB) was removed and LibRaw changed camera white balance, colour matrix and render. A CR3 cleaner must keep the Canon metadata; not done. |
-| Sony ARW | `DSC-HX95 DSC00018.ARW` (bdb84386) | refused: sensor (CFA) raw file. The maker note is not analysed, so no private decoding key is known; not cleaned. |
 | Panasonic RW2 | `DMC-GH4 P1010607.RW2` (3764eb2f) | refused: Panasonic RW2 raw file (magic IIU). Not analysed. |
 | Olympus ORF | `E-10 P7198607.ORF` (2bfdade7) | refused: Olympus ORF raw file. The big-endian header MMOR was missed before and is now recognised. Not analysed. |
 | Pentax PEF | `K-5 II s _JAK3781.PEF` (e579e736) | refused: sensor (CFA) raw file. The reason was the JPEG strip before; the camera check now comes first. Not analysed. |
@@ -140,7 +199,7 @@ cleaner refuses each one, and the reason is the one shown.
 Reasons in one line each: Nikon NEF is refused because its serial number and shutter count
 decode the white balance; NRW is refused on that assumption. Canon CR3 is refused because removing its Canon metadata box
 changes the decoded image. The others are refused because they have not been analysed,
-so no safe set of kept fields is known. No raw maker has been cleaned except DNG and CR2.
+so no safe set of kept fields is known. Sony ARW is cleaned for the twenty bodies above. No other raw maker has been cleaned except DNG and CR2.
 
 ## Limits
 
