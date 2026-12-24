@@ -34,7 +34,7 @@ func cleanMember(j *job, label, name string, plain []byte) (out []byte, cleaned 
 // cleaned bytes and the job that cleaned them, whose report says what was
 // removed and kept. It returns ErrUnsupported when no cleaner handles the bytes.
 func cleanEmbedded(j *job, data []byte) ([]byte, *job, error) {
-	format, err := detect(data, j.opts)
+	format, err := detect(j, data)
 	if err != nil {
 		return nil, nil, err
 	}

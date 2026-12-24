@@ -100,10 +100,12 @@ func cleanSVG(j *job, data []byte) ([]byte, error) {
 		if err := j.ctx.Err(); err != nil {
 			return nil, err
 		}
-		trial := newJob(j.ctx, j.opts, j.format)
-		trial.localRef = j.localRef
-		w := &svgWriter{j: trial, dec: xml.NewDecoder(bytes.NewReader(data)), allVars: allVars, vars: names}
-		w.dec.Strict = true
+		trial := j.trial()
+		dec, err := newXMLDecoder(j, data)
+		if err != nil {
+			return nil, err
+		}
+		w := &svgWriter{j: trial, dec: dec, allVars: allVars, vars: names}
 		out, err := w.run(data)
 		if err != nil {
 			return nil, err
@@ -153,8 +155,8 @@ type svgWriter struct {
 	// undeclared is set when a name uses a prefix that no open element declares
 	// (see xmlWriter.undeclared).
 	undeclared bool
-	ns         []map[string]string // prefix to URL per open element
-	skip       int                 // depth inside a removed subtree; 0 when writing
+	ns         []*xmlScope // one per open element
+	skip       int         // depth inside a removed subtree; 0 when writing
 	depth      int
 	sawSVG     bool
 	// prefixed is set when the root uses a prefix for the SVG namespace. The output
@@ -169,7 +171,7 @@ type svgWriter struct {
 
 // newCSSEnv returns the CSS filter state for one style sheet or attribute.
 func (w *svgWriter) newCSSEnv() *cssEnv {
-	return &cssEnv{allVars: w.allVars, vars: w.vars}
+	return &cssEnv{count: w.j.countCSS, allVars: w.allVars, vars: w.vars}
 }
 
 // reportCSS records what the CSS filter removed and kept.
@@ -195,8 +197,14 @@ func (w *svgWriter) run(data []byte) ([]byte, error) {
 		if err == io.EOF {
 			break
 		}
+		if stop := w.j.stopped(); err != nil && stop != nil {
+			return nil, stop
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%w: SVG is not well-formed XML", ErrMalformed)
+		}
+		if err := w.j.countNode(tok); err != nil {
+			return nil, err
 		}
 		if err := w.token(tok); err != nil {
 			return nil, err
@@ -255,7 +263,7 @@ func (w *svgWriter) token(tok xml.Token) error {
 			if w.inStyle() {
 				w.noteStyleText(t)
 			} else {
-				xml.EscapeText(&w.out, t)
+				w.j.xmlText(&w.out, t)
 			}
 		}
 	case xml.Comment:
@@ -298,18 +306,13 @@ func (w *svgWriter) start(t xml.StartElement) error {
 	if w.depth > w.j.opts.MaxDepth {
 		return fmt.Errorf("%w: SVG nested more than %d levels", ErrLimit, w.j.opts.MaxDepth)
 	}
-	scope := map[string]string{}
+	var scope *xmlScope
 	if len(w.ns) > 0 {
-		for k, v := range w.ns[len(w.ns)-1] {
-			scope[k] = v
-		}
+		scope = w.ns[len(w.ns)-1]
 	}
-	for _, a := range t.Attr {
-		if a.Name.Space == "xmlns" {
-			scope[a.Name.Local] = a.Value
-		} else if a.Name.Space == "" && a.Name.Local == "xmlns" {
-			scope[""] = a.Value
-		}
+	scope, err := scope.with(w.j, t.Attr)
+	if err != nil {
+		return err
 	}
 	w.ns = append(w.ns, scope)
 	if w.skip > 0 {
@@ -323,7 +326,7 @@ func (w *svgWriter) start(t xml.StartElement) error {
 		w.sawSVG = true
 	}
 	if w.depth == 1 {
-		w.prefixed = t.Name.Space == svgNamespace && scope[""] != svgNamespace
+		w.prefixed = t.Name.Space == svgNamespace && scope.uri("") != svgNamespace
 	} else if w.prefixed && t.Name.Space == "" {
 		// The root names SVG with a prefix, so an element without one is not SVG and
 		// is not drawn. The output has no prefixes, where it would be.
@@ -616,21 +619,31 @@ func (w *svgWriter) cleanEmbeddedImage(v string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: embedded image is not valid base64", ErrMalformed)
 	}
-	res, err := Clean(w.j.ctx, raw, w.j.opts)
+	// The type is checked first, so an archive called a picture is not opened. The
+	// picture uses the limits of this call: an SVG can hold thousands of pictures.
+	format, err := detect(w.j, raw)
+	if err == nil && format != svgRasterMIME[mime] {
+		return "", fmt.Errorf("%w: embedded image content is not %s", ErrUnsupported, mime)
+	}
+	var out []byte
+	var sub *job
+	if err == nil {
+		out, sub, err = cleanEmbedded(w.j, raw)
+	}
+	if stop := w.j.stopped(); stop != nil {
+		return "", stop
+	}
 	if err != nil {
 		return "", fmt.Errorf("%w: embedded image cannot be cleaned: %v", ErrUnsupported, err)
 	}
-	if res.Format != svgRasterMIME[mime] {
-		return "", fmt.Errorf("%w: embedded image content is not %s", ErrUnsupported, mime)
-	}
-	for _, f := range res.Report.Removed {
+	for _, f := range sub.removed {
 		w.j.remove(f.Kind, "embedded image: "+f.Location, f.Count)
 	}
-	for _, f := range res.Report.Kept {
+	for _, f := range sub.kept {
 		w.j.keep(f.Kind, "embedded image: "+f.Location, f.Count)
 	}
 	w.j.keep(KindStructure, "embedded raster image kept after cleaning", 1)
-	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(res.Data), nil
+	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(out), nil
 }
 
 // stripSpace removes white space from a base64 payload.
@@ -681,11 +694,9 @@ func (w *svgWriter) qname(n xml.Name) string {
 	if n.Space == xmlNamespace {
 		return "xml:" + n.Local
 	}
-	for i := len(w.ns) - 1; i >= 0; i-- {
-		for prefix, url := range w.ns[i] {
-			if url == n.Space && prefix != "" {
-				return prefix + ":" + n.Local
-			}
+	if len(w.ns) > 0 {
+		if p, ok := w.ns[len(w.ns)-1].prefix[n.Space]; ok {
+			return p + ":" + n.Local
 		}
 	}
 	w.undeclared = true

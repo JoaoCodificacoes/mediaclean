@@ -275,7 +275,7 @@ type idMaps struct {
 // buildIDMaps numbers every paraId and durableId in the package from 1, in
 // sorted part order and then document order. A value seen again keeps its
 // number, so a second clean renumbers nothing new.
-func buildIDMaps(pkg *ooxPackage, maxNodes int) (*idMaps, error) {
+func buildIDMaps(j *job, pkg *ooxPackage, maxNodes int) (*idMaps, error) {
 	ids := &idMaps{paraID: map[string]string{}, durableID: map[string]string{}}
 	names := make([]string, 0, len(pkg.parts))
 	for name := range pkg.parts {
@@ -285,7 +285,7 @@ func buildIDMaps(pkg *ooxPackage, maxNodes int) (*idMaps, error) {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		root, _, err := parseXMLSafe(pkg.parts[name].data, maxNodes)
+		root, _, err := parseXMLSafe(j, pkg.parts[name].data, maxNodes)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}

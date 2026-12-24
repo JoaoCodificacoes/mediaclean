@@ -67,46 +67,49 @@ const (
 // declarations and no external entities), encodings other than UTF-8, nesting
 // deeper than ooxmlMaxDepth, and more than maxNodes elements and text runs. Only
 // the predefined entities and character references are accepted.
-func parseXMLSafe(data []byte, maxNodes int) (*xmlNode, xmlStats, error) {
+func parseXMLSafe(j *job, data []byte, maxNodes int) (*xmlNode, xmlStats, error) {
 	var st xmlStats
 	if len(data) >= 2 && ((data[0] == 0xFE && data[1] == 0xFF) || (data[0] == 0xFF && data[1] == 0xFE) || data[0] == 0 || data[1] == 0) {
 		return nil, st, fmt.Errorf("%w: XML is not UTF-8", ErrUnsupported)
 	}
 	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
-	dec := xml.NewDecoder(bytes.NewReader(data))
-	dec.Strict = true
+	dec, err := newXMLDecoder(j, data)
+	if err != nil {
+		return nil, st, err
+	}
 
 	type open struct {
 		raw   string
-		marks int // namespace bindings this element added
+		scope *xmlScope
 		node  *xmlNode
 	}
 	var (
 		stack  []open
-		nsDecl []xmlNSBinding
 		root   *xmlNode
 		cur    *xmlNode // innermost open element, nil outside the root
 		nodes  int
 		closed bool
 	)
-	resolve := func(prefix string) (string, bool) {
+	resolve := func(scope *xmlScope, prefix string) (string, bool) {
 		if prefix == "xml" {
 			return xmlNS, true
 		}
-		for i := len(nsDecl) - 1; i >= 0; i-- {
-			if nsDecl[i].prefix == prefix {
-				return nsDecl[i].uri, true
-			}
-		}
-		return "", prefix == "" // no default namespace is fine; an unbound prefix is not
+		uri, ok := scope.uris[prefix]
+		return uri, ok || prefix == "" // no default namespace is fine; an unbound prefix is not
 	}
 	for {
 		tok, err := dec.RawToken()
 		if err == io.EOF {
 			break
 		}
+		if stop := j.stopped(); err != nil && stop != nil {
+			return nil, st, stop
+		}
 		if err != nil {
 			return nil, st, fmt.Errorf("%w: XML syntax: %v", ErrMalformed, err)
+		}
+		if err := j.countNode(tok); err != nil {
+			return nil, st, err
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
@@ -122,22 +125,19 @@ func parseXMLSafe(data []byte, maxNodes int) (*xmlNode, xmlStats, error) {
 			}
 			// Declarations on this element apply to its own name and attributes,
 			// so they are bound before anything is resolved.
-			marks := 0
-			n := &xmlNode{kind: xmlElem, prefix: t.Name.Space, local: t.Name.Local}
-			for _, a := range t.Attr {
-				switch {
-				case a.Name.Space == "xmlns":
-					nsDecl = append(nsDecl, xmlNSBinding{prefix: a.Name.Local, uri: a.Value})
-					marks++
-				case a.Name.Space == "" && a.Name.Local == "xmlns":
-					nsDecl = append(nsDecl, xmlNSBinding{prefix: "", uri: a.Value})
-					marks++
-				}
+			var scope *xmlScope
+			if len(stack) > 0 {
+				scope = stack[len(stack)-1].scope
 			}
+			scope, err := scope.with(j, t.Attr)
+			if err != nil {
+				return nil, st, err
+			}
+			n := &xmlNode{kind: xmlElem, prefix: t.Name.Space, local: t.Name.Local}
 			for _, a := range t.Attr {
 				xa := xmlAttr{prefix: a.Name.Space, local: a.Name.Local, value: a.Value}
 				if a.Name.Space != "" && a.Name.Space != "xmlns" {
-					uri, ok := resolve(a.Name.Space)
+					uri, ok := resolve(scope, a.Name.Space)
 					if !ok {
 						return nil, st, fmt.Errorf("%w: unbound prefix %q", ErrMalformed, a.Name.Space)
 					}
@@ -145,7 +145,7 @@ func parseXMLSafe(data []byte, maxNodes int) (*xmlNode, xmlStats, error) {
 				}
 				n.attrs = append(n.attrs, xa)
 			}
-			uri, ok := resolve(t.Name.Space)
+			uri, ok := resolve(scope, t.Name.Space)
 			if !ok {
 				return nil, st, fmt.Errorf("%w: unbound prefix %q", ErrMalformed, t.Name.Space)
 			}
@@ -160,7 +160,7 @@ func parseXMLSafe(data []byte, maxNodes int) (*xmlNode, xmlStats, error) {
 			if t.Name.Space != "" {
 				raw = t.Name.Space + ":" + t.Name.Local
 			}
-			stack = append(stack, open{raw: raw, marks: marks, node: n})
+			stack = append(stack, open{raw: raw, scope: scope, node: n})
 		case xml.EndElement:
 			if len(stack) == 0 {
 				return nil, st, fmt.Errorf("%w: unexpected end tag", ErrMalformed)
@@ -174,7 +174,6 @@ func parseXMLSafe(data []byte, maxNodes int) (*xmlNode, xmlStats, error) {
 				return nil, st, fmt.Errorf("%w: end tag %q does not match %q", ErrMalformed, raw, top.raw)
 			}
 			stack = stack[:len(stack)-1]
-			nsDecl = nsDecl[:len(nsDecl)-top.marks]
 			if len(stack) == 0 {
 				closed = true
 				cur = nil
@@ -207,11 +206,6 @@ func parseXMLSafe(data []byte, maxNodes int) (*xmlNode, xmlStats, error) {
 		return nil, st, fmt.Errorf("%w: XML has no complete root element", ErrMalformed)
 	}
 	return root, st, nil
-}
-
-// xmlNSBinding is one namespace prefix in scope while parsing.
-type xmlNSBinding struct {
-	prefix, uri string
 }
 
 // is reports whether n is an element with this namespace URI and local name.

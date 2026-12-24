@@ -161,10 +161,17 @@ func epubCSSAtk(n int) []byte {
 func officeAttacks() []attack {
 	return []attack{
 		{name: "docx-paragraphs", n: 80000, build: docxParagraphs},
+		{name: "docx-nodes", n: 4900000, build: docxParagraphs},
+		{name: "docx-attributes", n: 12000000, build: docxAttributes},
+		{name: "docx-prefixes", n: 200000, build: docxPrefixes},
+		{name: "odf-prefixes", n: 40000, build: odfPrefixes},
+		{name: "odf-many-parts", n: 60, build: odfManyParts},
 		{name: "docx-bookmarks", n: 15000, build: docxBookmarks},
 		{name: "docx-fields", n: 20000, build: docxFields},
 		{name: "docx-laughs", n: 9, build: docxLaughs},
 		{name: "docx-relations", n: 40000, build: docxRelations},
+		{name: "docx-part-chain", n: 5000, build: docxPartChain},
+		{name: "docx-part-bomb", n: 100, build: docxBombPart, refuse: ErrLimit},
 		{name: "xlsx-huge-range", build: xlsxHugeRange},
 		{name: "xlsx-many-cells", n: 40000, build: xlsxManyCells},
 		{name: "xlsx-formulas", n: 2000, build: xlsxFormulas},

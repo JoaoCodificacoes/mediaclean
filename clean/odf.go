@@ -159,7 +159,7 @@ func cleanODF(j *job, data []byte) ([]byte, error) {
 	})
 	typedAttrPolicy(j, "META-INF/manifest.xml", man)
 	manifestMediaTypes(j, man)
-	manOut, err := zipOutFor(mem[manIdx], serializeXML(man))
+	manOut, err := zipOutFor(j, mem[manIdx], serializeXML(man))
 	if err != nil {
 		return nil, err
 	}
@@ -322,13 +322,13 @@ func odfWriteMember(j *job, p odfMember, ctx *odfCtx) (zipOut, error) {
 			return zipOut{}, fmt.Errorf("%w: picture %q cannot be cleaned: %v", ErrUnsupported, m.name, err)
 		}
 		mergeMemberReport(j, m.name, sub.report())
-		return zipOutFor(m, cleaned)
+		return zipOutFor(j, m, cleaned)
 	case isODFPart(m.name, base):
 		cleaned, err := cleanODFPart(j, m.name, plain, ctx)
 		if err != nil {
 			return zipOut{}, err
 		}
-		return zipOutFor(m, cleaned)
+		return zipOutFor(j, m, cleaned)
 	case strings.HasPrefix(m.name, "Basic/") || strings.HasPrefix(m.name, "Scripts/"):
 		return zipOut{m: m, data: m.data, crc: m.crc, csize: m.csize, usize: m.usize}, nil
 	}
@@ -337,8 +337,8 @@ func odfWriteMember(j *job, p odfMember, ctx *odfCtx) (zipOut, error) {
 
 // zipOutFor builds the directory fields and stored bytes of a member whose
 // content is plain, with the method the original member used.
-func zipOutFor(m zipMember, plain []byte) (zipOut, error) {
-	stored, err := zipDeflate(m.method, plain)
+func zipOutFor(j *job, m zipMember, plain []byte) (zipOut, error) {
+	stored, err := zipDeflate(j, m.method, plain)
 	if err != nil {
 		return zipOut{}, err
 	}

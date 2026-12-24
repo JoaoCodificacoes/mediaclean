@@ -134,7 +134,7 @@ func TestOOXMLGeneratorNameAndVersionChecked(t *testing.T) {
 // type points at the renamed type, and that a reference to an undefined type is
 // removed with its attribute.
 func TestOOXMLVMLTypeReferencesFollowTheRename(t *testing.T) {
-	root, _, err := parseXMLSafe([]byte(`<xml xmlns:v="urn:schemas-microsoft-com:vml">`+
+	root, _, err := parseXMLSafe(testJob(), []byte(`<xml xmlns:v="urn:schemas-microsoft-com:vml">`+
 		`<v:shapetype id="_x0000_t202"/><v:shape id="s1" type="#_x0000_t202"/>`+
 		`<v:shape id="s2" type="#`+ooxCanary+`"/></xml>`), 1000)
 	if err != nil {

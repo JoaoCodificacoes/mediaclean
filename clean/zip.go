@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"sort"
 	"strings"
@@ -169,7 +168,7 @@ func cleanZIPMember(j *job, m zipMember) (zipOut, error) {
 	switch {
 	case err == nil:
 		mergeMemberReport(j, m.name, sub.report())
-		stored, err := zipDeflate(m.method, cleaned)
+		stored, err := zipDeflate(j, m.method, cleaned)
 		if err != nil {
 			return zipOut{}, err
 		}
@@ -425,18 +424,12 @@ func zipInflate(j *job, m zipMember) ([]byte, error) {
 	default:
 		return nil, nil
 	}
-	fr := flate.NewReader(bytes.NewReader(m.data))
-	limit := j.opts.MaxDecompressedBytes
-	out, err := io.ReadAll(io.LimitReader(fr, limit+1))
-	_ = fr.Close()
+	out, err := j.readDecompressed(j.shared.inflate(m.data))
+	if err := j.stopped(); err != nil {
+		return nil, err
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: member does not inflate", ErrMalformed)
-	}
-	if int64(len(out)) > limit {
-		return nil, fmt.Errorf("%w: member decompresses past %d bytes", ErrLimit, limit)
-	}
-	if err := j.addDecompressed(int64(len(out))); err != nil {
-		return nil, err
 	}
 	if uint32(len(out)) != m.usize || checksumIEEE(out) != m.crc {
 		return nil, fmt.Errorf("%w: member fails its CRC", ErrMalformed)
@@ -447,28 +440,17 @@ func zipInflate(j *job, m zipMember) ([]byte, error) {
 // zipDeflate returns the stored bytes for a cleaned member, with the method the
 // original used. Deflate is written at the highest level; Go's encoder is
 // deterministic, so the same input always gives the same output.
-func zipDeflate(method uint16, plain []byte) ([]byte, error) {
+func zipDeflate(j *job, method uint16, plain []byte) ([]byte, error) {
 	if method == 0 {
 		return plain, nil
 	}
-	var buf bytes.Buffer
 	// The best level costs several times the default on large parts (media of
 	// tens of megabytes) and saves little on them, so large parts use the default.
 	level := flate.BestCompression
 	if len(plain) > 1<<20 {
 		level = flate.DefaultCompression
 	}
-	w, err := flate.NewWriter(&buf, level)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := w.Write(plain); err != nil {
-		return nil, err
-	}
-	if err := w.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	return j.deflate(level, plain)
 }
 
 // zipWrite writes the archive: each member's local header and data, the central

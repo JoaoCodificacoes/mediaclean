@@ -247,6 +247,9 @@ func cssDeclarations(block string, env *cssEnv) ([]string, error) {
 		env.add(cssDrop{KindComment, "CSS comment"})
 	}
 	for _, piece := range cssSplitTop(s, ';') {
+		if err := env.step(); err != nil {
+			return nil, err
+		}
 		piece = cssTrim(piece)
 		if piece == "" {
 			continue
@@ -432,6 +435,9 @@ func cssRules(s string, b *strings.Builder, env *cssEnv) error {
 		if i >= len(s) {
 			return nil
 		}
+		if err := env.step(); err != nil {
+			return err
+		}
 		if s[i] == '@' {
 			next, err := cssAtRule(s, i, b, env)
 			if err != nil {
@@ -575,7 +581,7 @@ func cssSheetChecked(text string, env *cssEnv) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	second := &cssEnv{allVars: env.allVars, vars: env.vars, standalone: env.standalone, pkg: env.pkg}
+	second := &cssEnv{count: env.count, allVars: env.allVars, vars: env.vars, standalone: env.standalone, pkg: env.pkg}
 	again, err := cssSheet(out, second)
 	if err != nil || again != out || len(second.drops) > 0 {
 		return "", errCSSUnstable

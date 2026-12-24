@@ -557,7 +557,7 @@ func (p *ooxPlan) freshID(t ooxType, old string) string {
 // buildStyleMap gives every style id in the package a name that the output can
 // keep. An id the name lists know (a built-in style) keeps its name; any other id
 // becomes Style1, Style2, ... in document order, so references still match.
-func buildStyleMap(pkg *ooxPackage, maxNodes int) (map[string]string, error) {
+func buildStyleMap(j *job, pkg *ooxPackage, maxNodes int) (map[string]string, error) {
 	out := map[string]string{}
 	names := make([]string, 0, len(pkg.parts))
 	for name := range pkg.parts {
@@ -568,7 +568,7 @@ func buildStyleMap(pkg *ooxPackage, maxNodes int) (map[string]string, error) {
 	sort.Strings(names)
 	n := 0
 	for _, name := range names {
-		root, _, err := parseXMLSafe(pkg.parts[name].data, maxNodes)
+		root, _, err := parseXMLSafe(j, pkg.parts[name].data, maxNodes)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
@@ -882,7 +882,7 @@ func (p *ooxPlan) diagramName(name string) string {
 
 // buildDiagramNames gives each layout and style label name of the package's
 // diagram parts an output name, in document order.
-func buildDiagramNames(pkg *ooxPackage, maxNodes int) (map[string]string, error) {
+func buildDiagramNames(j *job, pkg *ooxPackage, maxNodes int) (map[string]string, error) {
 	out := map[string]string{}
 	names := make([]string, 0)
 	for name := range pkg.parts {
@@ -893,7 +893,7 @@ func buildDiagramNames(pkg *ooxPackage, maxNodes int) (map[string]string, error)
 	sort.Strings(names)
 	n := 0
 	for _, name := range names {
-		root, _, err := parseXMLSafe(pkg.parts[name].data, maxNodes)
+		root, _, err := parseXMLSafe(j, pkg.parts[name].data, maxNodes)
 		if err != nil {
 			continue
 		}

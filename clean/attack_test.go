@@ -177,6 +177,28 @@ func slowFiles() []attack {
 	}
 }
 
+// TestCancelStops checks that Clean returns soon after its context is done, also in the
+// long loops over one large part.
+func TestCancelStops(t *testing.T) {
+	for _, a := range slowFiles() {
+		t.Run(a.name, func(t *testing.T) {
+			data := a.build(a.n / 5)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+			defer cancel()
+			start := time.Now()
+			_, err := Clean(ctx, data, a.opts)
+			took := time.Since(start) - 10*time.Millisecond
+			t.Logf("%d bytes, returned %v after the deadline, err %v", len(data), took, err)
+			if err == nil {
+				t.Skip("cleaned before the deadline")
+			}
+			if took > time.Second {
+				t.Errorf("returned %v after the deadline", took)
+			}
+		})
+	}
+}
+
 // TestFieldSweep writes extreme numbers over each place of a small file of each format, one
 // at a time, and checks that none of them stops the cleaner or makes it slow. The test
 // takes a sample of 400 changes for each file, or as many as SWEEP says. SWEEP_DIR names a

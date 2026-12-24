@@ -2,7 +2,6 @@ package clean
 
 import (
 	"bytes"
-	"context"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -12,7 +11,20 @@ import (
 // detect names the format of data from its bytes. The file name and any
 // declared type are never consulted. Signatures are checked in order from the
 // most specific to the least; an ID3 tag is skipped before audio is recognised.
-func detect(data []byte, o Options) (Format, error) {
+func detect(j *job, data []byte) (Format, error) {
+	format, err := detectFormat(j, data)
+	// A detector that only says yes or no cannot say that it reached a limit.
+	if limit := j.shared.probe.limit; limit != nil {
+		return "", j.shared.reach(limit)
+	}
+	if err := j.ctx.Err(); err != nil {
+		return "", err
+	}
+	return format, err
+}
+
+// detectFormat is detect without the check of the limits.
+func detectFormat(j *job, data []byte) (Format, error) {
 	if err := rareAudioRefusal(data); err != nil {
 		return "", err
 	}
@@ -44,9 +56,9 @@ func detect(data []byte, o Options) (Format, error) {
 	case detectASF(data):
 		return FormatASF, nil
 	case bytes.HasPrefix(data, []byte("OggS")):
-		return detectOgg(newJob(context.Background(), o, FormatOGG), data)
+		return detectOgg(j.detection(FormatOGG), data)
 	case bytes.HasPrefix(data, []byte{0x1A, 0x45, 0xDF, 0xA3}):
-		return detectMatroska(data, o)
+		return detectMatroska(j.detection(FormatMKV), data)
 	case bytes.HasPrefix(data, []byte("FUJIFILMCCD-RAW")):
 		return "", fmt.Errorf("%w: Fujifilm RAF camera raw file is not cleaned: its raw data and embedded JPEG are not checked", ErrUnsupported)
 	case isTIFF(data):
@@ -58,7 +70,7 @@ func detect(data []byte, o Options) (Format, error) {
 	case isPNM(data):
 		return FormatPNM, nil
 	case len(data) >= 2 && data[0] == 0x1F && data[1] == 0x8B:
-		return detectGzip(data, o)
+		return detectGzip(j.detection(FormatGZIP), data)
 	case len(data) >= 12 && string(data[4:8]) == "ftyp" && string(data[8:12]) == "crx ":
 		return FormatCR3, nil
 	case isHEIFBrand(data):
@@ -78,7 +90,7 @@ func detect(data []byte, o Options) (Format, error) {
 		return f, nil
 	case isSVGText(data):
 		return FormatSVG, nil
-	case detectXML(data):
+	case detectXML(j.detection(FormatXML), data):
 		return FormatXML, nil
 	case detectTorrent(data):
 		return FormatTorrent, nil
@@ -96,7 +108,7 @@ func detect(data []byte, o Options) (Format, error) {
 	if i := bytes.Index(data[:min(len(data), 1024)], []byte("%PDF-")); i > 0 {
 		return FormatPDF, nil
 	}
-	if detectCSS(data) {
+	if detectCSS(j.detection(FormatCSS), data) {
 		return FormatCSS, nil
 	}
 	return "", fmt.Errorf("%w: no known signature", ErrUnsupported)
@@ -104,8 +116,7 @@ func detect(data []byte, o Options) (Format, error) {
 
 // detectMatroska names a Matroska or WebM file from its EBML document type. A
 // Matroska file with no video track is labelled MKA.
-func detectMatroska(data []byte, o Options) (Format, error) {
-	j := newJob(context.Background(), o, FormatMKV)
+func detectMatroska(j *job, data []byte) (Format, error) {
 	doc, err := mkvParse(j, data)
 	if err != nil {
 		return "", err
@@ -324,6 +335,9 @@ func isSVGText(data []byte) bool {
 // xmlRootName returns the local name of the first element, or "" when the text
 // before it is not XML.
 func xmlRootName(s []byte) string {
+	if xmlTagTooLong(s, maxTagAttrs) {
+		return ""
+	}
 	dec := xml.NewDecoder(bytes.NewReader(s))
 	dec.CharsetReader = func(_ string, in io.Reader) (io.Reader, error) { return in, nil }
 	for {

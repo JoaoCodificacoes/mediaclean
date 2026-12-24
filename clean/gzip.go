@@ -3,10 +3,8 @@ package clean
 import (
 	"bytes"
 	"compress/gzip"
-	"context"
 	"errors"
 	"fmt"
-	"io"
 )
 
 // gzipOSUnknown is the OS byte gzip writers use when the platform is not
@@ -32,7 +30,7 @@ func cleanGzip(j *job, data []byte) ([]byte, error) {
 		return nil, err
 	}
 	j.absorb(sub)
-	return gzipWrite(cleaned)
+	return gzipWrite(j, cleaned)
 }
 
 // gzipInflateMembers reads every member of a gzip file and returns the bytes of
@@ -40,27 +38,30 @@ func cleanGzip(j *job, data []byte) ([]byte, error) {
 // last member. The decompressed total is charged to the call's limit.
 func gzipInflateMembers(j *job, data []byte) ([]byte, error) {
 	var out []byte
+	var zr *gzip.Reader
 	rest := data
 	for {
 		if err := j.tick(); err != nil {
 			return nil, err
 		}
 		br := bytes.NewReader(rest)
-		zr, err := gzip.NewReader(br)
+		var err error
+		if zr == nil {
+			zr, err = gzip.NewReader(br)
+		} else {
+			err = zr.Reset(br) // a new reader for each member takes 40 KB
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%w: bad gzip header", ErrMalformed)
 		}
 		zr.Multistream(false)
 		reportGzipHeader(j, zr.Header)
-		body, err := io.ReadAll(io.LimitReader(zr, j.opts.MaxDecompressedBytes+1))
+		body, err := j.readDecompressed(zr)
+		if err := j.stopped(); err != nil {
+			return nil, err
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%w: bad gzip stream", ErrMalformed)
-		}
-		if int64(len(body)) > j.opts.MaxDecompressedBytes {
-			return nil, fmt.Errorf("%w: decompressed size exceeds %d bytes", ErrLimit, j.opts.MaxDecompressedBytes)
-		}
-		if err := j.addDecompressed(int64(len(body))); err != nil {
-			return nil, err
 		}
 		out = append(out, body...)
 		rest = rest[len(rest)-br.Len():]
@@ -95,18 +96,15 @@ func reportGzipHeader(j *job, h gzip.Header) {
 
 // gzipWrite compresses plain as one member with an empty name, a zero time and
 // the unknown platform byte. Go's compressor is deterministic.
-func gzipWrite(plain []byte) ([]byte, error) {
+func gzipWrite(j *job, plain []byte) ([]byte, error) {
 	var buf bytes.Buffer
 	zw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
 	if err != nil {
 		return nil, err
 	}
 	zw.Header = gzip.Header{OS: gzipOSUnknown}
-	if _, err := zw.Write(plain); err != nil {
-		return nil, fmt.Errorf("%w: gzip write failed", ErrMalformed)
-	}
-	if err := zw.Close(); err != nil {
-		return nil, fmt.Errorf("%w: gzip write failed", ErrMalformed)
+	if err := j.compress(zw, plain); err != nil {
+		return nil, err
 	}
 	return buf.Bytes(), nil
 }
@@ -114,8 +112,7 @@ func gzipWrite(plain []byte) ([]byte, error) {
 // detectGzip names a gzip file by its content: SVGZ when the content is SVG, TAR.GZ
 // when it is a TAR archive, and GZIP for any other content. The content must be
 // readable within the limits.
-func detectGzip(data []byte, o Options) (Format, error) {
-	j := newJob(context.Background(), o, FormatGZIP)
+func detectGzip(j *job, data []byte) (Format, error) {
 	inner, err := gzipInflateMembers(j, data)
 	if err != nil {
 		return "", err

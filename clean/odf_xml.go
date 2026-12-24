@@ -102,11 +102,13 @@ func qname(n xml.Name) string {
 // kept as a directive for the caller to decide about. Nesting, element count
 // and namespace prefixes are checked as the tree is built.
 func parseXML(j *job, data []byte) (*xnode, error) {
-	dec := xml.NewDecoder(bytes.NewReader(data))
-	dec.Strict = true
+	dec, err := newXMLDecoder(j, data)
+	if err != nil {
+		return nil, err
+	}
 	top := &xnode{kind: xElem}
 	stack := []*xnode{top}
-	scopes := []map[string]string{{"xml": nsXML}}
+	scopes := []*xmlScope{{uris: map[string]string{"xml": nsXML}}}
 	ticks := 0
 	for {
 		// The entry limit applies to each document, so a package with many
@@ -115,34 +117,27 @@ func parseXML(j *job, data []byte) (*xnode, error) {
 		if ticks > j.opts.MaxEntries {
 			return nil, fmt.Errorf("%w: XML has more than %d nodes", ErrLimit, j.opts.MaxEntries)
 		}
-		if ticks&1023 == 0 {
-			if err := j.ctx.Err(); err != nil {
-				return nil, err
-			}
-		}
 		tok, err := dec.RawToken()
 		if err == io.EOF {
 			break
 		}
+		if stop := j.stopped(); err != nil && stop != nil {
+			return nil, stop
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%w: XML: %v", ErrMalformed, err)
+		}
+		if err := j.countNode(tok); err != nil {
+			return nil, err
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
 			if len(stack) > xmlMaxDepth {
 				return nil, fmt.Errorf("%w: XML nested deeper than %d", ErrLimit, xmlMaxDepth)
 			}
-			scope := make(map[string]string, len(scopes[len(scopes)-1])+2)
-			for k, v := range scopes[len(scopes)-1] {
-				scope[k] = v
-			}
-			for _, a := range t.Attr {
-				switch {
-				case a.Name.Space == "xmlns":
-					scope[a.Name.Local] = a.Value
-				case a.Name.Space == "" && a.Name.Local == "xmlns":
-					scope[""] = a.Value
-				}
+			scope, err := scopes[len(scopes)-1].with(j, t.Attr)
+			if err != nil {
+				return nil, err
 			}
 			el, err := newXElem(t, scope)
 			if err != nil {
@@ -180,9 +175,9 @@ func parseXML(j *job, data []byte) (*xnode, error) {
 
 // newXElem converts one start element, resolving its prefixes in scope. An
 // undeclared prefix or a repeated attribute is malformed XML.
-func newXElem(t xml.StartElement, scope map[string]string) (*xnode, error) {
+func newXElem(t xml.StartElement, scope *xmlScope) (*xnode, error) {
 	el := &xnode{kind: xElem, name: qname(t.Name), local: t.Name.Local}
-	ns, ok := scope[t.Name.Space]
+	ns, ok := scope.uris[t.Name.Space]
 	if !ok && t.Name.Space != "" {
 		return nil, fmt.Errorf("%w: undeclared prefix %q", ErrMalformed, t.Name.Space)
 	}
@@ -201,7 +196,7 @@ func newXElem(t xml.StartElement, scope map[string]string) (*xnode, error) {
 		case a.Name.Space == "":
 			at.ns = ""
 		default:
-			uri, ok := scope[a.Name.Space]
+			uri, ok := scope.uris[a.Name.Space]
 			if !ok {
 				return nil, fmt.Errorf("%w: undeclared prefix %q", ErrMalformed, a.Name.Space)
 			}

@@ -272,7 +272,7 @@ func requirePackageConsistent(t *testing.T, out []byte) {
 	if !ok {
 		t.Fatal("no [Content_Types].xml")
 	}
-	defaults, overrides, err := parseContentTypes(ct)
+	defaults, overrides, err := parseContentTypes(testJob(), ct)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func requirePackageConsistent(t *testing.T, out []byte) {
 				t.Errorf("relationships for missing part %s", src)
 			}
 		}
-		rs, err := parseRels(b)
+		rs, err := parseRels(testJob(), b)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -316,7 +316,7 @@ func requirePackageConsistent(t *testing.T, out []byte) {
 		}
 		if src != "" {
 			if data, ok := m[src]; ok && strings.HasSuffix(src, ".xml") {
-				root, _, err := parseXMLSafe(data, 1<<20)
+				root, _, err := parseXMLSafe(testJob(), data, 1<<20)
 				if err != nil {
 					t.Fatalf("%s: %v", src, err)
 				}
@@ -583,7 +583,7 @@ func TestXMLFilterRefusesDTDAndEntities(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, _, err := parseXMLSafe([]byte(c.body), 100)
+			_, _, err := parseXMLSafe(testJob(), []byte(c.body), 100)
 			if !errors.Is(err, c.want) {
 				t.Fatalf("err = %v, want %v", err, c.want)
 			}
@@ -595,11 +595,11 @@ func TestXMLFilterRefusesDTDAndEntities(t *testing.T) {
 // are refused with ErrLimit.
 func TestXMLFilterBoundsDepthAndNodes(t *testing.T) {
 	deep := strings.Repeat("<a>", ooxmlMaxDepth+1) + strings.Repeat("</a>", ooxmlMaxDepth+1)
-	if _, _, err := parseXMLSafe([]byte(deep), 1<<20); !errors.Is(err, ErrLimit) {
+	if _, _, err := parseXMLSafe(testJob(), []byte(deep), 1<<20); !errors.Is(err, ErrLimit) {
 		t.Errorf("deep nesting: err = %v, want ErrLimit", err)
 	}
 	wide := "<r>" + strings.Repeat("<i/>", 50) + "</r>"
-	if _, _, err := parseXMLSafe([]byte(wide), 10); !errors.Is(err, ErrLimit) {
+	if _, _, err := parseXMLSafe(testJob(), []byte(wide), 10); !errors.Is(err, ErrLimit) {
 		t.Errorf("many nodes: err = %v, want ErrLimit", err)
 	}
 }
@@ -608,7 +608,7 @@ func TestXMLFilterBoundsDepthAndNodes(t *testing.T) {
 // must still be declared in the output, or Office refuses the file.
 func TestXMLFilterKeepsPrefixesAndDeclarations(t *testing.T) {
 	in := `<w:doc xmlns:w="urn:w" xmlns:w14="urn:w14" mc:Ignorable="w14" xmlns:mc="urn:mc"><!-- gone --><?pi x?><w:t xml:space="preserve">a &amp; &#x41;</w:t></w:doc>`
-	root, st, err := parseXMLSafe([]byte(in), 100)
+	root, st, err := parseXMLSafe(testJob(), []byte(in), 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1047,7 +1047,7 @@ func plantEveryElement(t *testing.T, build func() (*ooxPkg, map[string]string), 
 	const canary = "CANARYPLANT7731"
 	base, _ := build()
 	src := base.data[part]
-	root, _, err := parseXMLSafe(src, 1<<20)
+	root, _, err := parseXMLSafe(testJob(), src, 1<<20)
 	if err != nil {
 		t.Fatalf("base %s: %v", part, err)
 	}
@@ -1056,7 +1056,7 @@ func plantEveryElement(t *testing.T, build func() (*ooxPkg, map[string]string), 
 	for i := 0; i < count; i++ {
 		for _, child := range []bool{false, true} {
 			p, ov := build()
-			tree, _, _ := parseXMLSafe(src, 1<<20)
+			tree, _, _ := parseXMLSafe(testJob(), src, 1<<20)
 			n := 0
 			tree.walk(func(e *xmlNode) {
 				if n == i {
@@ -1099,3 +1099,6 @@ func TestOOXMLPlantedUnknownsXlsx(t *testing.T) {
 func TestOOXMLPlantedUnknownsPptx(t *testing.T) {
 	plantEveryElement(t, pptxParts, "ppt/slides/slide1.xml")
 }
+
+// testJob is a job with the default limits, for tests of one parser.
+func testJob() *job { return newJob(context.Background(), Options{}.withDefaults(), "") }

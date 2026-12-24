@@ -52,8 +52,7 @@ type epubCtx struct {
 // member that is not listed in the manifest is removed. DRM (rights.xml, or
 // encryption.xml that encrypts more than the IDPF font scheme) refuses the book.
 func cleanEPUB(j *job, data []byte) ([]byte, error) {
-	first := newJob(j.ctx, j.opts, j.format)
-	first.depth = j.depth
+	first := j.trial()
 	pass, err := cleanEPUBPass(first, data, epubPlaceholderID)
 	if err != nil {
 		return nil, err
@@ -214,7 +213,7 @@ func epubMemberOut(j *job, m zipMember, opfPath string, opfOut []byte, role map[
 	case name == "mimetype":
 		return zipOut{m: m, data: m.data, crc: m.crc, csize: m.csize, usize: m.usize}, true, nil
 	case name == opfPath:
-		o, err := zipOutFor(m, opfOut)
+		o, err := zipOutFor(j, m, opfOut)
 		return o, err == nil, err
 	case name == "META-INF/container.xml":
 		plain, err := epubInflate(j, m)
@@ -228,7 +227,7 @@ func epubMemberOut(j *job, m zipMember, opfPath string, opfOut []byte, role map[
 		commonXMLClean(j, name, root)
 		xmlNamespacePolicy(j, name, root)
 		epubTypedPolicy(j, name, root)
-		o, err := zipOutFor(m, serializeXML(root))
+		o, err := zipOutFor(j, m, serializeXML(root))
 		return o, err == nil, err
 	case name == "META-INF/encryption.xml":
 		return epubEncryptionOut(j, m, kept)
@@ -261,7 +260,7 @@ func epubContentOut(j *job, m zipMember, mt string, obfuscated bool, oldKey, new
 			plain = epubXORPrefix(epubXORPrefix(plain, oldKey), newKey)
 		}
 		j.keep(KindStructure, "font kept, name table not cleaned: "+name, 1)
-		return zipOutFor(m, plain)
+		return zipOutFor(j, m, plain)
 	case mt == epubNCXType:
 		plain, err := epubInflate(j, m)
 		if err != nil {
@@ -276,7 +275,7 @@ func epubContentOut(j *job, m zipMember, mt string, obfuscated bool, oldKey, new
 		epubCleanNCX(j, name, root, ctx.id)
 		xmlVocabPolicy(j, name, root, vocabNCX)
 		xmlLinkPolicy(j, name, root, linkRules{dir: path.Dir(name), pkg: ctx.names})
-		return zipOutFor(m, serializeXML(root))
+		return zipOutFor(j, m, serializeXML(root))
 	case mt == "image/svg+xml":
 		plain, err := epubInflate(j, m)
 		if err != nil {
@@ -296,7 +295,7 @@ func epubContentOut(j *job, m zipMember, mt string, obfuscated bool, oldKey, new
 			return zipOut{}, fmt.Errorf("%w: SVG %q cannot be cleaned: %v", ErrUnsupported, name, err)
 		}
 		mergeMemberReport(j, name, sub.report())
-		return zipOutFor(m, cleaned)
+		return zipOutFor(j, m, cleaned)
 	case strings.HasPrefix(mt, "image/"), strings.HasPrefix(mt, "audio/"), strings.HasPrefix(mt, "video/"):
 		plain, err := epubInflate(j, m)
 		if err != nil {
@@ -307,7 +306,7 @@ func epubContentOut(j *job, m zipMember, mt string, obfuscated bool, oldKey, new
 			return zipOut{}, fmt.Errorf("%w: %s %q cannot be cleaned: %v", ErrUnsupported, mt, name, err)
 		}
 		mergeMemberReport(j, name, sub.report())
-		return zipOutFor(m, cleaned)
+		return zipOutFor(j, m, cleaned)
 	case epubIsScriptType(mt):
 		if j.opts.RemoveHiddenContent {
 			return zipOut{}, fmt.Errorf("%w: %s is a script; RemoveHiddenContent cannot remove a script member without rewriting every reference to it, so the book is refused", ErrUnsupported, name)
@@ -321,14 +320,14 @@ func epubContentOut(j *job, m zipMember, mt string, obfuscated bool, oldKey, new
 		if n > 0 {
 			j.remove(KindComment, name+": comments removed from a script", n)
 		}
-		return zipOutFor(m, cleaned)
+		return zipOutFor(j, m, cleaned)
 	case epubIsKeptText(mt):
 		plain, err := epubInflate(j, m)
 		if err != nil {
 			return zipOut{}, err
 		}
 		j.keep(KindScript, "caption kept without cleaning: "+name, 1)
-		return zipOutFor(m, plain)
+		return zipOutFor(j, m, plain)
 	case epubIsFontType(mt):
 		j.keep(KindStructure, "font kept, name table not cleaned: "+name, 1)
 		return zipOut{m: m, data: m.data, crc: m.crc, csize: m.csize, usize: m.usize}, nil
@@ -341,7 +340,7 @@ func epubContentOut(j *job, m zipMember, mt string, obfuscated bool, oldKey, new
 		if err != nil {
 			return zipOut{}, err
 		}
-		return zipOutFor(m, []byte(cleaned))
+		return zipOutFor(j, m, []byte(cleaned))
 	case epubIsXMLType(mt):
 		plain, err := epubInflate(j, m)
 		if err != nil {
@@ -351,7 +350,7 @@ func epubContentOut(j *job, m zipMember, mt string, obfuscated bool, oldKey, new
 		if err != nil {
 			return zipOut{}, err
 		}
-		return zipOutFor(m, cleaned)
+		return zipOutFor(j, m, cleaned)
 	}
 	return zipOut{}, fmt.Errorf("%w: EPUB member %q has media type %q, which this cleaner does not handle", ErrUnsupported, name, mt)
 }
@@ -388,7 +387,7 @@ func epubEncryptionOut(j *job, m zipMember, kept map[string]bool) (zipOut, bool,
 		}
 		return false
 	})
-	o, err := zipOutFor(m, serializeXML(root))
+	o, err := zipOutFor(j, m, serializeXML(root))
 	return o, err == nil, err
 }
 
@@ -753,7 +752,7 @@ func epubStyleAttr(j *job, name, value string, lr *linkRules) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	env := &cssEnv{allVars: true, standalone: true, pkg: lr}
+	env := &cssEnv{count: j.countCSS, allVars: true, standalone: true, pkg: lr}
 	decls, err := cssDeclarations(cleaned, env)
 	if err != nil {
 		j.remove(KindUnknownBlock, fmt.Sprintf("CSS style attribute that does not parse, removed (%s)", name), 1)
