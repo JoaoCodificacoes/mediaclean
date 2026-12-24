@@ -420,6 +420,8 @@ func imageAttacks() []attack {
 		{name: "pnm-many-spaces", n: 1 << 20, build: pnmManySpaces, refuse: ErrLimit},
 		{name: "psd-zip-tail", n: 256, build: psdZipTail, refuse: ErrLimit},
 		{name: "psd-deep-descriptor", n: 100000, build: psdDeepDescriptor},
+		{name: "cr2-repeated-jpeg", n: 20000, build: cr2RepeatedJPEG},
+		{name: "cr2-many-entries", n: 65000, build: cr2ManyEntries},
 		{name: "jp2-many-boxes", n: 90000, build: jp2ManyBoxes},
 		{name: "j2k-huge-tiles", n: 30000, build: j2kHugeTiles},
 		{name: "jxl-huge-sides", build: jxlHugeSides},
