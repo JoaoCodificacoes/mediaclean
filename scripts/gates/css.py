@@ -7,10 +7,10 @@ scripts/gates/css_render.cjs renders a page with each. http and https requests
 are answered locally, other network requests are aborted.
 
 A pixel difference is FAIL, unless the source sheet has a reference that leaves its
-place (file:, a drive path, a UNC path, a home directory, a protocol-relative or
-other URL scheme) and the report says it removed a reference: those are DIFFERS and
-counted separately. A relative url() or an http or https reference that is removed
-is a FAIL, because the cleaner keeps those.
+place (file:, a drive path, a UNC path, a home directory, a protocol-relative, http,
+https or other URL scheme) and the report says it removed a reference: those are
+DIFFERS and counted separately. A relative url() that is removed is a FAIL, because
+the cleaner keeps those.
 
     python3 -I scripts/gates/css.py MEDIACLEAN_BINARY FILE...
     python3 -I scripts/gates/css.py --selftest
@@ -59,10 +59,16 @@ def targets(text):
 
 
 def leaves_place(t):
-    """True for a reference the cleaner removes: a path or URL outside http, https and data."""
+    """True for a reference the cleaner removes: a URL or path outside the sheet's place.
+
+    http and https count (the cleaner removes them from a sheet). data: URIs and
+    fragments stay.
+    """
     low = t.lower()
-    if low.startswith(("http://", "https://", "data:", "#")):
+    if low.startswith(("data:", "#")):
         return False
+    if low.startswith(("http://", "https://")):
+        return True
     if t.startswith(("\\", "~", "//")) or low.startswith(("/home/", "/users/", "/root/")):
         return True
     return bool(SCHEME.match(t))

@@ -29,12 +29,11 @@ Refused (typed error):
 Standalone mode keeps ordinary rules, properties, selectors and at-rules. It removes:
 - every comment, with a licence comment (`/*! */`) reported as a comment too;
 - a sourceMappingURL, because it sits in a comment;
-- an `@import` that is not a relative path, http or https URL (KindProvenance);
-- a url() or image-set() string, and the declaration or rule holding it, when the target leaves the sheet's place (KindProvenance): `file:`, another URL scheme, a Windows drive path, a UNC path, a protocol-relative URL (`//host`), `~`, or an absolute path into `/home/`, `/Users/` or `/root/`. A declaration with one removed reference is removed whole.
+- an `@import` that is not a relative path (KindProvenance), so an http or https `@import` is removed too;
+- a url(), image(), image-set() or src() string, and the declaration or rule holding it, when the target leaves the sheet's place (KindProvenance): http and https URLs, `file:`, another URL scheme, a Windows drive path, a UNC path, a protocol-relative URL (`//host`), `~`, or an absolute path into `/home/`, `/Users/` or `/root/`. A declaration with one removed reference is removed whole.
 
 It keeps, and lists under Kept:
 - relative paths (the picture or font beside the sheet), fragments (`url(#id)`) and root-relative paths (`/img/x.png`);
-- http and https URLs (one line per report, not fetched by the cleaner);
 - a `data:` URI of a picture type is cleaned by the cleaner for that type within the job's limits and written back as base64; a `data:` URI of a type with no cleaner (a font) is kept as written and listed; one that cannot be decoded is removed with its declaration.
 
 Refused (typed error): a sheet with no rule block left (ErrUnsupported), so that the output still reads back as CSS; invalid UTF-8 (ErrUnsupported); a sheet the parser rejects (ErrMalformed).
@@ -44,7 +43,7 @@ Detection: XML by a strict parse of the whole document (a non-UTF-8 declaration 
 ## Gates
 
 - **XML:** `scripts/gates/xml.py` builds the expected tree from the source with `xml.etree` (expat), with metadata removed from a namespace list written out in the gate. It compares C14N of the expected tree with C14N of the cleaned output and checks the output is well-formed. `--selftest` is run by `scripts/verify.sh gates`.
-- **CSS:** `scripts/gates/css.py` cleans each file, writes the source and the cleaned sheet beside a stand-in picture at every relative path they name, and renders a fixed page with each in Chromium (`scripts/gates/css_render.cjs`). The page links its sheet as a file, so relative paths resolve; every http or https request is answered with the stand-in picture, and other network requests are aborted. The screenshots are compared pixel for pixel. A difference counts as DIFFERS only when the source names a reference that leaves the sheet's place and the report removed one. Otherwise, including a removed relative or http(s) reference, it is FAIL. `--selftest` checks that identical sheets pass, a changed colour fails, and a dropped relative `url()` fails. A mutation that drops relative `url()` is caught by the unit tests (`TestCSSRelativeURLsKept`, `TestCSSImageSetReferences`).
+- **CSS:** `scripts/gates/css.py` cleans each file, writes the source and the cleaned sheet beside a stand-in picture at every relative path they name, and renders a fixed page with each in Chromium (`scripts/gates/css_render.cjs`). The page links its sheet as a file, so relative paths resolve; every http or https request is answered with the stand-in picture, and other network requests are aborted. The screenshots are compared pixel for pixel. A difference counts as DIFFERS only when the source names a reference that leaves the sheet's place and the report removed one. Otherwise, including a removed relative reference, it is FAIL. `--selftest` checks that identical sheets pass, a changed colour fails, and a dropped relative `url()` fails. A mutation that drops relative `url()` is caught by the unit tests (`TestCSSRelativeURLsKept`, `TestCSSImageSetReferences`).
 - **XML:** `scripts/gates/xml.py` also runs on UTF-16 copies of the real files (both byte orders, declaration rewritten to UTF-16), made in a scratch directory.
 - **xmllint** (run by hand, not in the gate): the cleaned XML outputs are well-formed.
 
@@ -61,7 +60,7 @@ Real files come from this machine, read-only, copied to a scratch directory outs
 | XML, other encodings | chardet test set (EUC-JP files declared as EUC-JP) | 7 | 7 refused (EUC-JP, not UTF-8 or UTF-16) |
 | XML as UTF-16 | the real XML files above (UTF-8 files re-encoded, both byte orders) | 140 | 138 pass; 2 refused (RDF metadata root, as above) |
 | CSS | Pandoc, node modules, a Go module, the cloud SDK, a Tailwind source sheet, a LaTeX2HTML sheet | 29 | 29 pass, pixels identical in Chromium |
-| Adversarial | coordinator's `a.css` (external, local and data URIs) and `bom.xml` | 2 | `a.css` pass (the removed `file:` target is not drawn, so pixels are the same); `bom.xml` pass |
+| Adversarial | the hand-written `a.css` (external, local and data URIs) and `bom.xml` | 2 | `a.css` pass (the removed `file:` target is not drawn, so pixels are the same); `bom.xml` pass |
 
 Removals over the XML-with-metadata set (9 cleaned files): 26 metadata elements or attributes (XMP), 28 comments. Removals over the CSS set (29 files): 50 comments (14 files, including licence comments), 105 provenance drops (external or local references, 7 files), 30 unknown blocks (9 files).
 

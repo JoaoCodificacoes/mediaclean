@@ -17,8 +17,8 @@ import (
 
 // valueOK reports whether a CSS value, selector or at-rule prelude may be kept.
 // For an SVG style element it is the SVG rule (cssValueLocal). For a standalone
-// sheet it is the reference rule above; the kept http and https targets are
-// listed in the report.
+// sheet or a sheet in an EPUB package it is the reference rule above, applied to
+// every url(), image(), image-set() and src() argument.
 func (e *cssEnv) valueOK(v string) bool {
 	if !e.standalone {
 		return cssValueLocal(v)
@@ -28,7 +28,17 @@ func (e *cssEnv) valueOK(v string) bool {
 	if strings.Contains(lower, "expression(") || strings.Contains(lower, "@import") {
 		return false
 	}
-	for _, t := range append(urlTargets(d), imageSetStrings(d)...) {
+	// The data: URI cleaner reads the text as written. An escaped url( or data:
+	// is not cleaned, so it is refused.
+	if d != v && strings.Contains(lower, "data:") {
+		return false
+	}
+	// A namespace URI is text the reader may fetch, so @namespace with a string or
+	// a URL is refused. A bare prefix is kept.
+	if strings.HasPrefix(cssTrim(lower), "@namespace") && (strings.ContainsAny(d, "\"':")) {
+		return false
+	}
+	for _, t := range append(urlTargets(d), cssFunctionArgs(d)...) {
 		if !e.standaloneRefOK(t) {
 			return false
 		}
@@ -36,8 +46,12 @@ func (e *cssEnv) valueOK(v string) bool {
 	return true
 }
 
-// standaloneRefOK reports whether one reference target of a standalone sheet may
-// be kept, and lists the http and https ones.
+// standaloneRefOK is the one reference rule of the CSS filter. A reference with
+// any URL scheme (http, https, file and the rest) or a protocol-relative, home or
+// drive path is refused. A data: URI is left to cssDataURIs, which
+// has cleaned it. A fragment is kept. In an EPUB package (e.pkg set) a relative
+// path is kept only when it names a member of that package. Otherwise, for a
+// sheet that is a file of its own, a relative path is kept as written.
 func (e *cssEnv) standaloneRefOK(t string) bool {
 	t = cssTrim(t)
 	lower := asciiLower(t)
@@ -45,10 +59,6 @@ func (e *cssEnv) standaloneRefOK(t string) bool {
 	case t == "" || t[0] == '#':
 		return true
 	case strings.HasPrefix(lower, "data:"):
-		// Only a type the cleaner cannot read reaches here (cssDataURIs).
-		return true
-	case strings.HasPrefix(lower, "http://"), strings.HasPrefix(lower, "https://"):
-		e.keep("CSS reference to an http or https URL kept (the cleaner does not fetch it)")
 		return true
 	case strings.HasPrefix(t, `\`), strings.HasPrefix(t, "//"), strings.HasPrefix(t, "~"):
 		return false
@@ -56,6 +66,10 @@ func (e *cssEnv) standaloneRefOK(t string) bool {
 		return false
 	case hasURLScheme(lower):
 		return false
+	}
+	if e.pkg != nil {
+		_, ok := linkAllowed(t, e.pkg.dir, e.pkg.pkg)
+		return ok
 	}
 	return true
 }
@@ -89,24 +103,37 @@ func hasURLScheme(lower string) bool {
 	return true
 }
 
-// imageSetStrings returns the quoted strings inside image-set( ... ), which are
-// bare references rather than url() targets.
-func imageSetStrings(s string) []string {
+// cssFunctionArgs returns the references that image-set(, image( and src( take
+// as bare arguments: each quoted string, or the whole argument when it is not
+// quoted. A url() inside these functions is found by urlTargets instead, so it is
+// skipped here.
+func cssFunctionArgs(s string) []string {
 	lower := asciiLower(s)
 	var out []string
-	for i := 0; ; {
-		k := strings.Index(lower[i:], "image-set(")
-		if k < 0 {
-			return out
+	for _, name := range []string{"image-set(", "image(", "src("} {
+		for i := 0; ; {
+			k := strings.Index(lower[i:], name)
+			if k < 0 {
+				break
+			}
+			start := i + k + len(name)
+			end := strings.IndexByte(s[start:], ')')
+			if end < 0 {
+				end = len(s) - start
+			}
+			arg := s[start : start+end]
+			i = start + end
+			if strings.Contains(asciiLower(arg), "url(") {
+				continue
+			}
+			if q := quotedStrings(arg); len(q) > 0 {
+				out = append(out, q...)
+			} else if t := cssTrim(arg); t != "" {
+				out = append(out, t)
+			}
 		}
-		start := i + k + len("image-set(")
-		end := strings.IndexByte(s[start:], ')')
-		if end < 0 {
-			end = len(s) - start
-		}
-		out = append(out, quotedStrings(s[start:start+end])...)
-		i = start + end
 	}
+	return out
 }
 
 // quotedStrings returns the contents of each "..." or '...' string in s.

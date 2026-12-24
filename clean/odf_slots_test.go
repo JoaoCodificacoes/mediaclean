@@ -1,6 +1,7 @@
 package clean
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 )
@@ -109,4 +110,76 @@ func removeName(names []string, name string) []string {
 		}
 	}
 	return out
+}
+
+// A value the schema does not allow for a typed attribute is removed, not kept.
+func TestODFInvalidTypedValueRemoved(t *testing.T) {
+	files, order := odfTestFiles(t, "application/vnd.oasis.opendocument.text")
+	delete(files, "Basic/script-lc.xml")
+	order = removeName(order, "Basic/script-lc.xml")
+	files["content.xml"] = []byte(`<?xml version="1.0"?>` +
+		`<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" ` +
+		`xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" ` +
+		`xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">` +
+		`<office:automatic-styles><style:style style:name="C1" style:family="table-cell">` +
+		`<style:table-cell-properties style:cell-protect="` + canary + `-typed"/></style:style></office:automatic-styles>` +
+		`<office:body><office:text><text:p text:style-name="C1">one</text:p></office:text></office:body></office:document-content>`)
+	res := mustClean(t, odfPackage(t, files, order, false), Options{})
+	if bytes.Contains(unzipAll(t, res.Data)["content.xml"], []byte(canary+"-typed")) {
+		t.Fatal("an invalid value of a typed attribute was kept")
+	}
+}
+
+// A built-in style name is kept as written, and the names that are generated are
+// reported as replaced only when some name was changed.
+func TestODFBuiltinStyleNameKept(t *testing.T) {
+	files, order := odfTestFiles(t, "application/vnd.oasis.opendocument.text")
+	delete(files, "Basic/script-lc.xml")
+	order = removeName(order, "Basic/script-lc.xml")
+	files["content.xml"] = []byte(`<?xml version="1.0"?>` +
+		`<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" ` +
+		`xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" ` +
+		`xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">` +
+		`<office:automatic-styles><style:style style:name="Standard" style:family="paragraph"/></office:automatic-styles>` +
+		`<office:body><office:text><text:p text:style-name="Standard">one</text:p></office:text></office:body></office:document-content>`)
+	res := mustClean(t, odfPackage(t, files, order, false), Options{})
+	doc := string(unzipAll(t, res.Data)["content.xml"])
+	if !strings.Contains(doc, `style:name="Standard"`) || !strings.Contains(doc, `text:style-name="Standard"`) {
+		t.Fatalf("a built-in style name was renamed: %s", doc)
+	}
+}
+
+// The text of a typed element is removed when it does not match its type: a
+// language tag is a language, not free text.
+func TestODFInvalidTypedElementTextRemoved(t *testing.T) {
+	files, order := odfTestFiles(t, "application/vnd.oasis.opendocument.text")
+	meta := string(files["meta.xml"])
+	if !strings.Contains(meta, "</office:meta>") {
+		t.Fatal("fixture meta.xml has no office:meta element")
+	}
+	files["meta.xml"] = []byte(strings.Replace(meta, "</office:meta>", "<dc:language>"+canary+"-typed</dc:language></office:meta>", 1))
+	res := mustClean(t, odfPackage(t, files, order, false), Options{})
+	if bytes.Contains(unzipAll(t, res.Data)["meta.xml"], []byte(canary+"-typed")) {
+		t.Fatal("a language element with a value that is not a language was kept")
+	}
+}
+
+// A renamed style is listed in the report as a name that was replaced.
+func TestODFRenamedNamesReported(t *testing.T) {
+	files, order := odfTestFiles(t, "application/vnd.oasis.opendocument.text")
+	delete(files, "Basic/script-lc.xml")
+	order = removeName(order, "Basic/script-lc.xml")
+	files["content.xml"] = []byte(`<?xml version="1.0"?>` +
+		`<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" ` +
+		`xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" ` +
+		`xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">` +
+		`<office:automatic-styles><style:style style:name="` + canary + `-hidden" style:family="paragraph"/></office:automatic-styles>` +
+		`<office:body><office:text><text:p text:style-name="` + canary + `-hidden">one</text:p></office:text></office:body></office:document-content>`)
+	res := mustClean(t, odfPackage(t, files, order, false), Options{})
+	for _, f := range res.Report.Removed {
+		if strings.Contains(f.Location, "style, table, bookmark and field names replaced") {
+			return
+		}
+	}
+	t.Fatalf("the rename of a hidden style name is not in the report: %+v", res.Report.Removed)
 }

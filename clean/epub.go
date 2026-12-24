@@ -5,6 +5,7 @@ import (
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/url"
 	"path"
@@ -336,12 +337,11 @@ func epubContentOut(j *job, m zipMember, mt string, obfuscated bool, oldKey, new
 		if err != nil {
 			return zipOut{}, err
 		}
-		cleaned, n := stripCSSComments(plain)
-		if n > 0 {
-			j.remove(KindComment, fmt.Sprintf("CSS comments: %s (%d)", name, n), n)
+		cleaned, err := epubCSSText(j, name, string(plain), &linkRules{dir: path.Dir(name), pkg: ctx.names})
+		if err != nil {
+			return zipOut{}, err
 		}
-		cleaned, _ = cssLinkPolicy(j, name, cleaned, linkRules{dir: path.Dir(name), pkg: ctx.names})
-		return zipOutFor(m, cleaned)
+		return zipOutFor(m, []byte(cleaned))
 	case epubIsXMLType(mt):
 		plain, err := epubInflate(j, m)
 		if err != nil {
@@ -675,7 +675,9 @@ func cleanEPUBXML(j *job, name string, plain []byte, mt string, ctx *epubCtx) ([
 	lr := linkRules{dir: path.Dir(name), pkg: ctx.names}
 	xmlLinkPolicy(j, name, root, lr)
 	epubCleanScripts(j, name, root)
-	epubCleanStyles(j, name, root, lr)
+	if err := epubCleanStyles(j, name, root, lr); err != nil {
+		return nil, err
+	}
 	if doc := root.docElement(); doc != nil && (doc.local == "html" && (doc.ns == nsXHTML || doc.ns == "")) {
 		epubCleanHead(j, name, doc)
 	}
@@ -683,34 +685,82 @@ func cleanEPUBXML(j *job, name string, plain []byte, mt string, ctx *epubCtx) ([
 	return serializeXML(root), nil
 }
 
-// epubCleanStyles applies the comment and link policies to the CSS of a content
-// document: the text of style elements and the style attributes.
-func epubCleanStyles(j *job, name string, root *xnode, lr linkRules) {
+// epubCleanStyles applies the CSS policy to the text of style elements and to
+// style attributes in a content document.
+func epubCleanStyles(j *job, name string, root *xnode, lr linkRules) error {
+	var err error
 	root.eachElem(func(e *xnode) {
+		if err != nil {
+			return
+		}
 		if e.local == "style" && (e.ns == nsXHTML || e.ns == nsSVG || e.ns == "") {
 			for _, c := range e.kids {
 				if c.kind != xText {
 					continue
 				}
-				cleaned, n := stripCSSComments([]byte(c.text))
-				if n > 0 {
-					j.remove(KindComment, fmt.Sprintf("CSS comments in %s (%d)", name, n), n)
+				var out string
+				out, err = epubCSSText(j, name, c.text, &lr)
+				c.text = out
+				if err != nil {
+					return
 				}
-				out, _ := cssLinkPolicy(j, name, cleaned, lr)
-				c.text = string(out)
 			}
 		}
 		for i := range e.attrs {
 			if e.attrs[i].ns == "" && e.attrs[i].local == "style" {
-				cleaned, n := stripCSSComments([]byte(e.attrs[i].value))
-				if n > 0 {
-					j.remove(KindComment, fmt.Sprintf("CSS comments in a style attribute of %s (%d)", name, n), n)
+				var out string
+				out, err = epubStyleAttr(j, name, e.attrs[i].value, &lr)
+				e.attrs[i].value = out
+				if err != nil {
+					return
 				}
-				out, _ := cssLinkPolicy(j, name, cleaned, lr)
-				e.attrs[i].value = string(out)
 			}
 		}
 	})
+	return err
+}
+
+// epubCSSText filters a style sheet of an EPUB package: a style element or a CSS
+// file. The comments are removed and reported, the data: URIs are cleaned, and
+// the sheet goes through the shared sheet filter. A sheet that does not parse is
+// emptied and listed, as a reader would not use it either.
+func epubCSSText(j *job, name, text string, lr *linkRules) (string, error) {
+	stripped, n := stripCSSComments([]byte(text))
+	if n > 0 {
+		j.remove(KindComment, fmt.Sprintf("CSS comments in %s (%d)", name, n), n)
+	}
+	cleaned, err := cssDataURIs(j, string(stripped))
+	if err != nil {
+		return "", err
+	}
+	out, err := cssSheetFiltered(j, cleaned, lr)
+	if errors.Is(err, ErrMalformed) {
+		j.remove(KindUnknownBlock, fmt.Sprintf("CSS that does not parse, removed (%s)", name), 1)
+		return "", nil
+	}
+	return out, err
+}
+
+// epubStyleAttr filters a style attribute of an EPUB content document with the
+// declaration filter the SVG style attribute uses. An attribute that does not
+// parse is emptied and listed.
+func epubStyleAttr(j *job, name, value string, lr *linkRules) (string, error) {
+	stripped, n := stripCSSComments([]byte(value))
+	if n > 0 {
+		j.remove(KindComment, fmt.Sprintf("CSS comments in a style attribute of %s (%d)", name, n), n)
+	}
+	cleaned, err := cssDataURIs(j, string(stripped))
+	if err != nil {
+		return "", err
+	}
+	env := &cssEnv{allVars: true, standalone: true, pkg: lr}
+	decls, err := cssDeclarations(cleaned, env)
+	if err != nil {
+		j.remove(KindUnknownBlock, fmt.Sprintf("CSS style attribute that does not parse, removed (%s)", name), 1)
+		return "", nil
+	}
+	reportCSSEnv(j, env)
+	return strings.Join(decls, ";"), nil
 }
 
 // epubRenameManifestIDs gives the manifest items generated identifiers, in

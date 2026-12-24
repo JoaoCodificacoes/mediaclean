@@ -1,8 +1,8 @@
 # OpenDocument and EPUB results
 
-Family: OpenDocument (ODT, ODS, ODP, ODG and the templates OTT, OTS, OTP, OTG) and EPUB 2 and 3.
+Formats: OpenDocument (ODT, ODS, ODP, ODG and the templates OTT, OTS, OTP, OTG) and EPUB 2 and 3.
 Other OpenDocument types (chart, formula, database, image, master document, web page) are refused
-as unsupported. OOXML and iWork packages are not touched by this family.
+as unsupported. OOXML and iWork packages are not covered here.
 
 ## Status
 
@@ -19,7 +19,7 @@ content is real and the container is generated.
 | Format | Inputs | Cleaned | Refused | Content gate |
 |---|---|---|---|---|
 | ODF (ODT, ODS, ODP, ODG, OTT, OTS, OTP, OTG) | 35 | 33 | 2 | 33 PASS, 0 FAIL, 0 NOT CHECKED |
-| EPUB 2 and 3 | 49 | 48 | 1 | 48 PASS, 0 FAIL, 0 NOT CHECKED (content gate); 48 PASS (link gate, listed documents); script gate: see "Content gates" |
+| EPUB 2 and 3 | 49 | 42 | 7 | 42 PASS, 0 FAIL, 0 NOT CHECKED (content gate); 42 PASS (link gate, listed documents); script gate: 42 rc 0, 7 refused by rule |
 
 The 35 ODF inputs come from three test-data packages (odfpy 1.4.1, ezodf 0.3.2, pyexcel-ods3 0.6.1).
 In the current run all 35 were run: 33 were cleaned and gated, and 2 were refused by rule (below).
@@ -73,9 +73,13 @@ corpus has none; speaker notes are kept and listed, as before), encrypted packag
   are not kept. An anchor (`a`, `text:a`) keeps its element and text and loses only the target. Any
   other element with a disallowed target is removed with its content. Reports name the element,
   never the target.
-- CSS policy (`cssLinkPolicy`). `@import` with a disallowed target is removed; `url()` with a
-  disallowed target becomes `url()`. Comments are removed from CSS files, from `style` elements and
-  from `style` attributes.
+- CSS policy (`cssSheetFiltered`, the filter standalone CSS uses; `epubStyleAttr` for style
+  attributes). A remote reference is removed with its rule or declaration, and listed: http, https,
+  `//host`, `file:` and any other URL scheme, in `url()`, `@import`, `@font-face` `src`, `image()`,
+  `image-set()` and `src()`, and in `@namespace` with a URL or a string. An escaped `url(` (`u\72l(`)
+  and an escaped `data:` are refused the same way. A reference to a member of the package stays, and a
+  data: picture is cleaned. Comments are removed from CSS files, `style` elements and `style`
+  attributes. A sheet or attribute that does not parse is emptied and listed.
 - XML comments, processing instructions (except the XML declaration) and DOCTYPE declarations are
   removed. Nesting is limited to 256 and a part may hold 100,000 nodes.
 
@@ -163,12 +167,13 @@ under RemoveHiddenContent. Every item is listed in the report as Removed or Kept
 | ODF hyperlinks (`text:a`) to a remote target | Kept (followed on a click) | Kept | `TestODFActiveContentRemoved` |
 | EPUB inline event handlers (`onclick`, `onload`, ...) | Removed by the vocabulary check, listed | Removed | `TestEPUBActiveContentRemoved` |
 | EPUB remote images, video posters, stylesheets, scripts (`src`, `href`, `poster`) | Removed, listed | Removed | `TestEPUBActiveContentRemoved` |
+| EPUB CSS: remote `url()`, `@import`, `@font-face` `src`, `image()`, `image-set()`, `src()`, `@namespace`, escaped forms | Declaration or rule removed, listed | Same | `TestCSSRemoteReferencesRemoved`, `TestCSSRemoteAttributeRemoved` |
 | EPUB iframes, objects, base elements | Removed (not in the vocabulary, or a remote target) | Removed | `TestEPUBActiveContentRemoved` |
 | EPUB forms (`action` to a remote target) | Submit target removed, control kept, listed | Same | `TestEPUBActiveContentRemoved` |
 | EPUB `meta http-equiv="refresh"` | Removed, listed (loads another page on open) | Removed | `TestEPUBActiveContentRemoved` |
 | EPUB inline `<script>` elements | Kept, listed as KindScript ("runs when the page opens") | Removed, listed | `TestEPUBActiveContentRemoved`, `TestEPUBInlineScriptRemovedWithRemoveHiddenContent` |
 | EPUB JavaScript members | Kept, listed as KindScript | Refused (removing a member would need every reference rewritten) | `TestEPUBActiveContentRemoved` (listing) |
-| SVG event attributes, `script`, `handler`, `iframe`, `embed`, `object` | Removed by the SVG cleaner, listed (archive family rules) | Same | existing SVG tests |
+| SVG event attributes, `script`, `handler`, `iframe`, `embed`, `object` | Removed by the SVG cleaner, listed (SVG rules of this package) | Same | existing SVG tests |
 
 Not done, and stated plainly: macros and inline scripts that are kept are not analysed. Code in them
 may still contact a server or run when the book or document opens. They are listed as kept so the
@@ -282,10 +287,9 @@ comments stay.
 
 ## Merge with main and the Java build
 
-The branch was merged with main (45ed840 at the time), which adds PDF, Matroska, Ogg, TIFF, PSD,
+This work was merged with main (45ed840 at the time), which adds PDF, Matroska, Ogg, TIFF, PSD,
 HEIF and the in-process Java library. Conflicts were in `clean/clean.go`, `clean/format.go`,
-`clean/detect.go` and `scripts/gates/mutate.py`; both sides were kept. The detection fix from this
-family (`detectZIPPackage`) is kept in `clean/detect.go`.
+`clean/detect.go` and `scripts/gates/mutate.py`; both sides were kept. The detection fix for ZIP packages (`detectZIPPackage`) is kept in `clean/detect.go`.
 
 The Java build compiles the Go module to WebAssembly and then to JVM bytecode, one method per WASM
 function, with a size limit. The first build failed on `unicode.map.init.2`, which the `regexp`
@@ -338,7 +342,7 @@ Hashes are of the files as downloaded. The licence column is what the source pac
 | Project Gutenberg, ebook 1342 | cb0d439ee71c4a14f18249759ad5bf1f753b201a298ccb0b10b53536bf5818b6 | 609131 | Public domain in the United States |
 | Project Gutenberg, ebook 2701 | 7d985ed9126b58766bbf1f43816a4ef79e65f80b815384020e153f1995d47074 | 722877 | Public domain in the United States |
 | Project Gutenberg, ebook 84 | 4af39abf2fce568360b493c01d3d1a1be8cdf01ab2d819cac58c32b9320af4d6 | 294205 | Public domain in the United States |
-| IDPF epub3-samples, archive of the default branch | f67b0fcde2797edeba9dc217d74eb6bbcba15a5572de2eb1f2ab245d10510a80 | 200597812 | CC-BY-SA 3.0 unless a sample says otherwise (repository README); per-sample exceptions were not checked |
+| IDPF epub3-samples, repository archive at the default ref | f67b0fcde2797edeba9dc217d74eb6bbcba15a5572de2eb1f2ab245d10510a80 | 200597812 | CC-BY-SA 3.0 unless a sample says otherwise (repository README); per-sample exceptions were not checked |
 | PyPI sdist ezodf 0.3.2 | 000da534f689c6d55297a08f9e2ed7eada9810d194d31d164388162fb391122d | not recorded | MIT |
 | PyPI sdist odfpy 1.4.1 | db766a6e59c5103212f3cc92ec8dd50a0f3a02790233ed0b52148b70d3c438ec | not recorded | Apache-2.0 or GPL-2.0 (both licence texts in the sdist; package classifiers list both) |
 | PyPI sdist pyexcel-ods3 0.6.1 | 53740fc9bc6e91e43cdc0ee4f557bb3b252d8493d34f2c11d26a93c53cfebc2e | not recorded | New BSD (LICENSE in the sdist) |
@@ -363,13 +367,14 @@ Hashes are of the files as downloaded. The licence column is what the source pac
 - Java build: `cd java && mvn -B -q verify` exits 0 on 84da8e8. The Java format list was regenerated from
   the Go constant order (ODF and EPUB added), because the format test compares them.
 - Go tests: `go test ./...` passes; no `regexp` or `unicode` import in non-test code of `clean/`.
-- Fuzz (fuzz binary built with `-fuzz=Fuzz`, three 60-second runs per target, fresh cache):
-  - FuzzODFXML: 3 runs, coverage-guided, about 260,000 to 345,000 executions each, no failing input.
-  - FuzzODF and FuzzEPUB: NOT ESTABLISHED. Each run exited 0 but executed only 2 to 7 inputs in
-    60 seconds, so these targets did not run in a useful way. The same stall appears at commit 29e89a3
-    (before the changes in this branch) and in FuzzPDF, another family, so it is not caused by
-    the changes in this branch. Random mutations of the two seeds (about 12,000 in total, run directly without the
-    fuzz engine) finished in milliseconds each, and no hang was reproduced. The cause is not found.
+- Fuzz, final build (`go test -c` binary, `-test.fuzzminimizetime=0x -test.parallel=1`, a fresh cache
+  for each run, three 60-second runs per target):
+  - FuzzODF: 123,938, 102,182 and 89,131 executions; no failing input.
+  - FuzzEPUB: 95,575, 119,507 and 110,844 executions; no failing input.
+  - FuzzODFXML: 2,555,952, 2,758,574 and 2,519,635 executions; no failing input.
+- Earlier stall (FuzzODF and FuzzEPUB executed 2 to 7 inputs in 60 seconds, exit 0): the fuzzer spends up to
+  60 seconds minimizing each new input by default. The same behaviour showed in FuzzPDF, a different format,
+  so the stall is not in the cleaners. With minimization off, as above, the runs execute normally.
 
 ## Value loss, namespaces and second clean
 
@@ -494,7 +499,7 @@ These need a decision by the person reviewing the work. The cleaner's current be
   backtick is not handled. The script gate runs `node --check` on each script before and after; a
   script that stops parsing is a FAIL, and a script that did not parse before is not counted.
 - EPUB captions (WebVTT) are kept without cleaning.
-- SVG scripts are handled by the SVG cleaner in the archive family, not by this package.
+- SVG content in these packages is cleaned by the SVG rules in `clean/svg.go`.
 - EPUB fonts keep their name tables, which can hold copyright and designer strings.
 - EPUB: one package document per book.
 - EPUB links: a root-relative link such as `/wiki/...` is removed, because the cleaner cannot tell a
@@ -511,8 +516,8 @@ These need a decision by the person reviewing the work. The cleaner's current be
   refused (reported as malformed).
 - Not obtained: LibreOffice core test documents, ODF Toolkit test documents, and Standard Ebooks.
 - mat2 was not run (see above).
-- The CSS cleaner of the archive family was not read; the naming and CSS rules here are this
-  branch's own.
+- The CSS rules are those of `clean/css.go`: one filter for standalone CSS and for the CSS of EPUB
+  packages.
 
 ## Reproduce
 

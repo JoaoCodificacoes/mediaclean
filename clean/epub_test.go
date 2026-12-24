@@ -168,7 +168,9 @@ func TestEPUBContentUnchanged(t *testing.T) {
 		t.Errorf("XHTML should carry the HTML5 doctype and the declaration")
 	}
 	css := string(unzipAll(t, res.Data)["OEBPS/style/style.css"])
-	if !strings.Contains(css, `content: "/* kept */"`) || !strings.Contains(css, `a[href$="/*x"]`) {
+	// The sheet is written by the shared filter, so spacing may differ; the string
+	// literals must be intact.
+	if !strings.Contains(css, `"/* kept */"`) || !strings.Contains(css, `a[href$="/*x"]`) {
 		t.Errorf("CSS comment stripping touched a string literal: %q", css)
 	}
 }
@@ -332,5 +334,28 @@ func TestEPUBIdentifierFromContent(t *testing.T) {
 	again := unzipAll(t, mustClean(t, epubPackage(t, files, order), Options{}).Data)["OEBPS/content.opf"]
 	if cleanedIdentifier(t, string(again)) != idb {
 		t.Errorf("identifier of the same book changed between runs")
+	}
+}
+
+// An element the package vocabulary does not define is removed from the package
+// document and from the navigation document, not only from the content.
+func TestEPUBUnknownPackageElementsRemoved(t *testing.T) {
+	files, order := epubTestFiles(t)
+	opf := string(files["OEBPS/content.opf"])
+	ncx := string(files["OEBPS/toc.ncx"])
+	if !strings.Contains(ncx, "<navMap>") {
+		t.Fatal("fixture has no navMap")
+	}
+	if !strings.Contains(opf, "<spine") {
+		t.Fatal("fixture has no spine element")
+	}
+	files["OEBPS/content.opf"] = []byte(strings.Replace(opf, "<spine", "<x-canary7731>"+canary+"</x-canary7731><spine", 1))
+	files["OEBPS/toc.ncx"] = []byte(strings.Replace(ncx, "<navMap>", "<navMap><x-canary7731/>", 1))
+	res := mustClean(t, epubPackage(t, files, order), Options{})
+	all := unzipAll(t, res.Data)
+	for _, name := range []string{"OEBPS/content.opf", "OEBPS/toc.ncx"} {
+		if bytes.Contains(all[name], []byte("x-canary7731")) {
+			t.Errorf("%s kept an element outside the vocabulary: %s", name, all[name])
+		}
 	}
 }

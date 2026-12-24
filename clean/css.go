@@ -22,26 +22,42 @@ func cleanCSS(j *job, data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	env := &cssEnv{allVars: true, standalone: true}
-	out, err := cssSheetChecked(text, env)
-	if errors.Is(err, errCSSDepth) {
-		return nil, fmt.Errorf("%w: CSS nested more than %d levels", ErrLimit, cssMaxDepth)
-	}
+	out, err := cssSheetFiltered(j, text, nil)
 	if err != nil {
-		return nil, fmt.Errorf("%w: CSS is malformed", ErrMalformed)
+		return nil, err
 	}
 	if !detectCSS([]byte(out)) {
 		// The output must still read back as a sheet. It does not when no rule is
 		// left, or when dropping the first rules leaves a '<' at the start.
 		return nil, fmt.Errorf("%w: what is left after cleaning is not a style sheet", ErrUnsupported)
 	}
+	return []byte(out), nil
+}
+
+// cssSheetFiltered is the one sheet filter. It runs on a standalone CSS file
+// (lr nil) and on the CSS of an EPUB package (lr set: references must name a
+// member of the package). Every removal and kept reference is reported on j.
+func cssSheetFiltered(j *job, text string, lr *linkRules) (string, error) {
+	env := &cssEnv{allVars: true, standalone: true, pkg: lr}
+	out, err := cssSheetChecked(text, env)
+	if errors.Is(err, errCSSDepth) {
+		return "", fmt.Errorf("%w: CSS nested more than %d levels", ErrLimit, cssMaxDepth)
+	}
+	if err != nil {
+		return "", fmt.Errorf("%w: CSS is malformed", ErrMalformed)
+	}
+	reportCSSEnv(j, env)
+	return out, nil
+}
+
+// reportCSSEnv records the removals and the kept references of one filtering call.
+func reportCSSEnv(j *job, env *cssEnv) {
 	for _, d := range env.drops {
 		j.remove(d.kind, "CSS "+d.reason, 1)
 	}
 	for _, k := range env.keeps {
 		j.keep(KindStructure, k, 1)
 	}
-	return []byte(out), nil
 }
 
 // detectCSS reports whether data is a style sheet: valid UTF-8, not markup (its

@@ -42,32 +42,38 @@ func TestLinkAllowed(t *testing.T) {
 	}
 }
 
-// CSS @import rules and url() values with disallowed targets are removed or
-// replaced, and allowed ones stay.
+// CSS @import rules and url() values with disallowed targets are removed, and
+// package members stay. The filter is the one the EPUB content uses.
 func TestCSSLinkPolicy(t *testing.T) {
-	j := newJob(context.Background(), Options{}, FormatEPUB)
 	// url(../img/x.png) from OEBPS names the package root, which has no such
 	// member, so it is refused; url(img/x.png) names OEBPS/img/x.png and stays.
-	pkg := map[string]bool{"OEBPS/css/a.css": true, "OEBPS/img/x.png": true}
+	pkg := &linkRules{dir: "OEBPS", pkg: map[string]bool{"OEBPS/css/a.css": true, "OEBPS/img/x.png": true}}
 	in := `@import "file:///home/u/x.css";
 @import "css/a.css";
 p { background: url(/home/u/x.png); }
 q { background: url(../img/x.png); }
 r { background-image: url("file:///srv/y.png"); }
 s { background: url(img/x.png); }`
-	out, n := cssLinkPolicy(j, "OEBPS/s.css", []byte(in), linkRules{dir: "OEBPS", pkg: pkg})
-	s := string(out)
-	if n != 4 {
-		t.Errorf("changes = %d, want 4", n)
-	}
-	for _, bad := range []string{"file:///", "/home/u", "/srv/"} {
+	s := cssFilterForTest(t, in, pkg)
+	for _, bad := range []string{"file:///", "/home/u", "/srv/", "../"} {
 		if strings.Contains(s, bad) {
-			t.Errorf("CSS still holds %q", bad)
+			t.Errorf("CSS still holds %q: %s", bad, s)
 		}
 	}
 	if !strings.Contains(s, `@import "css/a.css";`) || !strings.Contains(s, "url(img/x.png)") {
 		t.Errorf("allowed references were removed: %s", s)
 	}
+}
+
+// cssFilterForTest runs the shared sheet filter and fails the test on an error.
+func cssFilterForTest(t *testing.T, text string, lr *linkRules) string {
+	t.Helper()
+	j := newJob(context.Background(), Options{}, FormatEPUB)
+	out, err := cssSheetFiltered(j, text, lr)
+	if err != nil {
+		t.Fatalf("cssSheetFiltered: %v", err)
+	}
+	return out
 }
 
 // Hidden sheets, slides and text cannot be removed by RemoveHiddenContent, so
