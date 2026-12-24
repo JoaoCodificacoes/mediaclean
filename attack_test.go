@@ -54,7 +54,8 @@ func TestUploadAttacks(t *testing.T) {
 		data []byte
 	}{
 		{"progressive scans", KindPhoto, progressiveJPEG(2560, 2560, 100_000)},
-		{"scans under the count limit", KindPhoto, progressiveJPEG(2560, 2560, 490)},
+		// A small picture, because the race detector makes the decoder about 13 times slower.
+		{"scans under the count limit", KindPhoto, progressiveJPEG(1024, 1024, 490)},
 		{"compressed PNG", KindPhoto, bomb},
 		{"PNG with a long text", KindPhoto, pngWithChunk(bomb, "zTXt", 4_000_000)},
 		{"PNG with false sides", KindPhoto, pngSides(bomb, 1<<31-1, 1<<31-1)},
