@@ -297,7 +297,7 @@ const maxPDFDepth = 64
 func pdfNoTick() error { return nil }
 
 // pdfFreeValues is the number of values a PDF may hold whatever its size.
-const pdfFreeValues = 4 << 20
+const pdfFreeValues = 1 << 20
 
 // countValue is passed to the lexer inside an object. A value takes up to a hundred
 // bytes of memory but can be one byte of an object stream that is itself packed a

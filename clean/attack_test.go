@@ -293,3 +293,22 @@ func TestAttackOne(t *testing.T) {
 	}
 	t.Fatalf("no attack %q", name)
 }
+
+// TestLimitsLeaveRoomForRealFiles holds the limits that grow with the file against the
+// real files that came closest to them: each may use at most half of what it is allowed.
+func TestLimitsLeaveRoomForRealFiles(t *testing.T) {
+	// An EPUB of 1075477 bytes, full of formulas, reads 3390771 XML nodes in its passes.
+	j := newJob(context.Background(), Options{}.withDefaults(), FormatEPUB)
+	j.shared.input = 1075477
+	*j.shared.nodes = 4 * 2 * 3390771
+	if err := j.checkNodes(); err != nil {
+		t.Errorf("XML nodes: %v", err)
+	}
+	// A PDF of 2215244 bytes has 112903 values.
+	j = newJob(context.Background(), Options{}.withDefaults(), FormatPDF)
+	j.shared.input = 2215244
+	j.shared.values = 2 * 112903
+	if err := j.countValue(); err != nil {
+		t.Errorf("PDF values: %v", err)
+	}
+}

@@ -234,14 +234,15 @@ func (j *job) reuse(n int64) error {
 // nodesPerByte more for each byte of the file as it is stored.
 const (
 	freeNodes    = 1 << 20
-	nodesPerByte = 4
+	nodesPerByte = 8
 )
 
 // countNode is called for each token an XML parser reads, in every pass over a document.
 // MaxEntries is for one document and an archive can hold thousands. A node takes up to
 // 300 bytes of memory but can be four bytes of a member that is packed a thousand times,
 // so the number allowed grows with the file as it is stored. Text packs about ten times
-// and a node with its text is seldom under ten bytes, so real files stay below it.
+// and a node with its text is seldom under ten bytes. The densest real file found, a book
+// of formulas, has three nodes for each byte in all passes together.
 func (j *job) countNode(tok xml.Token) error {
 	// The unit is a quarter of a node, which is about what an attribute takes.
 	switch t := tok.(type) {
