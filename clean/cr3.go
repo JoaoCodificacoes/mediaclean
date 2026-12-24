@@ -93,6 +93,9 @@ type cr3State struct {
 	claims []cr3Span
 	tracks []cr3Track
 	trackN int
+	// app1, when set, cleans an APP1 segment [start, end) of a JPEG instead of the
+	// generic rules (RAF uses it for the Exif block). CR3 leaves it nil.
+	app1 func(start, end int) error
 }
 
 func (s *cr3State) claim(from, to int) error {
@@ -973,6 +976,13 @@ func (s *cr3State) cleanJPEG(start, end int, what string) error {
 				return err
 			}
 			p = q
+			continue
+		}
+		if m == 0xe1 && s.app1 != nil {
+			if err := s.app1(p, p+2+ln); err != nil {
+				return err
+			}
+			p += 2 + ln
 			continue
 		}
 		payload := d[p+4 : p+2+ln]

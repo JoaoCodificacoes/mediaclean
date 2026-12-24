@@ -64,6 +64,7 @@ const (
 	FormatHEIC    Format = "HEIC"
 	FormatAVIF    Format = "AVIF"
 	FormatCR3     Format = "CR3"
+	FormatRAF     Format = "RAF"
 )
 
 // Kind says what a removed or kept item is. The values are stable: callers may
