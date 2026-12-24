@@ -157,6 +157,11 @@ func (st *jpegState) appSegmentJFIF(j *job, out []byte, marker byte, body []byte
 	switch {
 	case bytes.HasPrefix(body, []byte("JFIF\x00")):
 		j.keep(KindStructure, "APP0 JFIF header (density and version)", 1)
+		const fields = 14 // name, version, density and the two sides of the thumbnail
+		if len(body) > fields {
+			j.remove(KindThumbnail, "APP0 JFIF thumbnail or bytes after the header", 1)
+			body = append(bytes.Clone(body[:fields-2]), 0, 0)
+		}
 		return appendSegment(out, marker, body)
 	case bytes.HasPrefix(body, []byte("JFXX\x00")):
 		j.remove(KindThumbnail, "APP0 JFXX extension", 1)

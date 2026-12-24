@@ -478,11 +478,6 @@ func activeCases() []activeCase {
 func TestActiveContent(t *testing.T) {
 	for _, c := range activeCases() {
 		t.Run(c.name, func(t *testing.T) {
-			for _, open := range []string{"jpeg JFIF"} {
-				if strings.HasPrefix(c.name, open) {
-					t.Skip("the cleaner still keeps this content")
-				}
-			}
 			res, err := Clean(context.Background(), c.data, Options{})
 			if err != nil {
 				if !typedRefusal(err) {
