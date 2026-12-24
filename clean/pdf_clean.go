@@ -29,6 +29,8 @@ func cleanPDF(j *job, data []byte) ([]byte, error) {
 		out:     map[int]pdfObj{},
 		dropped: map[int]bool{},
 		content: map[int]bool{},
+
+		iccAlternate: map[int]pdfName{},
 	}
 	if err := c.checkHiddenContent(); err != nil {
 		return nil, err
@@ -78,6 +80,8 @@ type pdfCleaner struct {
 	out     map[int]pdfObj // cleaned objects by old number
 	dropped map[int]bool   // objects dropped (reported once)
 	content map[int]bool   // streams known to be page content
+	// iccAlternate is what readICCFallback said about each profile object.
+	iccAlternate map[int]pdfName
 }
 
 // checkHiddenContent refuses a file whose RemoveHiddenContent request this
@@ -545,7 +549,7 @@ func (c *pdfCleaner) dict(d *pdfDict, ctx string, depth int, isStream bool) (*pd
 			}
 			rule, child = r, pdfChildOf(ctx, key)
 		}
-		v := d.vals[key]
+		v, _ := d.get(key)
 		if !pdfTypeOK(rule, v) {
 			c.j.remove(KindUnknownBlock, fmt.Sprintf("key /%s in %s has a type the schema does not allow", key, ctx), 1)
 			continue
@@ -585,8 +589,8 @@ func (c *pdfCleaner) markContent(v pdfObj) {
 			}
 		}
 	case *pdfDict:
-		for _, k := range t.keys {
-			if r, ok := t.vals[k].(pdfRef); ok {
+		for _, v := range t.vals {
+			if r, ok := v.(pdfRef); ok {
 				c.content[r.num] = true
 			}
 		}
@@ -769,7 +773,7 @@ func (c *pdfCleaner) setDCTFilter(d *pdfDict, parms *pdfDict) {
 // token rewriter, and inline marked-content property lists are kept and listed.
 func (c *pdfCleaner) contentData(s *pdfStream, steps []pdfFilterStep) ([]byte, bool, error) {
 	if len(steps) == 0 {
-		out, st, err := pdfStripContent(s.raw)
+		out, st, err := pdfStripContent(c.j.ctx, s.raw)
 		if err != nil {
 			return nil, false, err
 		}
@@ -777,13 +781,14 @@ func (c *pdfCleaner) contentData(s *pdfStream, steps []pdfFilterStep) ([]byte, b
 		if st.comments == 0 && st.droppedKeys == 0 {
 			return s.raw, false, nil
 		}
-		return pdfFlate(out), true, nil
+		packed, err := pdfFlate(c.j, out)
+		return packed, true, err
 	}
 	data, err := pdfDecodeStream(c.j, s.dict, s.raw)
 	if err != nil {
 		return nil, false, err
 	}
-	out, st, err := pdfStripContent(data)
+	out, st, err := pdfStripContent(c.j.ctx, data)
 	if err != nil {
 		return nil, false, err
 	}
@@ -791,7 +796,8 @@ func (c *pdfCleaner) contentData(s *pdfStream, steps []pdfFilterStep) ([]byte, b
 	if st.comments == 0 && st.droppedKeys == 0 {
 		return s.raw, false, nil
 	}
-	return pdfFlate(out), true, nil
+	packed, err := pdfFlate(c.j, out)
+	return packed, true, err
 }
 
 func (c *pdfCleaner) reportContent(st pdfContentStats) {
@@ -826,7 +832,8 @@ func (c *pdfCleaner) profileData(s *pdfStream, steps []pdfFilterStep) ([]byte, b
 	if bytes.Equal(scrubbed, data) && len(steps) == 0 {
 		return s.raw, false, nil
 	}
-	return pdfFlate(scrubbed), true, nil
+	packed, err := pdfFlate(c.j, scrubbed)
+	return packed, true, err
 }
 
 // iccFallback handles [/ICCBased ref] whose profile cannot be parsed. Viewers
@@ -842,28 +849,40 @@ func (c *pdfCleaner) iccFallback(arr pdfArray) (pdfName, bool) {
 	if !ok {
 		return "", false
 	}
+	dev, done := c.iccAlternate[ref.num]
+	if !done {
+		dev = c.readICCFallback(ref)
+		c.iccAlternate[ref.num] = dev
+	}
+	return dev, dev != ""
+}
+
+// readICCFallback returns the device space that replaces the profile ref, or "" when
+// the profile stays. A document can name one profile in thousands of colour spaces, so
+// iccFallback asks once for each profile.
+func (c *pdfCleaner) readICCFallback(ref pdfRef) pdfName {
 	s, ok := c.f.resolve(ref.num).(*pdfStream)
 	if !ok {
-		return "", false
+		return ""
 	}
 	n, ok := s.dict.int("N")
 	if !ok {
-		return "", false
+		return ""
 	}
 	dev := map[int64]pdfName{1: "DeviceGray", 3: "DeviceRGB", 4: "DeviceCMYK"}[n]
 	if dev == "" || s.dict.name("Alternate") != dev {
-		return "", false
+		return ""
 	}
 	data, err := pdfDecodeStream(c.j, s.dict, s.raw)
 	if err != nil || len(data) < 132 || string(data[36:40]) != "acsp" {
-		return "", false
+		return ""
 	}
 	probe, err := c.j.child(FormatJPEG)
 	if err != nil {
-		return "", false
+		return ""
 	}
 	if _, ok := scrubICC(probe, data); ok {
-		return "", false
+		return ""
 	}
-	return dev, true
+	return dev
 }

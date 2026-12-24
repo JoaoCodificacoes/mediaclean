@@ -109,11 +109,11 @@ func pdfWriteValue(buf *bytes.Buffer, c *pdfCleaner, v pdfObj) error {
 
 func pdfWriteDict(buf *bytes.Buffer, c *pdfCleaner, d *pdfDict) error {
 	buf.WriteString("<<")
-	for _, k := range d.keys {
+	for i, k := range d.keys {
 		buf.WriteByte(' ')
 		pdfWriteName(buf, string(k))
 		buf.WriteByte(' ')
-		if err := pdfWriteValue(buf, c, d.vals[k]); err != nil {
+		if err := pdfWriteValue(buf, c, d.vals[i]); err != nil {
 			return err
 		}
 	}

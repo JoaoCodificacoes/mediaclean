@@ -291,10 +291,27 @@ func (f *pdfFile) readTable(lx *pdfLexer) (*pdfDict, error) {
 // maxPDFDepth bounds nesting of arrays and dictionaries.
 const maxPDFDepth = 64
 
-// pdfNoTick is passed to the lexer inside an object. Values inside an object
-// are not charged to the entry budget: they use input bytes, and the budget
-// counts objects, which the callers charge once each.
+// pdfNoTick is passed to the lexer for the numbers around objects. They are not
+// charged to the entry budget: they use input bytes, and the budget counts objects,
+// which the callers charge once each.
 func pdfNoTick() error { return nil }
+
+// pdfFreeValues is the number of values a PDF may hold whatever its size.
+const pdfFreeValues = 4 << 20
+
+// countValue is passed to the lexer inside an object. A value takes up to a hundred
+// bytes of memory but can be one byte of an object stream that is itself packed a
+// thousand times, so the number allowed grows with the file as it is stored.
+func (j *job) countValue() error {
+	j.shared.values++
+	if limit := pdfFreeValues + j.shared.input/2; j.shared.values > limit {
+		return j.shared.reach(fmt.Errorf("%w: PDF has more than %d values", ErrLimit, limit))
+	}
+	if j.shared.values&4095 == 0 {
+		return j.ctx.Err()
+	}
+	return nil
+}
 
 // readXRefStream records the entries of a cross-reference stream. Entries
 // already defined by a newer section (or by the table of a hybrid file)
@@ -446,6 +463,17 @@ func (f *pdfFile) parseIndirect(off, want int) (int, pdfObj, error) {
 	if err := f.j.tick(); err != nil {
 		return 0, nil, err
 	}
+	num, obj, err := f.parseObject(lx, want)
+	// A string or comment that never ends runs to the end of the file, and a file can
+	// start one in each of its objects.
+	if err := f.j.reuse(int64(lx.p - off)); err != nil {
+		return 0, nil, err
+	}
+	return num, obj, err
+}
+
+// parseObject parses the object for parseIndirect, from the position of lx.
+func (f *pdfFile) parseObject(lx *pdfLexer, want int) (int, pdfObj, error) {
 	nv, err := lx.value(0, 1, pdfNoTick)
 	if err != nil {
 		return 0, nil, err
@@ -464,7 +492,7 @@ func (f *pdfFile) parseIndirect(off, want int) (int, pdfObj, error) {
 	if string(lx.regular()) != "obj" {
 		return 0, nil, errPDFSyntax
 	}
-	v, err := lx.value(0, maxPDFDepth, pdfNoTick)
+	v, err := lx.value(0, maxPDFDepth, f.j.countValue)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -520,6 +548,13 @@ func (f *pdfFile) streamBytes(d *pdfDict, start int) ([]byte, error) {
 		}
 	}
 	end := bytes.Index(f.b[start:], []byte("endstream"))
+	searched := end
+	if end < 0 {
+		searched = len(f.b) - start
+	}
+	if err := f.j.reuse(int64(searched)); err != nil {
+		return nil, err
+	}
 	if end < 0 {
 		return nil, fmt.Errorf("%w: stream without endstream", ErrMalformed)
 	}
@@ -638,7 +673,11 @@ func (f *pdfFile) loadObjStm(stm int) map[int]pdfObj {
 		if err := f.j.tick(); err != nil {
 			break
 		}
-		v, err := lx.value(0, maxPDFDepth, pdfNoTick)
+		v, err := lx.value(0, maxPDFDepth, f.j.countValue)
+		// The header can give many members the same offset.
+		if f.j.reuse(int64(lx.p-start)) != nil {
+			break
+		}
 		if err != nil {
 			continue
 		}

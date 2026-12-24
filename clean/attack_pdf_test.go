@@ -179,9 +179,16 @@ func pdfJBIG2(int) []byte {
 
 func pdfAttacks() []attack {
 	return []attack{
+		{name: "pdf-shared-objects", n: 2000, build: pdfSharedObjects},
+		{name: "pdf-profile-bombs", n: 200, build: pdfProfileBombs},
 		{name: "pdf-flate-bomb", n: 256, build: pdfFlateBomb, refuse: ErrLimit},
 		{name: "pdf-chained-flate", n: 8, build: pdfChainedFlate},
+		{name: "pdf-run-length", n: 60, build: pdfRunLengthBomb, refuse: ErrLimit},
+		{name: "pdf-run-length-twice", n: 60, build: pdfRunLengthTwice, refuse: ErrLimit},
+		{name: "pdf-ascii85", n: 60, build: pdfASCII85Bomb, refuse: ErrLimit},
 		{name: "pdf-length-chain", n: 45000, build: pdfLengthChain},
+		{name: "pdf-open-strings", n: 60000, build: pdfOpenStrings},
+		{name: "pdf-many-values", n: 8 << 20, build: pdfManyValues},
 		{name: "pdf-deep-arrays", n: 1 << 20, build: pdfDeepArrays},
 		{name: "pdf-page-cycle", build: pdfPageCycle},
 		{name: "pdf-prev-loop", build: pdfPrevLoop},
