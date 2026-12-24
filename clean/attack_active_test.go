@@ -478,7 +478,7 @@ func activeCases() []activeCase {
 func TestActiveContent(t *testing.T) {
 	for _, c := range activeCases() {
 		t.Run(c.name, func(t *testing.T) {
-			for _, open := range []string{"word field with", "word field switch", "word field without", "word field DATABASE", "word DDE split", "excel command", "excel web", "excel picture", "excel call", "odf 4 ", "odf 5 ", "odf 6 ", "odf 12 ", "epub 2 ", "epub 3 ", "epub 6 ", "epub 7 ", "css 5 ", "css first 5 ", "jpeg JFIF"} {
+			for _, open := range []string{"excel command", "excel web", "excel picture", "excel call", "odf 4 ", "odf 5 ", "odf 6 ", "odf 12 ", "epub 2 ", "epub 3 ", "epub 6 ", "epub 7 ", "css 5 ", "css first 5 ", "jpeg JFIF"} {
 				if strings.HasPrefix(c.name, open) {
 					t.Skip("the cleaner still keeps this content")
 				}
