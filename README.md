@@ -169,18 +169,23 @@ is refused with a typed error; nothing is passed through unchecked.
 | Canon CR2 (`.cr2`) | bytes no live structure uses (zeroed and counted) | Canon structures in place, so offsets stay valid | — | raw.md |
 | XML (`.xml`) | metadata vocabularies (XMP, RDF, IPTC, Adobe, Inkscape, Sodipodi), comments | element structure and attributes not in those vocabularies | non-UTF-8 encoding | xml-css.md |
 | CSS (`.css`) | comments; external `url()` and `@import` | rules and declarations that stay local | malformed rules (dropped and reported) | xml-css.md |
+| Word, Excel and PowerPoint (`.docx`, `.docm`, `.dotx`, `.xlsx`, `.xlsm`, `.xltx`, `.pptx`, `.pptm`, `.ppsx`, `.potx`) | author, revision and edit history; creation and revision identifiers; core, app and custom document properties; external links to local files; custom XML and XML mappings; printer and web publishing settings; the protection password hash | text, formulas, styles, charts and pictures; macros and hidden content, kept and listed by default (`RemoveHiddenContent` removes them) | embedded EMF and WMF pictures; OLE objects; data connections and query tables; linked pictures to external local files; XML DOCTYPE and entities | ooxml.md |
 
-Refused, not cleaned: XPS and OXPS (`.xps`, `.oxps`); OOXML (`.docx`, `.xlsx`, `.pptx`) and OpenDocument
-(`.odt`, `.ods`, `.odp`) packages, and EPUB, all of which are ZIP packages; iWork packages (`.pages`,
+Refused, not cleaned: XPS and OXPS (`.xps`, `.oxps`); OpenDocument (`.odt`, `.ods`, `.odp`) packages, and EPUB,
+all of which are ZIP packages; iWork packages (`.pages`,
 `.numbers`, `.key`), because their authors and history sit in `.iwa` data this version does not parse and a plain
 ZIP cleaner would keep them and report success; raw Sony ARW, Panasonic RW2, Canon CR3, Nikon NEF (sensor data
 the cleaner does not decode) and the other RAW makers listed in raw.md. Each of these returns a typed error.
 
 <!-- In progress, not in this release: left out until each family has a result file.
-     Office (OOXML), OpenDocument, EPUB, WMV and WMA (ASF), raw ADTS AAC, rare audio
+     OpenDocument, EPUB, WMV and WMA (ASF), raw ADTS AAC, rare audio
      (APE, WavPack, Musepack, OptimFROG, TAK), and the other RAW makers (ORF, PEF, SRW, RAF). -->
 
 Not supported: RAR, and any format not in the table above. The cleaner refuses such a file with a typed error.
+
+The compressed picture data of a JPEG, PNG or WebP is copied, not decoded. Bytes that somebody hid inside
+it on purpose stay, and the report says so. No camera or editor we tested writes such bytes. To rule them
+out for uploads you do not trust, redraw the picture: the upload processor at the root of this module does.
 
 What was tested, what was refused and the known limits: `docs/results/`.
 Proof procedure: `.claude/skills/verify-mediaclean/SKILL.md`.

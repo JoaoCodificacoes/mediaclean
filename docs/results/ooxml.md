@@ -82,7 +82,7 @@ its cleaned copy:
 
 Exit 2 means not checked and never counts as a pass.
 
-Content gate on the final code of the typed-value round (the same five sets as
+Content gate on the typed-value code (the same five sets as
 before; NOT CHECKED is zero in every set). Each line is PASS / REFUSED / FAIL; NOT CHECKED is zero in every set.
 
 | Set | PASS | REFUSED | FAIL |
@@ -100,7 +100,7 @@ DrawingML picture (`a:blip r:link`, 2 docx: shp-inline-shape-access.docx and
 document property (623902.docx), no known signature (641559.docx), an EMF
 comment with data (shp-access-ole-object.pptx).
 
-Fixed in this round, each with a test:
+Fixed, each with a test:
 
 - sheet_features_1..4.xlsx: a legacy drawing link whose relationship id was not
   `rIdN` lost its `r:id`, so a hidden comment was drawn as text. Relationship
@@ -114,7 +114,7 @@ Fixed in this round, each with a test:
 - The gate for openpyxl-unreadable workbooks compares XML and CSV per sheet, so
   the six files that were NOT CHECKED are checked.
 
-Gate failures found and fixed on this branch:
+Gate failures found and fixed:
 
 - Mac Excel and Mac Office namespaces and `docProps/app.xml` Application and
   AppVersion were removed. LibreOffice then paginated differently and
@@ -146,9 +146,9 @@ function at 64 KB. The OOXML code first used `regexp`, and `strings.EqualFold`
 reached the Unicode case tables, so `unicode.map.init` was too large and
 `mvn verify` failed. Those are replaced by hand-written matchers (sheet names
 before `!`, generated bookmark names, REF/PAGEREF/NOTEREF fields and external
-workbook references). `cd java && mvn -B -q verify` passes on this branch.
+workbook references). `cd java && mvn -B -q verify` passes.
 
-## Office review round (on the fix commits after 90e3801)
+## Office review (fixes after 90e3801)
 
 Survivors fixed: picture and object names (`cNvPr`, `docPr`) replaced, alt
 text kept and listed; field instructions with a local or network target
@@ -440,13 +440,13 @@ Shape types: a VML shape type reference is renamed per part, because the cleaner
 
 Protection: the protection password hash and salt are removed. The protection setting stays, so the document keeps its protection flag, and after cleaning the protection has no password.
 
-The main changes in this round:
+The main changes:
 
 - A value is kept when its form is the one the standard allows. Enumerations and names that had no rule (field types, animation names, compatibility settings, latent styles, colour tints, VML path and handle lists, SmartArt names, smart tags) each have one now, in `clean/ooxml_types.go` and `clean/ooxml_kinds.go`.
 - An element whose required name is not kept is removed with its name: a latent style exception, a compatibility setting, a smart tag type. A smart tag with no usable name is unwrapped and its runs stay.
 - A namespace declaration of a namespace the cleaner does not know is removed. An `mc:Choice` that requires such a namespace is replaced by its Fallback, and `mc:Ignorable` keeps only prefixes that are declared for known namespaces.
 - The XML mapping part of a workbook (`xl/xmlMaps.xml`) is removed with the cell and column bindings that point to it, and a table bound to it becomes a plain table. Before, the part was kept with its schema text removed, which left `Map` and `Schema` elements without their required attributes.
-- A style reference whose id starts with a digit is kept. Before this round its value was refused, which dropped four numbering links in one file.
+- A style reference whose id starts with a digit is kept. Before that change its value was refused, which dropped four numbering links in one file.
 
 Links: a hyperlink to a local file or a UNC path is removed, and its text stays. The target names the author's machine. Web and mail links are kept. An external image is removed, because it would load from a remote server when the file opens.
 
@@ -691,10 +691,10 @@ executions, no failure.
 ## Mutations
 
 The 25 mutations in `scripts/gates/mutate.py` that match `OOXML` were run on the
-final code: all 25 CAUGHT. Four cover the loss rules of this round: an unknown
+final code: all 25 CAUGHT. Four cover the loss rules: an unknown
 namespace declaration kept, an `mc:Ignorable` prefix kept as sent, an `mc:Choice`
 without a known requirement kept, and a SmartArt name in capitals kept. Twelve
-are from the typed-value round, one for each typed rule (identifiers, theme
+are from the typed values work, one for each typed rule (identifiers, theme
 names, style ids, enumerations, guide formulas, diagram names, VML paths, text
 outside the schema, chart references, relationship ids, generator names, object
 names) and one for the VML shape-type references. The mutation harness did not
@@ -741,8 +741,11 @@ names (DOCX to POTX), in Go's order.
 
 ## Not done
 
-- Merged `origin/main` (f22a428, PR #16, the v0.4.0 fixes) into this branch in
-  564357a. The release branch was merged earlier in 97250e9.
+- Merged main (f22a428, PR #16, the v0.4.0 fixes) in 564357a. The v0.4.0 release
+  line was merged earlier in 97250e9.
+- Merged main at 41ee5e5 (PR #17, the v0.4.0 core release). Its `clean/clean.go` and
+  `docs/results/v0.4.0.md` are unchanged from the merge base, so the OOXML formats
+  and the v0.4.0 result file both come from this line.
 - The name lists are not a schema source. Names not in the lists refuse the
   file; the owner must choose a schema source to widen them.
 - Threaded comments: not handled beyond the existing comment rules (see
