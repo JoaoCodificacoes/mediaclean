@@ -684,17 +684,23 @@ could be cleaned.
 
 ## Fuzzing
 
-`FuzzOOXML` ran three times for 60 s each on the final code, with
-`-test.fuzzminimizetime 0` and a fresh build cache: 827,069, 966,024 and 934,991
-executions, no failure.
+`FuzzOOXML` ran for 60 s on the merged code, with `-fuzzminimizetime=0` and a
+fresh fuzz cache: 817,696 executions and 267 new interesting inputs, no failure.
+Earlier runs of three times 60 s on the code before the merge gave 827,069, 966,024
+and 934,991 executions, no failure. Without `-fuzzminimizetime=0` the fuzzer spends
+up to 60 s minimizing each new input, and a run of 60 s then shows only a few dozen
+executions. The stalls match the minimizer's time budget; with the flag set the same
+code runs at full speed.
 
 ## Mutations
 
-The 25 mutations in `scripts/gates/mutate.py` that match `OOXML` were run on the
-final code: all 25 CAUGHT. Four cover the loss rules: an unknown
-namespace declaration kept, an `mc:Ignorable` prefix kept as sent, an `mc:Choice`
-without a known requirement kept, and a SmartArt name in capitals kept. Twelve
-are from the typed values work, one for each typed rule (identifiers, theme
+The 27 mutations in `scripts/gates/mutate.py` that match `OOXML` were run on the
+final code: all 27 CAUGHT. Six cover the loss rules: an unknown namespace
+declaration kept, an `mc:Ignorable` prefix kept as sent, an `mc:Choice` without a
+known requirement kept, a SmartArt name in capitals kept, a style id starting with
+a digit refused, and a VML fixed-point crop refused. One more covers the routing of
+a package with a content types part (the `ZIP` entry). The others are from the typed
+values work, one for each typed rule (identifiers, theme
 names, style ids, enumerations, guide formulas, diagram names, VML paths, text
 outside the schema, chart references, relationship ids, generator names, object
 names) and one for the VML shape-type references. The mutation harness did not
@@ -754,7 +760,10 @@ names (DOCX to POTX), in Go's order.
 
 ## Reproduce
 
+    scripts/verify.sh ooxml                              # loss and second-clean gates (CORPUS set: on the corpus)
     python3 -I scripts/gates/ooxml.py run CORPUS_DIR CLEAN_BINARY
+    python3 -I scripts/gates/ooxml_lost.py run CORPUS_DIR CLEAN_BINARY
+    python3 -I scripts/gates/ooxml_twice.py run CORPUS_DIR CLEAN_BINARY
     GOMAXPROCS=2 go test -run='^$' -fuzz='^FuzzOOXML$' -fuzztime=60s ./clean
     python3 -I scripts/gates/ooxml_tokens.py
     python3 -I scripts/gates/ooxml_observed.py learn LIST OUTDIR
