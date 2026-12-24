@@ -375,7 +375,7 @@ func parseRels(data []byte) ([]ooxRel, error) {
 			return nil, fmt.Errorf("%w: duplicate relationship Id %q", ErrMalformed, id)
 		}
 		seen[id] = true
-		out = append(out, ooxRel{id: id, typ: typ, target: target, external: strings.EqualFold(mode, "External")})
+		out = append(out, ooxRel{id: id, typ: typ, target: target, external: asciiUpperEqual(mode, "EXTERNAL")})
 	}
 	return out, nil
 }
@@ -412,7 +412,7 @@ func relSuffix(typ string) string {
 	// Some producers write extendedProperties without the hyphen; the strict
 	// and transitional schemas use the hyphenated name. Compare without case
 	// and hyphens, then return the known name.
-	if strings.EqualFold(strings.ReplaceAll(s, "-", ""), "extendedproperties") {
+	if asciiUpperEqual(strings.ReplaceAll(s, "-", ""), "EXTENDEDPROPERTIES") {
 		return "extended-properties"
 	}
 	return s

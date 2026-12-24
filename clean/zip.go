@@ -105,7 +105,7 @@ func cleanZIP(j *job, data []byte) ([]byte, error) {
 // an Office Open XML document. Such a package is cleaned by ooxml.go.
 func isOOXMLPackage(members []zipMember) bool {
 	for _, m := range members {
-		if strings.EqualFold(m.name, ooxContentTypesPart) {
+		if asciiUpperEqual(m.name, "[CONTENT_TYPES].XML") {
 			return true
 		}
 	}
