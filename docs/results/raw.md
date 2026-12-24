@@ -284,6 +284,42 @@ Reasons in one line each: Nikon NEF is refused because its serial number and shu
 decode the white balance; NRW is refused on that assumption. Canon CR3 is cleaned for seven bodies (above). The others are refused because they have not been analysed,
 so no safe set of kept fields is known. Sony ARW is cleaned for the twenty bodies above. Raw makers cleaned: DNG, CR2, Sony ARW (twenty bodies) and Canon CR3 (seven bodies).
 
+## Fujifilm RAF (not cleaned yet: layout analysis)
+
+RAF is refused by the cleaner until its layout is tested. This section records the layout seen
+in eight sample bodies, from raw.pixls.us (CC0), and the planned decisions. No cleaner, attack
+script or LibRaw gate run exists yet for RAF.
+
+Samples (SHA-256): X-H1 compressed and uncompressed, X-S10 compressed, lossless-compressed and
+uncompressed, X-T3, X-E2, X-A2.
+
+Fixed header (bytes 0-84, the same on all eight): magic `FUJIFILMCCD-RAW ` (0-16), format
+version `0201` (16-20), camera id (20-28, for example `FF159506` on the X-S10), camera string
+(28-60, for example `X-S10`), directory version (60-64: 0100, 0101 or 0300), bytes 64-84 zero.
+
+Offsets (big-endian u32, bytes 84-116): 84 JPEG offset (0x94 on all eight), 88 JPEG length,
+92 CFA header offset, 96 CFA header length, 100 CFA data offset, 104 CFA data length, 108
+compression flag (0 uncompressed; 2 or 3 on the compressed and lossless-compressed bodies), 112
+CFA data length repeated, 116 zero.
+
+Embedded JPEG: starts `FF D8 FF E1` (an Exif APP1 segment). Its Exif and maker note are not
+analysed yet.
+
+CFA header: a u32 record count, then records of u16 tag, u16 length and the data. Tags seen on
+the X-T3 and X-S10: 0100, 0110, 0111, 0112, 0113, 0115, 0130, 0131, 0141, 9650, (9651 on the
+X-S10 compressed), 0x1010201 and c000 (about 22 KB, holds a WRTS block). The data of c000 and
+the meanings of the small records are not known.
+
+CFA data: a little-endian TIFF (`II*\0`, IFD at 8) whose strips are the raw data.
+
+Planned decisions (not yet tested): header fields 0-64 and the zero run 64-84 are checked
+against the eight samples and kept as constants; Camera id and string are kept (LibRaw
+identity); the JPEG is cleaned by the JPEG rules (Exif and maker note by allow list); the CFA
+header records are kept only where a tag is named above and the value matches the eight
+samples, otherwise zeroed and counted; c000 is refused until its layout is known; the CFA data
+TIFF is cleaned by the TIFF rules with its strips claimed. Any byte not claimed is zeroed and
+counted.
+
 ## Limits
 
 - TIFF strip and tile compressed slack: a documented limit, not done.
