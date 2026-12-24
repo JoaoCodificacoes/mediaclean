@@ -69,7 +69,7 @@ func cleanWebP(j *job, data []byte) ([]byte, error) {
 		return nil, err
 	}
 	var body, vp8x []byte
-	hasVP8X, sawImage, emittedExif, orientDone := false, false, false, false
+	hasVP8X, sawImage, emittedExif, orientDone, iccDone := false, false, false, false, false
 	for _, c := range chunks {
 		switch c.typ {
 		case "VP8X":
@@ -97,6 +97,12 @@ func cleanWebP(j *job, data []byte) ([]byte, error) {
 				j.remove(KindColorProfile, "ICCP colour profile (dropped by option)", 1)
 				continue
 			}
+			if iccDone {
+				// The format has one profile. More would be scrubbed and written each.
+				j.remove(KindColorProfile, "second ICCP colour profile", 1)
+				continue
+			}
+			iccDone = true
 			scrubbed, ok := scrubICC(j, c.body)
 			if !ok {
 				j.remove(KindColorProfile, "ICCP colour profile could not be parsed (dropped)", 1)
