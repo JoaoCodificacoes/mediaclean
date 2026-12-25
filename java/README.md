@@ -22,16 +22,16 @@ Measurements, sizing and the byte-identity gates are in
 <dependency>
   <groupId>io.github.joaocodificacoes</groupId>
   <artifactId>mediaclean</artifactId>
-  <version>0.5.1</version>
+  <version>0.5.2</version>
 </dependency>
 ```
 
-It is not on Maven Central yet. Download `mediaclean-0.5.1.jar` and `mediaclean-0.5.1.pom` from the
-[release](https://github.com/JoaoCodificacoes/mediaclean/releases/tag/v0.5.1) and add them to your local
+It is not on Maven Central yet. Download `mediaclean-0.5.2.jar` and `mediaclean-0.5.2.pom` from the
+[release](https://github.com/JoaoCodificacoes/mediaclean/releases/tag/v0.5.2) and add them to your local
 repository (or upload both to your company's repository manager):
 
 ```sh
-mvn install:install-file -Dfile=mediaclean-0.5.1.jar -DpomFile=mediaclean-0.5.1.pom
+mvn install:install-file -Dfile=mediaclean-0.5.2.jar -DpomFile=mediaclean-0.5.2.pom
 ```
 
 The only transitive dependencies are `com.dylibso.chicory:runtime` and
